@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeraPanel · Hybrid Dashboard</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f5f7fb;--paper:#fff;--ink:#15233e;--muted:#5d6d83;--line:#e2e8f0;--soft:#f5f7fc;--blue:#315bdc;--light:#eaf0ff;--green:#077957;--mint:#e5f8f0;--amber:#a3530a;--cream:#fff3dc;--nav:222px;color-scheme:light}
+:root.dark{--bg:#0d1422;--paper:#151f31;--ink:#e9f0fd;--muted:#a1b1cc;--line:#29364e;--soft:#1b283f;--blue:#8aafff;--light:#223967;--green:#65e6be;--mint:#143b38;--amber:#ffc37d;--cream:#493322;color-scheme:dark}
+body{margin:0;font:14px/1.45 'Segoe UI',Arial,sans-serif;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:9px;font-weight:550;padding:0}
+button:hover,select:hover{background:var(--soft);color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+svg{flex-shrink:0;vertical-align:middle}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,2vw,30px);letter-spacing:-.8px;line-height:1.24}h2{font-size:16px;letter-spacing:-.25px}p,small{color:var(--muted);font-size:13px}
+.row,header,.logo,.profile,.stats,.service{display:flex;align-items:center;gap:12px}
+.between{justify-content:space-between}
+aside{width:var(--nav);background:var(--paper);border-right:1px solid var(--line);position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column;padding:0 14px 18px;overflow:auto;z-index:4}
+.logo{min-height:72px;padding:0 9px;font-weight:750;font-size:21px;letter-spacing:-.7px;gap:10px}
+nav{flex:1}nav button{padding:11px 13px;width:100%;justify-content:flex-start;gap:13px;margin:2px 0;color:var(--muted);border-radius:9px;font-size:14px}
+nav button.on{color:var(--blue);background:var(--light);font-weight:650}
+.heading{font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);letter-spacing:1.35px;margin:25px 13px 9px}
+.profile{padding:16px 8px 0;border-top:1px solid var(--line);margin-top:25px;gap:10px}
+.av,.square{background:var(--light);color:var(--blue);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;font-weight:700;flex-shrink:0}
+.profile small,.service small{display:block;font-size:12px;margin-top:2px}
+main{margin-left:var(--nav)}
+header{background:var(--paper);height:70px;border-bottom:1px solid var(--line);padding:0 3%;position:sticky;top:0;z-index:2}
+.icon{width:36px;height:36px;flex-shrink:0;border-radius:8px;color:var(--muted)}
+.search{border-radius:9px;border:1px solid var(--line);background:var(--bg);height:38px;color:var(--muted);padding:0 11px;flex:1;max-width:380px;justify-content:flex-start;font-size:13px;font-weight:400}
+kbd{font:11px 'Segoe UI',sans-serif;white-space:nowrap;color:var(--muted);border:1px solid var(--line);background:var(--paper);border-radius:5px;padding:2px 6px;margin-left:auto}
+select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--paper);font-weight:600;font-size:13px;max-width:160px}
+.demo{margin-left:auto;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+.demo:before,.dot{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}
+.demo:before{background:#e5a038}
+.wrap{margin:auto;padding:27px 3% 40px;max-width:1540px}
+.title{margin-bottom:23px}.title p{margin-top:6px}
+.pill{display:inline-flex;align-items:center;gap:7px;border-radius:30px;font-size:12px;font-weight:600;padding:5px 10px;background:var(--mint);color:var(--green);white-space:nowrap}
+.warn{background:var(--cream);color:var(--amber)}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:15px;box-shadow:0 2px 3px #19355d03}
+.panels{display:grid;grid-template-columns:1.95fr 1fr;gap:18px}
+.plot,.attention{padding:20px 22px;min-width:0}
+.segment{padding:3px;border-radius:8px;background:var(--bg);gap:1px;display:flex}
+.segment button{font-size:12px;padding:4px 10px;border-radius:6px;color:var(--muted)}
+.segment .on{color:var(--blue);background:var(--paper);box-shadow:0 1px 4px #1021451a}
+.stats{margin:16px 0 12px;gap:24px}.stats button{align-items:flex-start;flex-direction:column;gap:0;flex:1;position:relative;border-radius:6px;padding:2px 4px}.stats button+button:before{content:"";position:absolute;top:8px;bottom:8px;width:1px;background:var(--line);left:-12px}
+.stats strong{font-size:24px;letter-spacing:-.65px}.stats small{font-size:12px}.stats .on strong{color:var(--blue)}
+.graph{height:135px;position:relative;margin:0 6px 0 40px;font-size:11px;color:var(--muted)}
+.graph svg{width:100%;height:113px;position:relative}
+.gridline{position:absolute;left:0;right:0;border-top:1px dashed var(--line)}.gridline span{position:absolute;right:calc(100% + 8px);top:-8px}
+.ticks{display:flex;justify-content:space-between;margin-top:4px}
+.count{font-size:12px;color:var(--amber);background:var(--cream);padding:3px 8px;border-radius:8px}
+.attention{display:flex;flex-direction:column}.attention h2{line-height:30px}
+.notice{width:100%;text-align:left;justify-content:flex-start;padding:16px 0;gap:11px;flex:1;border-bottom:1px solid var(--line)}
+.notice:last-child{border:0;padding-bottom:4px}.notice b{display:block;font-size:13.5px;font-weight:600}.notice small{display:block;font-size:12px;margin-top:4px;font-weight:400}
+.notice>svg{margin-left:auto;color:var(--muted)}
+.square{border-radius:10px}.square.warn{background:var(--cream);color:var(--amber)}
+.section{margin:24px 0 12px}
+.actions{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+.actions button{padding:15px 5px;flex-direction:column;font-size:13px;gap:10px}
+.actions .square{height:37px;width:37px}
+.actions button:hover{border-color:var(--blue);background:var(--paper)}
+.list{margin-top:23px;overflow:hidden}
+.list>.row{padding:17px 21px}
+.link{color:var(--blue);font-size:13px}
+.entry{display:grid;grid-template-columns:2.2fr 1.12fr 1fr 1.1fr 1fr 20px;text-align:left;width:100%;border-top:1px solid var(--line);padding:13px 21px;gap:12px;font-size:13px;color:var(--muted);font-weight:400}
+.entry b{color:var(--ink);font-weight:600}
+.entry .pill{justify-self:start}.entry span{min-width:0}.tablehead{background:var(--soft);padding-block:10px;font-size:12px;font-weight:600}
+.entry .square{width:31px;height:31px;font-size:14px;border-radius:9px}.entry>svg{justify-self:end}
+dialog{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:18px;padding:23px;width:min(510px,94%);max-height:85vh;box-shadow:0 18px 90px #04183442}
+dialog::backdrop,.shade{background:#09193569;backdrop-filter:blur(2px)}
+dialog h2{font-size:20px}dialog p{margin:10px 0 16px}
+dialog input{padding:12px;width:100%;border:1px solid var(--line);border-radius:10px;margin:12px 0;cursor:text}
+.detail{border-top:1px solid var(--line);padding:14px 0;display:flex;align-items:center;gap:12px;text-align:left;width:100%;justify-content:flex-start}
+.detail small{margin-left:auto;text-align:right}.detail span{overflow-wrap:anywhere}
+.shade{display:none}.mobile{display:none}
+@media(min-width:861px){body.slim{--nav:76px}.slim aside span:not(.av),.slim aside .profile div{display:none}.slim nav button,.slim .logo,.slim .profile{justify-content:center}.slim .heading{font-size:0;height:1px;background:var(--line);margin:17px 10px}}
+@media(max-width:1090px){.panels{grid-template-columns:1.6fr 1fr}.plot,.attention{padding:16px}.actions{grid-template-columns:repeat(3,1fr)}.actions button{flex-direction:row;padding:10px}.entry{grid-template-columns:2fr 1fr 1fr 1fr 18px}.entry>:nth-child(5){display:none}.search span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.demo{font-size:0}.stats{gap:15px}}
+@media(max-width:860px){aside{display:none}main{margin:0}body.open aside{display:flex}body.open .shade{display:block;position:fixed;inset:0;z-index:3;width:100%;height:100%}.mobile{display:inline-flex}.demo{font-size:12px}}
+@media(max-width:700px){.wrap{padding:20px 15px}header{height:58px;padding:0 10px;gap:5px}.search{max-width:36px;padding:0;justify-content:center;flex:0 0 36px;background:none;border:none}.search span,kbd,.title>.pill{display:none}.demo{font-size:11px}.title{margin-bottom:17px}.panels{grid-template-columns:1fr;gap:14px}.actions{gap:8px}.actions button{font-size:12px;flex-direction:column;gap:7px}.entry{grid-template-columns:1fr auto 14px;padding:13px 14px;gap:7px}.entry>:nth-child(2),.entry>:nth-child(3),.tablehead{display:none}.entry .row{gap:8px}.entry .pill{font-size:11px;padding:4px 8px}.entry b{overflow-wrap:anywhere}.stats strong{font-size:21px}.notice{padding:13px 0}.section{margin-top:18px}.list>.row{padding:15px}.segment button{padding:4px 7px}.stats small{font-size:11px}.plot,.attention{padding:14px}select{max-width:110px}.list{margin-top:16px}}
+@media(max-width:395px){.demo{font-size:10px}.title p{font-size:12px}.entry .square{display:none}.plot h2{font-size:14px}}
+
+/* Customer tool directory */
+.customer{--nav:196px}
+.customer aside{background:#122544;color:white;border:0;padding-inline:12px}
+.customer .logo{min-height:69px}
+.customer .profile{border-color:#ffffff26}
+.customer .heading,.customer .profile small{color:#a9bde0}
+.customer nav button{color:#d6e4fe;gap:10px;font-weight:500;border-radius:7px}
+.customer nav button:hover{background:#ffffff12;color:white}
+.customer nav .on{background:#2857b8;color:#fff}
+.customer .wrap{max-width:1600px;padding:22px 2.5% 40px}
+.customer header{height:65px;padding:0 2.5%}
+.customer .card{border-radius:9px;box-shadow:0 2px 4px #12254406}
+.customer .ctitle{margin-bottom:18px}
+.ctitle h1{font-size:26px;font-weight:650}
+.tools-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(245px,22vw,320px);gap:20px;align-items:start}
+.toolbox,.account-info{display:grid;gap:16px;min-width:0}
+.toolbox details,.account-info section{overflow:hidden}
+.toolbox summary,.account-info h2{font-size:16px;color:var(--ink);font-weight:650;display:flex;align-items:center;justify-content:space-between;padding:12px 19px;min-height:48px;list-style:none}
+.toolbox summary{cursor:pointer}
+.toolbox summary::-webkit-details-marker{display:none}
+.toolbox summary:hover{color:var(--blue);background:var(--soft)}
+.toolbox summary svg{color:var(--muted);transform:rotate(90deg)}
+.toolbox details[open] summary svg{transform:rotate(-90deg)}
+.toolbox [open] summary,.account-info h2{border-bottom:1px solid var(--line)}
+.toolgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px;padding:10px 12px 12px}
+.toolgrid button{color:var(--blue);text-align:left;justify-content:flex-start;font-size:14px;font-weight:500;padding:9px 7px;border-radius:6px;gap:11px;line-height:1.28;overflow-wrap:anywhere;min-height:52px}
+.toolgrid button:hover{text-decoration:underline}
+.toolgrid svg{color:var(--icon);background:var(--tint);border-radius:9px;padding:6px;width:36px;height:36px;stroke-width:1.7}
+.dark .toolgrid svg{color:var(--night);background:color-mix(in srgb,var(--night) 14%,transparent)}
+.account-info .facts{padding:1px 18px 6px}
+.fact{padding:11px 0;overflow-wrap:anywhere}
+.fact+.fact{border-top:1px solid var(--line)}
+.fact small{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+.fact b{font-weight:600;font-size:14px}
+.fact .link{font-size:14px}
+.fact code{font-size:13px}
+.meter{padding:14px 18px 0}
+.meter .row{gap:4px;font-size:13px;font-weight:550;flex-wrap:wrap}
+.meter small{font-size:12px;font-weight:400}
+.meter div.bar{margin-top:7px;height:6px;background:var(--line);border-radius:5px;overflow:hidden}
+.meter div.bar span{display:block;background:var(--blue);height:100%;border-radius:5px}
+.account-info .more{margin:18px 18px 16px}
+.tool-search{display:flex;align-items:center;gap:9px;padding:0 12px;width:min(510px,50%);border:1px solid var(--line);height:39px;border-radius:7px;background:var(--bg);color:var(--muted)}
+.tool-search:focus-within{border-color:var(--blue);box-shadow:0 0 0 2px var(--light)}
+.tool-search input{padding:0;width:100%;outline:0;cursor:text;color:var(--ink);min-width:20px}
+.tool-search input::placeholder{color:var(--muted)}
+.tool-search kbd{padding:0 7px;font-size:13px}
+.customer .fold{font-weight:500}
+.customer .fold svg{transform:rotate(-90deg)}
+.customer .fold.closed svg{transform:rotate(90deg)}
+.customer .fold:disabled{opacity:.5;cursor:default}
+.customer .alert-icon{position:relative}
+.customer .alert-icon:after{position:absolute;right:6px;top:5px;width:8px;height:8px;background:#f07528;content:'';border:2px solid var(--paper);border-radius:50%}
+#nohits{padding:30px;text-align:center}
+.customer dialog .plot{padding:14px}
+.account-jump{display:none}
+@media(min-width:861px){body.customer.slim{--nav:76px}}
+@media(min-width:1570px){.toolgrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1200px){.toolgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.tools-layout{gap:14px}}
+@media(max-width:1010px){.tools-layout{grid-template-columns:minmax(0,1fr) 224px}.toolgrid{padding:8px;gap:2px}.toolgrid button{font-size:13px;padding:7px 6px;gap:8px}.toolgrid svg{width:31px;height:31px;padding:5px}}
+@media(max-width:760px){
+.customer .wrap{padding:17px 14px 35px}.tools-layout{display:flex;flex-direction:column}.account-info,.toolbox{width:100%;gap:12px}
+.account-jump{display:flex;justify-content:space-between;align-items:center;width:100%;padding:12px 15px;margin-bottom:16px;text-align:left}
+.account-jump small{font-weight:400;font-size:12px}
+.customer header{flex-wrap:wrap;height:auto;gap:5px;padding:8px 13px 11px}
+.customer .demo{display:none}.tool-search{width:100%;order:3;height:38px;margin-top:4px}
+.customer header>.icon:first-child{margin-right:auto}.tool-search kbd{display:none}
+.customer .ctitle{margin-bottom:13px}.ctitle h1{font-size:23px}.toolbox summary{min-height:44px;padding:11px 15px;font-size:15px}
+.account-info{scroll-margin-top:120px}
+}
+@media(max-width:480px){.toolgrid button{flex-direction:column;text-align:center;font-size:12px;gap:6px;padding:10px 3px;font-weight:550}.toolgrid{grid-template-columns:repeat(3,minmax(0,1fr))}.toolgrid svg{width:35px;height:35px;padding:6px}}
+</style>
+</head>
+<body><div id="app"></div><dialog id="modal"></dialog>
+<script>
+const app=document.querySelector('#app'),modal=document.querySelector('#modal')
+let role=location.hash==='#customer'?2:0,lang=0,range=1,metric=0,showAll=false,brand=false
+const tr=(id,en)=>lang?en:id
+const icons={
+home:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+globe:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M3 12h18 M12 3C6 8 6 16 12 21 18 16 18 8 12 3',
+monitor:'M2 13h5l3-9 4 16 3-10 2 3h3',
+shield:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5z M8.5 11.5l2.5 2.5 5-5',
+users:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M17 4q6 3 0 7 M17 14q5 0 5 7',
+box:'M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
+mail:'M3 4h18v16H3z M3 6l9 7 9-7',file:'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 10h20',
+database:'M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0 M3 6v12a9 3.5 0 0 0 18 0V6 M3 12a9 3.5 0 0 0 18 0',
+backup:'M6 18a5 5 0 0 1-1-9 7 7 0 0 1 14-1 5 5 0 0 1-1 10 M12 12v10 M8 16l4-4 4 4',
+dns:'M8 3h8v5H8z M12 8v5 M5 16v-3h14v3 M2 16h6v5H2z M16 16h6v5h-6z',
+code:'M8 6 2 12l6 6 M16 6l6 6-6 6 M14 3l-4 18',
+arrow:'M5 12h14 M14 7l5 5-5 5',chev:'M9 6l6 6-6 6',
+search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+menu:'M3 4h18v16H3z M9 4v16',moon:'M20.5 14A9 9 0 0 1 10 3a9 9 0 1 0 10.5 11z',
+sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M5 19l1.5-1.5 M17.5 6.5 19 5',
+x:'M6 6l12 12 M6 18 18 6',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6v6l4 2',
+brand:'M12 3a9 9 0 1 0 0 18q3 0 2-3t3-3q5 0 4-5a9 9 0 0 0-9-7 M7 11h.2 M10 7h.2 M15 7h.2 M17 11h.2'
+}
+const i=(key,w=19)=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="'+w+'" height="'+w+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[key]+'"/></svg>'
+const logo='<svg aria-hidden="true" viewBox="0 0 38 38" width="34" height="34"><rect width="38" height="38" rx="10" fill="#315bdb"/><path d="M9 10l6-3v10l8-4v-3l6-3v21l-6 3V20l-8 4v4l-6 3z" fill="white"/><path d="M15 17l8-4v7l-8 4z" fill="#9cf2df"/></svg>'
+const sites=[['aksara.example','WordPress','Container','Aksara','4.8 GB'],['toko.aksara.example','Laravel','Native','Aksara','3.1 GB'],['selaras.example','WordPress','Container','Selaras','6.3 GB'],['ruang.example','PHP','Native','Ruang','2.2 GB'],['bumi.example','Laravel','Native','Bumi','5.7 GB']]
+const visible=()=>sites.slice(0,[5,4,2][role])
+const names=['Admin','Reseller','Customer']
+const label=k=>({home:tr('Ringkasan','Overview'),globe:tr('Situs web','Websites'),users:tr('Akun hosting','Hosting accounts'),monitor:'Monitoring',dns:'DNS',box:role===1?tr('Paket hosting','Plans'):tr('Modul','Modules'),mail:'Email',database:'Database',shield:tr('Keamanan','Security'),backup:'Backup',brand:tr('Identitas merek','Branding'),file:'File Manager',code:'Deployment'})[k]
+const shortcuts=()=>[['globe','users','box','shield','backup','monitor'],['users','box','globe','monitor','shield','brand'],['file','database','mail','dns','code','backup']][role]
+const colors=[['#335ada','#eaf0ff'],['#087e70','#def8f2'],['#7648c6','#f1eafe'],['#bc600d','#fff0de'],['#1277b0','#e2f5ff'],['#be4266','#ffebf0']]
+const square=(n,txt)=>'<span class="square" style="color:'+colors[n][0]+';background:'+colors[n][1]+'">'+txt+'</span>'
+const pill=warn=>'<span class="pill '+(warn?'warn':'')+'"><span class="dot"></span>'+(warn?tr('Periksa SSL','Check SSL'):tr('Aktif','Active'))+'</span>'
+const navGroups=()=>[['home','monitor',...(role===0?['shield']:[])],['globe',...(role!==2?['users','box']:['file','database','code'])],role===1?['shield','brand']:['dns','mail','backup',...(role===2?['shield']:[])]]
+const navBtn=k=>'<button data-do="'+k+'" title="'+label(k)+'" aria-label="'+label(k)+'" class="'+(k==='home'&&!showAll||k==='globe'&&showAll?'on':'')+'">'+i(k)+'<span>'+label(k)+'</span></button>'
+const iconBtn=(k,act,title)=>'<button class="icon" aria-label="'+title+'" title="'+title+'" data-do="'+act+'">'+i(k,20)+'</button>'
+const sample=()=>[[32,58,41],[24,39,33],[18,34,40]][role]
+const metricNames=()=>['CPU', 'RAM',tr('Penyimpanan','Storage')]
+function chart(){
+const end=sample()[metric], values=Array.from({length:65},(_,n)=>{
+let a=n+range*17+role*7+metric*3
+return metric===2?end-(64-n)*(range+1)/24:Math.min(96,Math.max(7,end+Math.sin(a/6)*7+Math.cos(a/2.1)*5+Math.sin(a*4)*3+Math.pow(Math.max(0,Math.cos(a/2.6)),9)*(metric?8:28)))})
+values[64]=end
+const line=values.map((v,n)=>(n?'L':'M')+(n*10)+' '+(100-v).toFixed(2)).join(' ')
+return '<div class="graph" role="img" aria-label="'+metricNames()[metric]+' '+end+'%">'+[0,50,100].map(n=>'<div class="gridline" style="top:'+((100-n)*1.13)+'px"><span>'+n+'%</span></div>').join('')+
+'<svg preserveAspectRatio="none" viewBox="0 0 640 100"><defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="var(--blue)" stop-opacity=".29"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".015"/></linearGradient></defs><path fill="url(#fill)" d="'+line+'L640 100H0Z"/><path d="'+line+'" stroke="var(--blue)" stroke-width="2.3" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/></svg><div class="ticks">'+[['13.00','13.15','13.30','13.45','14.00'],['14.00','20.00','02.00','08.00','14.00'],['09','11','13','15','16']][range].map(x=>'<span>'+x+(range===2?tr(' Des',' Dec'):'')+'</span>').join('')+'</div></div>'
+}
+function graphCard(){
+return '<section class="card plot"><div class="row between"><h2>'+tr('Penggunaan','Usage')+'</h2><div class="segment">'+tr(['1 jam','24 jam','7 hari'],['1h','24h','7d']).map((x,n)=>'<button data-do="r'+n+'" class="'+(n===range?'on':'')+'">'+x+'</button>').join('')+'</div></div><div class="stats">'+metricNames().map((m,n)=>'<button data-do="m'+n+'" class="'+(n===metric?'on':'')+'"><small>'+m+'</small><strong>'+sample()[n]+'%</strong></button>').join('')+'</div>'+chart()+'</section>'
+}
+const days=n=>n+tr(' hari',' days')
+const notices=()=>[['shield',tr('SSL berakhir dalam 6 hari','SSL expires in 6 days'),sites[1][0]],role===1?['users',tr('Kuota akun mencapai 75%','Account slots at 75%'),tr('3 dari 4 akun digunakan','3 of 4 accounts in use')]:['backup',tr('Backup eksternal tertunda','Remote backup pending'),sites[0][0]]]
+function attention(){
+return '<section class="card attention"><div class="row between"><h2>'+tr('Perlu perhatian','Needs attention')+'</h2><span class="count">2</span></div>'+notices().map(([k,a,b],n)=>'<button class="notice" data-do="a'+n+'"><span class="square '+(n?'':'warn')+'">'+i(k)+'</span><span><b>'+a+'</b><small>'+b+'</small></span>'+i('chev',16)+'</button>').join('')+'</section>'
+}
+function table(){
+return '<section class="card list"><div class="row between"><h2>'+label('globe')+' <small>('+visible().length+')</small></h2><button class="link" data-do="'+(showAll?'home':'globe')+'">'+(showAll?label('home'):tr('Lihat semua','View all'))+i('arrow',16)+'</button></div><div class="entry tablehead">'+['Domain',tr('Aplikasi','Application'),tr('Isolasi','Isolation'),'Status',tr('Ukuran','Size')].map(x=>'<span>'+x+'</span>').join('')+'</div>'+visible().slice(0,showAll?5:3).map(([s,type,iso,owner,size],n)=>'<button data-do="s'+n+'" class="entry"><span class="row">'+square(n,s[0].toUpperCase())+'<b>'+s+'</b></span><span>'+type+'</span><span>'+iso+'</span>'+pill(n===1)+'<span>'+size+'</span>'+i('chev',16)+'</button>').join('')+'</section>'
+}
+
+// The customer home uses a grouped tool directory instead of the operator dashboard.
+Object.assign(icons,{
+  bell:'M4 17h16l-2-4V9a6 6 0 1 0-12 0v4z M10 20q2 2 4 0',
+  forward:'M3 5h16v7 M3 5l8 7 8-7 M3 5v14h6 M12 17h10l-4-4 M22 17l-4 4',
+  reply:'M10 4l-8 7 8 7v-4q7-1 11 6 1-12-11-12z',
+  filter:'M2 4h20l-8 9v6l-4 2v-8z',
+  check:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M7 12l3 3 7-7',
+  at:'M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0 M16 8v6c0 4 6 2 6-3a10 10 0 1 0-5 10',
+  disk:'M10 3a9 9 0 1 0 11 11H10z M14 2v8h8a9 9 0 0 0-8-8z',
+  key:'M14 6h.01 M21 8a6 6 0 1 0-11.6 2L2 17v5h5v-3h3v-3l2.4-2.5A6 6 0 0 0 21 8z',
+  git:'M6 3v12 M6 21a3 3 0 1 1 0-6 3 3 0 0 1 0 6 M18 9a3 3 0 1 1 0-6 3 3 0 0 1 0 6 M18 9q0 8-9 9',
+  restore:'M3 5v6h6 M3 11a9 9 0 1 1 2 7 M12 7v5l4 2',
+  plusdb:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12q0 3 7 3 M20 6v5 M4 12q0 3 9 3 M18 14v8 M14 18h8',
+  link:'M10 13a4 4 0 0 1 0-6l3-3a5 5 0 0 1 7 7l-2 2 M14 11a4 4 0 0 1 0 6l-3 3a5 5 0 0 1-7-7l2-2',
+  redirect:'M3 20v-7q0-6 6-6h12l-5-5 M21 7l-5 5',
+  lock:'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
+  sliders:'M3 6h5m4 0h9 M3 18h10m4 0h4 M10 4a2 2 0 1 1 0 4 2 2 0 1 1 0-4 M15 16a2 2 0 1 1 0 4 2 2 0 1 1 0-4',
+  chart:'M3 3v18h18 M8 16v-3 M13 16V5 M18 16V9',
+  wp:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0 M5 8l4 10 3-9 3 9 4-10 M4 8h3 M10 8h4'
+})
+let toolFilter='',customerPage='home'
+const folded=new Set()
+const toolGroups=()=>[
+  ['Email',[
+    ['mail',tr('Akun Email','Email Accounts'),'mail','mailbox'],
+    ['webmail','Webmail','at','roundcube'],
+    ['forward',tr('Penerusan Email','Forwarders'),'forward','forwarder'],
+    ['reply',tr('Balasan Otomatis','Autoresponders'),'reply','auto reply'],
+    ['filter',tr('Filter Email','Email Filters'),'filter','spam'],
+    ['delivery',tr('Status Pengiriman','Track Delivery'),'check','smtp']
+  ]],
+  [tr('File','Files'),[
+    ['file','File Manager','file','berkas folder upload'],
+    ['disk',tr('Penggunaan Disk','Disk Usage'),'disk','storage kuota'],
+    ['sftp',tr('Akses SFTP','SFTP Access'),'key','ssh'],
+    ['backup','Backup','backup','cadangan restic'],
+    ['restore',tr('Pemulihan File','File Restore'),'restore','restore pulihkan'],
+    ['code','Git Deployment','git','git version control']
+  ]],
+  [tr('Database','Databases'),[
+    ['database',tr('Kelola Database','Manage Databases'),'database','mysql mariadb'],
+    ['dbuser',tr('Pengguna Database','Database Users'),'users','mysql mariadb'],
+    ['dbbackup',tr('Backup Database','Database Backup'),'plusdb','mysql mariadb']
+  ]],
+  [tr('Domain','Domains'),[
+    ['domains',tr('Domain','Domains'),'globe','website'],
+    ['redirect',tr('Pengalihan','Redirects'),'redirect','redirect'],
+    ['dns','Zone Editor','dns','dns cname mx txt']
+  ]],
+  [tr('Keamanan','Security'),[
+    ['ssl','SSL/TLS','lock','https sertifikat certificate'],
+    ['malware',tr('Pemindai Malware','Malware Scanner'),'shield','antivirus'],
+    ['mfa',tr('Autentikasi Dua Faktor','Two-Factor Authentication'),'key','2fa mfa']
+  ]],
+  [tr('Perangkat Lunak','Software'),[
+    ['wp','WordPress Manager','wp','cms'],
+    ['laravel','Laravel Manager','code','artisan'],
+    ['php',tr('Versi PHP','PHP Version'),'sliders','multiphp']
+  ]],
+  [tr('Metrik dan Lanjutan','Metrics and Advanced'),[
+    ['monitor',tr('Statistik Sumber Daya','Resource Usage'),'chart','monitoring ram cpu'],
+    ['traffic','Bandwidth','monitor','trafik traffic'],
+    ['cron','Cron Jobs','clock','scheduler jadwal']
+  ]]
+]
+const toolsList=()=>toolGroups().flatMap(([,tools])=>tools)
+const toolName=id=>toolsList().find(t=>t[0]===id)?.[1]
+const toolAct=id=>'tool-'+id
+const customerNav=()=>[['home',tr('Alat','Tools'),'home'],['globe',label('globe'),'globe'],['monitor','Monitoring','monitor'],['tool-wp','WordPress','wp'],['tool-webmail','Webmail','mail'],['alerts',tr('Notifikasi','Notifications'),'bell']]
+const usage=()=>[
+ [tr('Penggunaan disk','Disk usage'),'7.9 GB / 20 GB',39.5],
+ ['Bandwidth','12.4 GB / 100 GB',12.4],
+ [tr('Akun email','Email accounts'),'5 / 20',25],
+ ['Database','2 / 10',20],
+ [tr('Situs web','Websites'),'2 / 5',40],
+ ['CPU','18%',18],['RAM','34%',34]]
+function accountCards(){
+ const fact=(a,b)=>'<div class="fact"><small>'+a+'</small>'+b+'</div>'
+ return '<div class="account-info" id="account-info" tabindex="-1"><section class="card"><h2>'+tr('Informasi Umum','General Information')+'</h2><div class="facts">'+
+ fact(tr('Pengguna','Current User'),'<b>aksara</b>')+
+ fact(tr('Domain utama','Primary Domain'),'<button class="link" data-do="s0">'+i('lock',14)+'aksara.example</button>')+
+ fact(tr('Alamat IP bersama','Shared IP Address'),'<code>192.0.2.24</code>')+
+ fact(tr('Direktori utama','Home Directory'),'<code>/home/aksara</code>')+
+ fact(tr('Paket hosting','Hosting Package'),'<b>Business</b>')+
+ '</div></section><section class="card"><h2>'+tr('Statistik','Statistics')+'</h2>'+
+ usage().map(([a,b,c])=>'<div class="meter"><div class="row between"><span>'+a+'</span><small>'+b+'</small></div><div class="bar"><span style="width:'+c+'%"></span></div></div>').join('')+
+ '<button class="link more" data-do="monitor">'+tr('Lihat pemakaian','View usage')+i('arrow',16)+'</button></section></div>'
+}
+function refreshTools(){
+ const value=toolFilter.toLowerCase().trim()
+ const night=['#93baff','#63dfbe','#c7a3ff','#ffc07d','#80d5fc','#ff9cb6']
+ const grid=toolGroups().map(([name,tools],idx)=>{
+   const matches=tools.filter(([id,title,ico,alias])=>[name,title,alias,id].join(' ').toLowerCase().includes(value))
+   if(!matches.length)return ''
+   return '<details class="card" data-group="'+idx+'" '+(value||!folded.has(idx)?'open':'')+'><summary>'+name+i('chev')+'</summary><div class="toolgrid">'+matches.map(([id,title,ico])=>{
+     const c=({webmail:4,forward:2,reply:1,filter:3,delivery:1,file:3,disk:4,sftp:2,backup:0,restore:1,code:5,database:0,dbuser:1,dbbackup:2,domains:4,redirect:1,dns:2,ssl:1,malware:3,mfa:0,wp:4,laravel:5,php:2,traffic:1,cron:3})[id]??0
+     return '<button data-do="'+toolAct(id)+'" style="--icon:'+colors[c][0]+';--tint:'+colors[c][1]+';--night:'+night[c]+'">'+i(ico,35)+'<span>'+title+'</span></button>'
+   }).join('')+'</div></details>'
+ }).join('')
+ const dir=document.querySelector('.toolbox')
+ dir.innerHTML=grid||'<p class="card" id="nohits" role="status">'+tr('Alat tidak ditemukan. Coba kata kunci lain.','No tools found. Try another keyword.')+'</p>'
+ dir.querySelectorAll('details').forEach(d=>d.ontoggle=()=>{
+   if(!d.isConnected||toolFilter.trim())return
+   const n=Number(d.dataset.group)
+   if(d.open)folded.delete(n);else folded.add(n)
+   foldLabel()
+ })
+ foldLabel()
+}
+function foldLabel(){
+ const btn=document.querySelector('.fold')
+ const all=folded.size===toolGroups().length
+ btn.disabled=!!toolFilter.trim()
+ btn.classList.toggle('closed',all)
+ btn.innerHTML=(all?tr('Buka semua','Expand all'):tr('Tutup semua','Collapse all'))+i('chev',16)
+}
+function customerView(){
+ const title=tr('Alat hosting','Hosting tools')
+ const queryText=tr('Cari alat, misalnya Email atau Backup','Search tools, e.g. Email or Backup')
+ const nav=customerNav().map(([id,name,ico])=>'<button title="'+name+'" aria-label="'+name+'" class="'+(id===customerPage?'on':'')+'" data-do="'+id+'">'+i(ico)+'<span>'+name+'</span></button>').join('')
+ const tools='<div class="row between ctitle"><h1>'+title+'</h1><button class="link fold" data-do="fold"></button></div><button class="account-jump card" data-do="info"><span>aksara.example<br><small>Business · 7.9 GB / 20 GB</small></span>'+i('chev')+'</button><div class="tools-layout"><div class="toolbox"></div>'+accountCards()+'</div>'
+ const other='<div class="row between ctitle"><h1>'+label(customerPage)+'</h1><button class="link" data-do="home">'+tr('Semua alat','All tools')+i('arrow',16)+'</button></div>'+(customerPage==='globe'?table():'<div class="panels">'+graphCard()+attention()+'</div>')
+ const bell=tr('Notifikasi','Notifications')
+ app.innerHTML='<button class="shade" data-do="toggle" aria-label="Close"></button><aside><div class="logo">'+logo+'<span>'+(brand?'Langit':'HeraPanel')+'</span></div><nav><div class="heading">'+tr('Menu utama','Main menu')+'</div>'+nav+'</nav><div class="profile"><span class="av">AK</span><div><b>Aksara</b><small>Customer</small></div></div></aside>'+
+ '<main><header>'+iconBtn('menu','toggle',tr('Buka atau kecilkan menu','Toggle menu'))+
+ '<label class="tool-search">'+i('search',18)+'<input id="toolQuery" type="search" autocomplete="off" aria-label="'+queryText+'" placeholder="'+queryText+'"><kbd>/</kbd></label><span class="demo">Demo</span>'+
+ '<button class="icon alert-icon" data-do="alerts" title="'+bell+'" aria-label="'+bell+'">'+i('bell')+'</button><button class="icon" data-do="lang" aria-label="'+tr('Bahasa','Language')+'">'+(lang?'EN':'ID')+'</button>'+iconBtn(document.documentElement.classList.contains('dark')?'sun':'moon','theme',tr('Ganti tema','Switch theme'))+
+ '<select id="role" aria-label="'+tr('Peran demo','Demo role')+'">'+names.map((x,n)=>'<option value="'+n+'" '+(role===n?'selected':'')+'>'+x+'</option>').join('')+'</select></header><div class="wrap">'+(customerPage==='home'?tools:other)+'</div></main>'
+ const q=document.querySelector('#toolQuery')
+ q.value=toolFilter
+ q.oninput=()=>{
+   toolFilter=q.value
+   if(customerPage!=='home'){
+     customerPage='home';showAll=false;render();document.querySelector('#toolQuery').focus()
+   }else refreshTools()
+   scrollTo(0,0)
+ }
+ q.onkeydown=e=>{
+   if(e.key==='Enter'){
+     e.preventDefault()
+     document.querySelector('.toolbox details[open] button')?.click()
+   }
+   if(e.key==='Escape'){e.preventDefault();q.value='';q.oninput()}
+ }
+ if(customerPage==='home')refreshTools()
+}
+function inspectTool(id){
+ const ready=tr('Aktif','Active'),empty=tr('Belum diatur','Not configured')
+ const summary={
+   mail:['2 '+tr('kotak','mailboxes'),'3 '+tr('kotak','mailboxes')],webmail:['Roundcube','Roundcube'],
+   forward:[tr('1 penerusan','1 forwarder'),empty],reply:[empty,empty],filter:['Rspamd','Rspamd'],delivery:[tr('Terkirim','Delivered'),tr('Terkirim','Delivered')],
+   file:['4.8 GB','3.1 GB'],disk:['4.8 GB','3.1 GB'],sftp:[tr('1 kunci','1 key'),empty],
+   backup:[tr('Eksternal tertunda','Remote pending'),tr('Berhasil','Successful')],restore:['2 '+tr('salinan','snapshots'),'2 '+tr('salinan','snapshots')],code:['Manual','Git'],
+   database:['aksara_wp','aksara_shop'],dbuser:['wp_app','shop_app'],dbbackup:['MariaDB · 02.00','MariaDB · 02.15'],
+   domains:['WordPress','Laravel'],redirect:['HTTPS','HTTPS'],dns:['Cloudflare','Cloudflare'],
+   ssl:[days(68),days(6)],malware:[tr('Belum dipindai','Not scanned'),tr('Belum dipindai','Not scanned')],
+   wp:[ready,null],laravel:[null,ready],php:['PHP 8.3','PHP 8.3'],traffic:['8.1 GB','4.3 GB'],cron:['WP-Cron','Laravel Scheduler']
+ }
+ if(id==='mfa')return details(toolName(id),'aksara',[[tr('Status akun','Account status'),ready],[tr('Metode','Method'),'TOTP']])
+ if(id==='monitor')return act('monitor')
+ const rows=visible().map(([s],n)=>[s,summary[id][n],'s'+n]).filter(row=>row[1])
+ details(toolName(id),tr('Ringkasan per situs · Data contoh','Website summary · Sample data'),rows)
+}
+function customerAction(k){
+ if(k==='fold'){
+   if(folded.size===toolGroups().length)folded.clear()
+   else toolGroups().forEach((_,n)=>folded.add(n))
+   refreshTools();return true
+ }
+ if(k==='info'){document.querySelector('#account-info').focus({preventScroll:true});document.querySelector('#account-info').scrollIntoView();return true}
+ if(k==='alerts'){details(tr('Notifikasi','Notifications'),tr('Ada 2 hal yang perlu diperiksa','2 items need attention'),notices().map(([,a,b],n)=>[a,b,'a'+n]));return true}
+ if(k.startsWith('tool-')){inspectTool(k.slice(5));return true}
+ if(k==='backup'){inspectTool('backup');return true}
+ if(['monitor','globe','home'].includes(k)){
+   if(modal.open)modal.close()
+   customerPage=k;toolFilter='';showAll=k==='globe';render();scrollTo(0,0);return true
+ }
+ return false
+}
+document.addEventListener('keydown',e=>{
+ if(role!==2||modal.open||e.key!=='/'||e.target.matches('input,select,textarea'))return
+ e.preventDefault();document.querySelector('#toolQuery').focus()
+})
+window.addEventListener('hashchange',()=>{
+ if(modal.open)modal.close()
+ role=location.hash==='#customer'?2:0
+ showAll=false;customerPage='home';toolFilter='';document.body.classList.remove('open')
+ render();scrollTo(0,0)
+})
+function render(){
+document.documentElement.lang=lang?'en':'id'
+document.body.classList.toggle('customer',role===2)
+if(role===2)return customerView()
+const t=tr('Cari menu atau domain','Find a page or domain')
+const heading=showAll?label('globe'):tr(['Ringkasan server','Ringkasan reseller','Ringkasan hosting'],['Server overview','Reseller overview','Hosting overview'])[role]
+const subtitle=['JKT-01 · Ubuntu 24.04 LTS · 4 GB RAM','Langit Studio · 3 '+tr('akun hosting','hosting accounts'),'Aksara · '+tr('Paket','Plan')+' Business'][role]
+app.innerHTML='<button class="shade" data-do="toggle" aria-label="Close"></button><aside><div class="logo">'+logo+'<span>'+(brand&&role?'Langit':'HeraPanel')+'</span></div><nav>'+navGroups().map((list,n)=>'<div class="heading">'+tr(['Utama','Kelola','Layanan'],['Main','Manage','Services'])[n]+'</div>'+list.map(navBtn).join('')).join('')+'</nav><div class="profile"><span class="av">'+['HF','LS','AK'][role]+'</span><div><b>'+['Hana Farah','Langit Studio','Aksara'][role]+'</b><small>'+names[role]+'</small></div></div></aside><main><header>'+iconBtn('menu','toggle',tr('Buka atau kecilkan menu','Toggle menu'))+
+'<button class="search" data-do="search" aria-label="'+t+'">'+i('search',17)+'<span>'+t+'</span><kbd>Ctrl K</kbd></button><span class="demo">'+'Demo'+'</span><button class="icon" data-do="lang" aria-label="'+tr('Bahasa','Language')+'">'+(lang?'EN':'ID')+'</button>'+iconBtn(document.documentElement.classList.contains('dark')?'sun':'moon','theme',tr('Ganti tema','Switch theme'))+
+'<select aria-label="'+tr('Peran demo','Demo role')+'" id="role">'+names.map((x,n)=>'<option value="'+n+'" '+(role===n?'selected':'')+'>'+x+'</option>').join('')+'</select></header><div class="wrap"><div class="row between title"><div><h1>'+heading+'</h1><p>'+subtitle+'</p></div><span class="pill"><span class="dot"></span>'+tr('Semua situs aktif','All websites online')+'</span></div>'+
+(showAll?'':'<div class="panels">'+graphCard()+attention()+'</div><h2 class="section">'+tr('Akses cepat','Quick access')+'</h2><div class="actions">'+shortcuts().map((x,n)=>'<button class="card" data-do="'+x+'">'+square(n,i(x,21))+label(x)+'</button>').join('')+'</div>')+table()+'</div></main>'
+}
+function details(title,desc,items){
+modal.innerHTML='<div class="row between"><h2>'+title+'</h2>'+iconBtn('x','close',tr('Tutup','Close'))+'</div><p>'+desc+'</p>'+items.map(([a,b,k])=>k?'<button class="detail" data-do="'+k+'"><span>'+a+'</span><small>'+b+'</small>'+i('chev',16)+'</button>':'<div class="detail"><span>'+a+'</span><small>'+b+'</small></div>').join('')
+if(!modal.open)modal.showModal()
+}
+function search(){
+details(tr('Pencarian','Search'),tr('Menu dan situs yang bisa Anda akses','Pages and sites you can access'),[])
+modal.insertAdjacentHTML('beforeend','<input id="q" type="search" autocomplete="off" aria-label="'+tr('Cari','Search')+'" placeholder="'+tr('Cari menu atau domain','Find a page or domain')+'"><div id="results"></div>')
+const q=document.querySelector('#q'),res=document.querySelector('#results')
+const options=role===2
+ ? [...customerNav().map(([id,name,ico])=>[name,id,ico]),...toolsList().map(([id,name,ico])=>[name,toolAct(id),ico]),...visible().map(([s],n)=>[s,'s'+n,'globe'])]
+ : [...navGroups().flat().map(k=>[label(k),k,k]),...visible().map(([s],n)=>[s,'s'+n,'globe'])]
+q.oninput=()=>{res.innerHTML=options.filter(([x])=>x.toLowerCase().includes(q.value.trim().toLowerCase())).map(([x,k,ico])=>'<button class="detail" data-do="'+k+'">'+i(ico)+'<span>'+x+'</span></button>').join('')||'<p>'+tr('Tidak ada hasil','No results')+'</p>'}
+q.oninput();q.focus();q.onkeydown=e=>{if(e.key==='Enter')res.querySelector('button')?.click();if(e.key==='ArrowDown'){e.preventDefault();res.querySelector('button')?.focus()}}
+}
+function inspect(key){
+const active=tr('Aktif','Active'),late=tr('Tertunda','Pending')
+if(/^s\d$/.test(key)){
+const n=+key[1],[s,t,iso,owner,size]=visible()[n]
+const rows=[[tr('Aplikasi','Application'),t+' · PHP 8.3'],[tr('Isolasi','Isolation'),iso],[tr('Ukuran','Size'),size],['SSL',days(n===1?6:68)]]
+if(role!==1)rows.push(['Backup',n===0?late:tr('Berhasil','Successful'),'backup'])
+return details(s,owner+' · '+tr('Produksi','Production'),rows)
+}
+if(/^a\d$/.test(key)){
+let n=+key[1],a=notices()[n]
+return details(a[1],a[2],n===0?[[tr('Otomatisasi','Automation'),tr('Periksa DNS','Review DNS')],[tr('Detail situs','Website details'),a[2],'s1']]:role===1?[[label('users'),'3 / 4','users']]:[['Backup '+tr('lokal','local'),tr('Berhasil','Successful')],[tr('Tujuan eksternal','Remote target'),tr('Menunggu koneksi','Waiting for connection')],[tr('Detail situs','Website details'),a[2],'s0']])
+}
+const rows=visible().map(([s,t,iso,owner,size],n)=>[s,({dns:'Cloudflare',mail:(n+2)+' '+tr('kotak','mailboxes'),file:size,database:'MariaDB',code:n===1?'Git':'Manual',shield:'SSL · '+days(n===1?6:68),backup:n===0?late:tr('Berhasil','Successful')})[key],'s'+n])
+let data=({box:role===1?[['Starter','5 GB'],['Business','20 GB']]:[['Nginx',active],['MariaDB',active],['Roundcube',active],['PowerDNS',tr('Tidak terpasang','Not installed')]],users:[...new Set(visible().map(s=>s[3]))].map(o=>[o,visible().filter(s=>s[3]===o).length+' '+tr('situs','sites')]),monitor:metricNames().map((m,n)=>[m,sample()[n]+'%','m'+n]),brand:[[tr('Nama panel','Panel name'),brand?'Langit':'HeraPanel'],[tr('Ganti merek contoh','Switch demo branding'),brand?'HeraPanel':'Langit','rebrand']]})[key]||rows
+details(label(key),names[role]+' · '+tr('Data contoh','Sample data'),data)
+}
+function act(k){
+if(k==='toggle'){document.body.classList.toggle(innerWidth<=860?'open':'slim');if(document.body.classList.contains('open'))document.querySelector('nav button').focus();return}
+document.body.classList.remove('open')
+if(k==='search')return search()
+if(k==='close'){modal.close();return}
+if(role===2&&customerAction(k))return
+if(!['theme','lang','rebrand','globe','home'].includes(k)&&!/^([rm])\d$/.test(k))return inspect(k)
+if(modal.open)modal.close()
+if(k==='theme')document.documentElement.classList.toggle('dark')
+else if(k==='lang')lang=1-lang
+else if(k==='rebrand')brand=!brand
+else if(k==='globe'||k==='home'){showAll=k==='globe';scrollTo(0,0)}
+else if(/^r\d$/.test(k))range=+k[1]
+else if(/^m\d$/.test(k)){showAll=false;metric=+k[1]}
+else return inspect(k)
+render()
+document.querySelector('[data-do="'+k+'"]:not(.shade)')?.focus({preventScroll:true})
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)act(b.dataset.do);else if(e.target===modal&&e.target.getBoundingClientRect().top>e.clientY)modal.close()})
+document.addEventListener('change',e=>{if(e.target.id==='role'){role=+e.target.value;customerPage='home';toolFilter='';document.body.classList.remove('open');showAll=false;metric=0;render();scrollTo(0,0);document.querySelector('#role').focus()}})
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();act('search')}if(e.key==='Escape'&&document.body.classList.contains('open')){document.body.classList.remove('open');document.querySelector('header button').focus()}})
+render()
+</script>
+</body></html>

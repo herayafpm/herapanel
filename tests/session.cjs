@@ -1,0 +1,224 @@
+const { spawn, execFileSync } = require("node:child_process");
+const fs = require("node:fs"),
+  path = require("node:path"),
+  assert = require("node:assert/strict");
+const cwd = fs.mkdtempSync(
+  path.join(require("node:os").tmpdir(), "hera-test-"),
+);
+const exe = path.resolve(
+  "target/debug/hera" + (process.platform === "win32" ? ".exe" : ""),
+);
+const url = "http://127.0.0.1:8787";
+async function test() {
+  const demo = execFileSync(exe, ["init-demo"], { cwd, encoding: "utf8" });
+  const passwords = Object.fromEntries(
+    demo
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.split(" ")),
+  );
+  const service = spawn(exe, ["serve"], { cwd });
+  try {
+    await Promise.race([
+      require("node:events").once(service.stdout, "data"),
+      require("node:events")
+        .once(service, "exit")
+        .then(() => {
+          throw Error("Server failed");
+        }),
+    ]);
+    const post = (action, data, cookie = "") =>
+      fetch(url + "/api/" + action, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json", "x-hera": "1" },
+        body: JSON.stringify(data),
+      });
+    const me = (cookie) =>
+      fetch(url + "/api/me?role=admin", { headers: { cookie } });
+    assert.equal((await me("")).status, 401);
+    assert.equal(
+      (await post("login", { name: "admin", password: "wrong" })).status,
+      401,
+    );
+    for (const [name, owners] of Object.entries({
+      admin: ["aksara", "aksara", "selaras", "bumi"],
+      studio: ["aksara", "aksara", "selaras"],
+      aksara: ["aksara", "aksara"],
+      bumi: ["bumi"],
+    })) {
+      const login = await post("login", { name, password: passwords[name] });
+      assert.equal(login.status, 204);
+      const cookie = login.headers.get("set-cookie").split(";")[0];
+      const data = await (await me(cookie)).json();
+      assert.deepEqual(
+        data.sites.map((s) => s.owner),
+        owners,
+      );
+      assert.equal((await post("logout", null, cookie)).status, 204);
+      assert.equal((await me(cookie)).status, 401);
+      console.log(name, "OK");
+    }
+    const signIn = async (name, password = passwords[name]) => {
+      const r = await post("login", { name, password });
+      assert.equal(r.status, 204);
+      return r.headers.get("set-cookie").split(";")[0];
+    };
+    const change = async (cookie, action, body, status = 200) => {
+      const r = await post("manage", { action, ...body }, cookie);
+      if (r.status !== status)
+        throw Error(action + " " + r.status + " " + (await r.text()));
+      if (status === 200) return r.json();
+    };
+    const admin = await signIn("admin"),
+      studio = await signIn("studio"),
+      customer = await signIn("aksara");
+    const planInput = { name: "Mini", slots: 1, disk: 5 };
+    await change(customer, "Plan", planInput, 403);
+    await change(studio, "Suspend", { id: 5, value: true }, 403);
+    await change(studio, "Delete", { kind: "site", id: 4 }, 403);
+    let d = await change(studio, "Plan", planInput);
+    const plan = d.plans.find((p) => p.name === "Mini").id;
+    const acct = {
+      name: "testuser",
+      plan,
+      role: "customer",
+      password: "demo-test-account-155",
+    };
+    d = await change(studio, "Account", acct);
+    const id = d.accounts.find((a) => a.name === "testuser").id;
+    const login = await signIn(acct.name, acct.password);
+    const site = {
+      domain: "one.example",
+      app: "PHP",
+      mode: "Container",
+      owner: id,
+    };
+    await change(customer, "Site", site, 403);
+    await change(login, "Site", { ...site, mode: "Native" }, 403);
+    d = await change(login, "Site", site);
+    const sid = d.sites[0].id;
+    await change(login, "Site", { ...site, domain: "two.example" }, 409);
+    await change(studio, "Plan", { ...planInput, id: plan, disk: 100 }, 409);
+    await change(studio, "Delete", { kind: "plan", id: plan }, 409);
+    await change(studio, "Delete", { kind: "account", id }, 409);
+    d = await change(studio, "Site", {
+      ...site,
+      domain: "new.example",
+      id: sid,
+    });
+    assert.equal(d.sites.find((s) => s.id === sid).domain, "new.example");
+    await change(studio, "Pause", { id: sid, value: true });
+    await change(studio, "Suspend", { id, value: true });
+    assert.equal((await me(login)).status, 401);
+    assert.equal(
+      (await post("login", { name: acct.name, password: acct.password }))
+        .status,
+      401,
+    );
+    await change(studio, "Suspend", { id, value: false });
+    d = await change(studio, "Account", {
+      ...acct,
+      id,
+      name: "renamed",
+      password: null,
+    });
+    assert.equal(d.sites.find((s) => s.id === sid).paused, 1);
+    await change(studio, "Delete", { kind: "site", id: sid });
+    await change(studio, "Delete", { kind: "account", id });
+    await change(studio, "Delete", { kind: "plan", id: plan });
+    await change(admin, "Suspend", { id: 2, value: true });
+    assert.equal((await me(studio)).status, 401);
+    assert.equal((await me(customer)).status, 401);
+    await change(admin, "Suspend", { id: 2, value: false });
+    console.log("management OK");
+    if (process.env.TEST_BROWSER) {
+      const b = await require("playwright").chromium.launch({
+        channel: "chrome",
+      });
+      try {
+        const p = await b.newPage();
+        p.setDefaultTimeout(8000);
+        await p.goto(url);
+        await p.fill("[name=name]", "aksara");
+        await p.fill("[name=password]", passwords.aksara);
+        await p.click("form button");
+        await p.waitForSelector("article");
+        assert.equal(await p.locator("article").count(), 2);
+        if (process.env.HERA_SCREENSHOTS)
+          await p.screenshot({
+            path: path.join(require("os").tmpdir(), "hera-customer.png"),
+          });
+        await p.reload();
+        await p.waitForSelector("article");
+        await p.fill("[type=search]", "toko");
+        assert.equal(await p.locator("article").count(), 1);
+        await p.click("header button");
+        await p.waitForSelector("form");
+        console.log("React OK");
+        const screenshot = async (tag) => {
+          if (process.env.HERA_SCREENSHOTS)
+            await p.screenshot({
+              path: path.join(require("os").tmpdir(), "hera-" + tag + ".png"),
+            });
+        };
+        await p.fill("[name=name]", "studio");
+        await p.fill("[name=password]", passwords.studio);
+        await p.click("form button");
+        await p.waitForSelector("article");
+        await screenshot("reseller");
+        const button = async (text) =>
+          p.getByRole("button", { name: text, exact: true }).first().click();
+        const save = async () => {
+          await button("Simpan");
+          await p.waitForSelector("dialog", {
+            state: "detached",
+            timeout: 5000,
+          });
+        };
+        await button("Tambah paket");
+        await p.fill("dialog input[name=name]", "Browser");
+        await save();
+        await button("Tambah akun");
+        await p.fill("dialog [name=name]", "browseruser");
+        await p.fill("dialog [name=password]", "browser-test-only");
+        await p.selectOption("dialog [name=plan]", { index: 1 });
+        await save();
+        await button("Tambah situs");
+        await p.fill("[name=domain]", "browser.example");
+        await p.selectOption("dialog [name=owner]", { label: "browseruser" });
+        await save();
+        await p
+          .locator("article")
+          .filter({ hasText: "browser.example" })
+          .getByText("Edit")
+          .click();
+        await p.fill("[name=domain]", "new-browser.example");
+        await save();
+        await p.reload();
+        await p.waitForSelector("article");
+        await button("Hapus new-browser.example");
+        await button("Hapus");
+        await p.waitForSelector("dialog", { state: "detached" });
+        await button("Akun hosting");
+        await p.setViewportSize({ width: 390, height: 844 });
+        await screenshot("mobile");
+        assert(
+          await p.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+        await button("Keluar");
+        await p.waitForSelector("form");
+        console.log("Browser CRUD OK");
+      } finally {
+        await b.close();
+      }
+    }
+  } finally {
+    service.kill();
+  }
+}
+test().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

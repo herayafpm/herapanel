@@ -1,0 +1,30 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,role TEXT NOT NULL CHECK(role IN ('admin','reseller','customer')),parent INTEGER REFERENCES users(id),digest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sites(id INTEGER PRIMARY KEY,domain TEXT UNIQUE NOT NULL,owner INTEGER NOT NULL REFERENCES users(id),app TEXT NOT NULL,mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS plans(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ manager INTEGER NOT NULL REFERENCES users(id),
+ name TEXT NOT NULL COLLATE NOCASE,
+ slots INTEGER NOT NULL CHECK(slots BETWEEN 1 AND 100000),
+ disk INTEGER NOT NULL CHECK(disk BETWEEN 1 AND 1000000),
+ UNIQUE(manager,name)
+);
+CREATE TABLE IF NOT EXISTS subscriptions(
+ uid INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ plan INTEGER NOT NULL REFERENCES plans(id),
+ suspended INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS paused(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE
+);
+CREATE VIEW IF NOT EXISTS members AS
+ SELECT u.id,u.name,u.role,u.parent,sub.plan,sub.suspended,
+ (sub.suspended OR coalesce(up.suspended,0)) AS blocked,
+ p.name AS package,p.slots,p.disk,p.manager,
+ (SELECT count(*) FROM sites WHERE owner=u.id) AS used
+ FROM users u JOIN subscriptions sub ON sub.uid=u.id
+ JOIN plans p ON sub.plan=p.id LEFT JOIN subscriptions up ON up.uid=u.parent;
+CREATE VIEW IF NOT EXISTS actors AS
+ SELECT u.id,u.name,u.role,u.digest FROM users u LEFT JOIN members m ON m.id=u.id
+ WHERE u.role='admin' OR m.blocked=0;

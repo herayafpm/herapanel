@@ -1,0 +1,15 @@
+-- Assign existing demo accounts only once. New accounts get an explicit plan.
+SAVEPOINT bootstrap;
+INSERT OR IGNORE INTO plans(manager,name,slots,disk)
+ SELECT DISTINCT coalesce(u.parent,a.id),'Business',5,20
+ FROM users u JOIN users a ON a.role='admin'
+ WHERE u.role='customer' AND u.id NOT IN (SELECT uid FROM subscriptions);
+INSERT OR IGNORE INTO plans(manager,name,slots,disk)
+ SELECT a.id,'Agency',25,100 FROM users a WHERE a.role='admin'
+ AND EXISTS(SELECT 1 FROM users WHERE role='reseller' AND id NOT IN (SELECT uid FROM subscriptions));
+INSERT INTO subscriptions(uid,plan)
+ SELECT u.id,p.id FROM users u JOIN users a ON a.role='admin'
+ JOIN plans p ON p.manager=coalesce(u.parent,a.id)
+ AND p.name=CASE u.role WHEN 'reseller' THEN 'Agency' ELSE 'Business' END
+ WHERE u.role!='admin' AND u.id NOT IN (SELECT uid FROM subscriptions);
+RELEASE bootstrap;

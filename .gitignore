@@ -1,0 +1,6 @@
+/.tools/
+/target/
+/out/
+.env
+/data/
+/ui/node_modules/
