@@ -1,0 +1,11 @@
+[Unit]
+Description=HeraPanel WSL provisioning
+After=hera-panel.service hera-db.service
+Wants=hera-db.service
+[Service]
+WorkingDirectory=/opt/hera
+ExecStart=/usr/bin/python3 -uB /opt/hera/lab/agent.py
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

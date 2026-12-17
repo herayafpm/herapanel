@@ -28,3 +28,36 @@ CREATE VIEW IF NOT EXISTS members AS
 CREATE VIEW IF NOT EXISTS actors AS
  SELECT u.id,u.name,u.role,u.digest FROM users u LEFT JOIN members m ON m.id=u.id
  WHERE u.role='admin' OR m.blocked=0;
+
+CREATE TABLE IF NOT EXISTS deployments(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE RESTRICT,
+ cpu INTEGER NOT NULL CHECK(cpu BETWEEN 10 AND 200),
+ ram INTEGER NOT NULL CHECK(ram BETWEEN 256 AND 2048),
+ disk INTEGER NOT NULL CHECK(disk BETWEEN 1 AND 10),
+ tasks INTEGER NOT NULL CHECK(tasks BETWEEN 32 AND 512),
+ state TEXT NOT NULL DEFAULT 'queued',
+ generation INTEGER NOT NULL DEFAULT 1,
+ message TEXT NOT NULL DEFAULT ''
+);
+CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,app,mode ON sites
+WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
+BEGIN SELECT RAISE(ABORT,'deployed site'); END;
+
+CREATE TABLE IF NOT EXISTS operations(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ site INTEGER NOT NULL REFERENCES deployments(site),
+ actor INTEGER NOT NULL REFERENCES users(id),
+ session TEXT NOT NULL,
+ generation INTEGER NOT NULL,
+ kind TEXT NOT NULL,
+ payload TEXT NOT NULL,
+ requested_disk INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'queued',
+ result TEXT NOT NULL DEFAULT '{}',
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_operation ON operations(site)
+ WHERE state IN ('queued','running');
+CREATE TRIGGER IF NOT EXISTS deployment_busy BEFORE UPDATE OF generation ON deployments
+WHEN EXISTS(SELECT 1 FROM operations WHERE site=old.site AND state IN ('queued','running'))
+BEGIN SELECT RAISE(ABORT,'operation pending'); END;

@@ -1,0 +1,32 @@
+#!/bin/bash
+# Run from a trusted repo root in the Ubuntu 24.04 lab. Never overwrite a live DB.
+set -euo pipefail
+binary=${1:-target/debug/hera}
+test -x "$binary"
+for dependency in restic certbot git mariadb-dump resize2fs; do command -v "$dependency" >/dev/null; done
+getent passwd hera-git >/dev/null || useradd -r -U -M -d /var/lib/hera-git -s /usr/sbin/nologin hera-git
+install -d -m700 -o hera-git -g hera-git /var/lib/hera-git
+test "$(id -u)" = 0
+test -S /run/hera-db/mariadb.sock
+test -f /opt/hera/releases/wordpress/wp-settings.php
+test -f /opt/hera/releases/laravel/vendor/autoload.php
+test -d /var/lib/hera-lab/homes
+test -d /var/lib/hera-lab/php
+getent passwd hera-panel >/dev/null || useradd -r -U -M -s /usr/sbin/nologin -d /var/lib/hera-panel hera-panel
+test "$(id -u hera-panel)" != 0
+install -d -m750 -g hera-panel /var/lib/hera-panel
+install -d -o hera-panel -g hera-panel -m700 /var/lib/hera-panel/data
+install -d /opt/hera/lab
+install -m755 "$binary" /opt/hera/hera.new
+mv -T /opt/hera/hera.new /opt/hera/hera
+install -m644 lab/*.py lab/*.php /opt/hera/lab/
+install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
+install -m644 deploy/hera-{panel,agent}.service /etc/systemd/system/
+if ! test -e /var/lib/hera-panel/data/hera.db; then
+    (cd /var/lib/hera-panel; umask 077; set -C
+     runuser -u hera-panel -- /opt/hera/hera init-demo > /root/hera-panel-login)
+fi
+systemctl daemon-reload
+systemctl enable hera-panel hera-agent
+systemctl restart hera-panel
+systemctl restart hera-agent

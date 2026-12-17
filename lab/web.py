@@ -1,0 +1,218 @@
+"""Local-only Nginx frontend and minimal PHP-FPM filesystem for the lab."""
+import pwd
+import subprocess
+from pathlib import Path
+
+frontend = 'hera-nginx'
+address = '127.0.0.1:18787'
+fpm = '/usr/sbin/php-fpm8.3'
+
+
+def prepare_root(base, site, names):
+    root = base / 'php' / site['linux_user']
+    for folder in ('tmp', 'proc', 'dev', 'run/fpm', 'run/db', 'data', 'etc', 'app'):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    (root / 'tmp').chmod(0o1777)
+    modules = 'mysqlnd mysqli pdo pdo_mysql mbstring ctype fileinfo iconv tokenizer dom xml simplexml xmlreader xmlwriter exif'.split()
+    cache = '''zend_extension=/opcache.so
+opcache.enable=1
+opcache.memory_consumption=64
+opcache.interned_strings_buffer=8
+opcache.max_accelerated_files=10000
+opcache.validate_timestamps=1
+opcache.revalidate_freq=2
+opcache.jit_buffer_size=0
+'''
+    (root / 'etc/php.ini').write_text(cache + 'date.timezone=UTC\nlog_errors=On\nerror_log=/data/php-errors.log\n' +
+        ''.join(f'extension=/{mod}.so\n' for mod in modules))
+    for module in [m + '.so' for m in modules + ['opcache']]:
+        subprocess.run(['install', '-m644', '/usr/lib/php/20230831/' + module, root / module], check=True)
+    (root / 'app/check.php').write_bytes(Path(__file__).with_name('check.php').read_bytes())
+    libs = subprocess.check_output(['ldd', fpm, *(str(root / (m + '.so')) for m in modules + ['opcache'])], text=True)
+    paths = [part for part in libs.split() if part.startswith('/') and not part.endswith(':')]
+    for path in [fpm, '/usr/share/zoneinfo/UTC', *set(paths)]:
+        subprocess.run(['install', '-D', '-m755', path, root / path[1:]], check=True)
+    (root / 'etc/fpm.conf').write_text(f"""[global]
+daemonize = no
+error_log = /tmp/fpm.log
+[site]
+listen = /run/fpm/php.sock
+listen.mode = 0666
+pm = ondemand
+pm.max_children = 3
+pm.process_idle_timeout = 15s
+pm.max_requests = 200
+request_terminate_timeout = 15s
+security.limit_extensions = .php
+env[HERA_DB] = {site['database']}
+env[HERA_PEERS] = {','.join(n for n in names if n != site['database']) or ','}
+env[HERA_SITE] = {site['site']}
+env[HERA_RUNTIME] = {site['backend']}
+php_admin_value[memory_limit] = 64M
+php_admin_flag[display_errors] = off
+php_admin_flag[expose_php] = off
+""")
+    (root / 'app/index.php').write_text("""<?php
+umask(0077);
+header('Content-Type: application/json');
+$site = getenv('HERA_SITE');
+if (file_put_contents('/data/own', $site, LOCK_EX) === false ||
+    file_get_contents('/data/own') !== $site || is_writable('/app') ||
+    file_exists('/srv/hera') || file_exists('/mnt/c') || file_exists('/var/mail') ||
+    file_exists('/run/podman') || file_exists('/var/lib/hera-lab')) {
+    http_response_code(500);
+    exit;
+}
+try {
+    require '/app/check.php';
+} catch (Throwable $error) {
+    http_response_code(503);
+    exit;
+}
+$cache = function_exists('opcache_get_status') ? opcache_get_status(false) : false;
+$stats = $cache['opcache_statistics'] ?? [];
+echo json_encode(['opcache' => [
+    'enabled' => $cache['opcache_enabled'] ?? false,
+    'full' => $cache['cache_full'] ?? null,
+    'scripts' => $stats['num_cached_scripts'] ?? 0,
+    'hits' => $stats['hits'] ?? 0,
+    'misses' => $stats['misses'] ?? 0,
+    'used' => $cache['memory_usage']['used_memory'] ?? 0,
+], 'denied' => $denied, 'site' => $site, 'runtime' => getenv('HERA_RUNTIME'),
+                  'sapi' => PHP_SAPI, 'php' => PHP_VERSION]);
+""")
+    return root
+
+
+def sockets(sites, suffix="lab"):
+    try:
+        user = pwd.getpwnam(frontend)
+    except KeyError:
+        subprocess.run(['useradd', '--system', '-U', '-M', '-s', '/usr/sbin/nologin', frontend], check=True)
+        user = pwd.getpwnam(frontend)
+    if user.pw_uid == 0 or user.pw_shell != '/usr/sbin/nologin':
+        raise ValueError('Unexpected frontend user')
+    rules = Path(f'/etc/tmpfiles.d/hera-{suffix}.conf')
+    rules.write_text(''.join(
+        f"d {Path(s['socket']).parent} 0710 {s['linux_user']} {frontend} -\n" for s in sites))
+    subprocess.run(['systemd-tmpfiles', '--create', rules], check=True)
+
+
+def nginx(base, units, sites, panel=False):
+    address = "127.0.0.1:18788" if panel else "127.0.0.1:18787"
+    config = base / ('sites.conf' if panel else 'nginx.conf')
+    body = """daemon off;
+worker_processes 1;
+pid /run/hera-nginx/nginx.pid;
+error_log stderr;
+events { worker_connections 256; }
+http {
+    access_log off;
+    include /etc/nginx/mime.types;
+    server_tokens off;
+    client_body_temp_path /run/hera-nginx/body;
+    fastcgi_temp_path /run/hera-nginx/fcgi;
+    proxy_temp_path /run/hera-nginx/proxy;
+    uwsgi_temp_path /run/hera-nginx/uwsgi;
+    scgi_temp_path /run/hera-nginx/scgi;
+""" + f"    server {{ listen {address} default_server; return 404; }}\n"
+    for site in sites:
+        if panel:
+            entry = {'PHP':'/app/index.php', 'WordPress':'/data/www/index.php',
+                     'Laravel':'/data/www/public/index.php'}[site['app']]
+            import siteops
+            import public_site
+            version = siteops.active(site['linux_user'])
+            if version:
+                script = 'public/index.php' if site['app']=='Laravel' else 'index.php'
+                entry = f'/data/.hera-releases/{version}/{script}'
+            cert = public_site.certificate(site)
+            https = ''
+            if (cert/'fullchain.pem').exists():
+                https = f'''listen 127.0.0.1:18443 ssl;
+        ssl_certificate {cert}/fullchain.pem;
+        ssl_certificate_key {cert}/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;'''
+            body += f'''    server {{
+        {https}
+        listen {address};
+        server_name {site['domain']};
+        location = / {{
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME {entry};
+            fastcgi_pass unix:{site['socket']};
+        }}
+        location / {{ return 404; }}
+'''
+            if site['app']=='WordPress':
+                body += '''        location ~ ^/(wp-includes|wp-content/themes)/.+[.](css|js|png|svg|webp|woff2|jpg|gif)$ {
+            root /opt/hera/releases/wordpress;
+            disable_symlinks on;
+        }
+'''
+            body += '    }\n'
+            continue
+        entry = '/data/www/public/index.php' if site['site'] == 'laravel' else '/data/www/index.php'
+        app = ''
+        if (Path(site['volume']) / 'www').is_dir():
+            app = f"""        location = / {{
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME {entry};
+            fastcgi_pass unix:{site['socket']};
+        }}
+"""
+            if site['site'] != 'laravel':
+                app += f"""        location ~ ^/(wp-includes|wp-content/themes)/.+[.](css|js|png|svg|webp|woff2|jpg|gif)$ {{
+            root /var/cache/hera-apps/wordpress;
+            disable_symlinks on;
+        }}
+"""
+        probe = '/__hera' if app else '/'
+        body += f"""    server {{
+        listen {address};
+        server_name {site['site']}.hera.test;
+{app}        location = {probe} {{
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME /app/index.php;
+            fastcgi_pass unix:{site['socket']};
+        }}
+        location / {{ return 404; }}
+    }}
+"""
+    if panel and '18443 ssl;' in body:
+        body += '    server { listen 127.0.0.1:18443 ssl default_server; ssl_reject_handshake on; return 404; }\n'
+    service = 'hera-sites' if panel else 'hera-nginx'
+    body = body.replace('/run/hera-nginx/', '/run/' + service + '/')
+    unit = service + '.service'
+    if panel:
+        runtime = Path('/run/hera-sites')
+        subprocess.run(['install','-d','-o',frontend,'-g',frontend,runtime],check=True)
+        candidate = config.with_suffix('.new')
+        candidate.write_text(body + '}\n')
+        subprocess.run(['runuser','-u',frontend,'--','nginx','-t','-e','stderr','-c',candidate],check=True)
+        candidate.replace(config)
+    else:
+        config.write_text(body + '}\n')
+    (units / unit).write_text(f"""[Unit]
+Description=Hera lab loopback frontend
+[Service]
+User={frontend}
+Group={frontend}
+RuntimeDirectory={service}
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStartPre=/usr/sbin/nginx -e stderr -t -c {config}
+ExecStart=/usr/sbin/nginx -e stderr -c {config}
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/srv/hera/sites {base}/homes {base}/php
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+""")
+    for args in [('daemon-reload',), ('enable', unit), ('reload-or-restart' if panel else 'restart', unit)]:
+        subprocess.run(['systemctl', *args], check=True)

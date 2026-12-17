@@ -1,0 +1,8 @@
+{
+  "quick": false,
+  "normal": 1800,
+  "spike": 300,
+  "worker_interval": 5,
+  "ram_mib": 7624.765625,
+  "start": "2026-12-17 01:22:38 WIB"
+}

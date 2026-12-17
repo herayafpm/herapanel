@@ -9,14 +9,14 @@ fn run() -> Result<(), String> {
         [cmd] if cmd == "serve" => web::serve(),
         [cmd] if cmd == "init-demo" => web::demo(),
         [cmd] if cmd == "doctor" => host::check(),
-        [cmd, path] if cmd == "plan" => {
+        [cmd, path] if cmd == "plan" || cmd == "matrix" => {
             let input = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let output = plan::compile(&input)?;
+            let output = if cmd == "matrix" { plan::matrix(&input)? } else { plan::compile(&input)? };
             println!("{output}");
             Ok(())
         }
         _ => {
-            Err("Usage: hera doctor | hera plan <sites.json> | hera init-demo | hera serve".into())
+            Err("Usage: hera doctor | hera plan <sites.json> | hera matrix <lab.json> | hera init-demo | hera serve".into())
         }
     }
 }

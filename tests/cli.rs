@@ -69,3 +69,43 @@ fn identity() {
         Some("duplicate"),
     )
 }
+
+#[test]
+fn matrix_preserves_everything_except_backend() {
+    let invoke = |cmd| {
+        Command::new(env!("CARGO_BIN_EXE_hera"))
+            .args([cmd, "examples/lab.json"])
+            .output()
+            .unwrap()
+    };
+    let read = |cmd| {
+        let out = invoke(cmd);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let matrix = read("matrix");
+    assert_eq!(matrix["dry_run"], true);
+    let mut expected = read("plan");
+    assert_eq!(matrix["hybrid"], expected);
+    for (key, backend) in [("native", "systemd"), ("container", "podman-rootless")] {
+        for site in expected["sites"].as_array_mut().unwrap() {
+            site["backend"] = json!(backend);
+        }
+        assert_eq!(matrix[key], expected);
+    }
+}
+
+#[test]
+fn matrix_rejects_managed_sites() {
+    let out = Command::new(env!("CARGO_BIN_EXE_hera"))
+        .args(["matrix", "examples/sites.json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("internal"));
+}

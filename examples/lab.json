@@ -1,0 +1,13 @@
+{
+  "memory_mib": 4096,
+  "reserved_mib": 2048,
+  "accounts": [
+    {"id":"aksara","memory_mib":1024,"cpu_percent":100,"sites":[
+      {"id":"wpa","access":"internal","mode":"container","memory_mib":512,"cpu_percent":50},
+      {"id":"laravel","access":"internal","mode":"native","memory_mib":512,"cpu_percent":50}
+    ]},
+    {"id":"selaras","memory_mib":512,"cpu_percent":50,"sites":[
+      {"id":"wpb","access":"internal","mode":"native","memory_mib":384,"cpu_percent":50}
+    ]}
+  ]
+}

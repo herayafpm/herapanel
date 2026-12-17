@@ -1,3 +1,4 @@
+import { Operations } from "./operations";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -7,6 +8,12 @@ type Item = {
   id: number;
   name?: string;
   domain?: string;
+  state?: string;
+  detail?: string;
+  cpu?: number;
+  ram?: number;
+  tasks?: number;
+  volume?: number;
   app?: string;
   mode?: string;
   ownerId?: number;
@@ -24,6 +31,7 @@ type Item = {
   by?: string;
 };
 type Session = {
+  linux?: boolean;
   id: number;
   name: string;
   role: string;
@@ -31,7 +39,7 @@ type Session = {
   accounts: Item[];
   plans: Item[];
 };
-type Edit = { kind: Kind; item?: Item; remove?: boolean };
+type Edit = { deploy?: boolean; kind: Kind; item?: Item; remove?: boolean };
 const labels = {
   home: "Ringkasan",
   site: "Situs web",
@@ -123,6 +131,7 @@ function Dashboard({
   me: Session;
   set: (v: Session | null) => void;
 }) {
+  const [tools,manageSite] = useState<Item|null>(null);
   const [page, jump] = useState<Page>("home"),
     [filter, search] = useState(""),
     [edit, open] = useState<Edit | null>(null);
@@ -200,13 +209,13 @@ function Dashboard({
     document.addEventListener("keydown", keyboard);
     const timer = setInterval(() => {
       if (!busy && !edit) request("me");
-    }, 60000);
+    }, me.linux ? 4000 : 60000);
     return () => {
       clearInterval(timer);
       document.removeEventListener("keydown", keyboard);
       document.body.classList.remove("open", "slim");
     };
-  }, [busy, edit]);
+  }, [busy, edit, me.linux]);
   const add = (k: Kind) => form({ kind: k });
   const quick = (name: string, ico: string, fn: () => void) => (
     <button key={name} className="card" onClick={fn}>
@@ -260,6 +269,8 @@ function Dashboard({
               <div>
                 <b>{x.domain || x.name}</b>
                 <small>{x.owner || x.role || x.by}</small>
+                {x.state && <small>CPU {x.cpu}% · {x.ram} MiB · {x.volume} GiB · {x.tasks} tugas</small>}
+                {x.detail && <small>{x.detail}</small>}
               </div>
               {k === "plan" ? (
                 <>
@@ -276,13 +287,16 @@ function Dashboard({
                     {off
                       ? "Ditangguhkan"
                       : k === "site"
-                        ? "Terdaftar"
+                        ? (x.state === "ready" ? "Berjalan" : x.state === "failed" ? "Gagal" : x.state === "stopped" ? "Berhenti" : x.state ? "Diproses" : "Terdaftar")
                         : "Aktif"}
                   </span>
                 </>
               )}
               <div className="tools">
-                <button onClick={() => form({ kind: k, item: x })}>Edit</button>
+                {admin && me.linux && k === "site" && x.state === "ready" && !off && <button onClick={()=>manageSite(x)}>Kelola</button>}
+                {admin && me.linux && k === "site" && <button disabled={busy || !!off || ["queued","running"].includes(x.state || "")}
+                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? "Kuota" : "Terapkan di WSL"}</button>}
+                {!x.state && <button onClick={() => form({ kind: k, item: x })}>Edit</button>}
                 {!customer && k !== "plan" && (
                   <button
                     disabled={busy}
@@ -297,13 +311,13 @@ function Dashboard({
                     {paused ? "Aktifkan" : "Tangguhkan"}
                   </button>
                 )}
-                <button
+                {!x.state && <button
                   className="danger"
                   aria-label={"Hapus " + (x.name || x.domain)}
                   onClick={() => form({ kind: k, item: x, remove: true })}
                 >
                   <Icon name="x" />
-                </button>
+                </button>}
               </div>
             </article>
           );
@@ -524,10 +538,11 @@ function Dashboard({
             show,
           )}
           <p>
-            Data disimpan di SQLite. Belum ada perubahan pada layanan Linux.
+            {me.linux ? "WSL aktif · Pilih Kelola pada situs berjalan untuk membuka alat situs." : "Data disimpan di SQLite. Agen Linux tidak aktif."}
           </p>
         </div>
       </main>
+      {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
       {edit && (
         <Editor
           key={edit.kind}
@@ -576,6 +591,7 @@ function Editor({
     if (busy) return;
     const d = Object.fromEntries(new FormData(e.currentTarget));
     const id = x?.id;
+    if (edit.deploy) return submit({action:"Deploy",id,cpu:Number(d.cpu),ram:Number(d.ram),disk:Number(d.disk),tasks:Number(d.tasks)});
     if (remove) return submit({ action: "Delete", kind, id });
     if (kind === "account")
       submit({
@@ -615,9 +631,16 @@ function Editor({
     >
       <form onSubmit={send}>
         <h2>
-          {remove ? "Hapus" : x ? "Edit" : "Tambah"} {titles[kind]}
+          {edit.deploy ? "Terapkan" : remove ? "Hapus" : x ? "Edit" : "Tambah"} {titles[kind]}
         </h2>
-        {remove ? (
+        {edit.deploy ? (<>
+          <p>{x?.domain} · {x?.app} · {x?.mode}</p>
+          <label>CPU (%)<input type="number" name="cpu" min="10" max="200" defaultValue={x?.cpu ?? 50} required /></label>
+          <label>RAM (MiB)<input type="number" name="ram" min="256" max="2048" defaultValue={x?.ram ?? 512} required /></label>
+          <label>Disk awal (GiB, perbesar di Kelola)<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
+          <label>Batas tugas<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
+          <p>Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain, aplikasi dan mode dikunci setelah penerapan.</p>
+        </>) : remove ? (
           <p>
             Hapus <b>{x?.name || x?.domain}</b> dari panel lokal? Tindakan ini
             tidak dapat dibatalkan.

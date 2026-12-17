@@ -1,0 +1,17 @@
+[Unit]
+Description=HeraPanel local dashboard
+[Service]
+User=hera-panel
+Group=hera-panel
+Environment=HERA_PROVISION=1
+WorkingDirectory=/var/lib/hera-panel
+ExecStart=/opt/hera/hera serve
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hera-panel/data
+ProtectHome=yes
+UMask=0077
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

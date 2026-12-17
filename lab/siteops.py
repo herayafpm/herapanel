@@ -1,0 +1,271 @@
+"""Bounded, site-scoped WSL operations for the provisioning agent."""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import traceback
+import time
+
+from sitefiles import require, safe
+import public_site
+
+ROOT = Path('/var/lib/hera-agent')
+BACKUPS = Path('/var/backups/hera')
+CONFIG = Path('/etc/hera')
+
+
+def cmd(*argv, **kwargs):
+    return subprocess.run(argv, check=True, timeout=300, stdout=subprocess.PIPE, **kwargs).stdout
+
+
+def local(name, kind, data, commit='', app='PHP'):
+    source = {'input':data} if isinstance(data,bytes) else {'stdin':data}
+    raw = cmd(sys.executable,'-IB',Path(__file__).with_name('sitefiles.py'),name,kind,
+              **source,env=dict(os.environ,COMMIT=commit,HERA_APP=app))
+    result=json.loads(raw)
+    if 'error' in result:
+        raise ValueError(result['error'])
+    return result
+
+
+def restic(name,*args,init=False):
+    folder = BACKUPS/name
+    repo, key = folder/'repo',folder/'key'
+    if init:
+        folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if not key.exists() and not repo.exists():
+            with key.open('x') as file:
+                file.write(secrets.token_hex(32))
+            key.chmod(0o600)
+        if not repo.exists():
+            cmd('restic','-r',repo,'-p',key,'init')
+    return cmd('restic','-r',repo,'-p',key,*args,env=dict(os.environ,GOMAXPROCS='2',HOME='/root'))
+
+
+def external(name,snap):
+    require(re.fullmatch('[a-f0-9]{64}',snap),'Snapshot tidak valid.')
+    folder=BACKUPS/name
+    destination=CONFIG/(name+'.repository')
+    password=CONFIG/(name+'.password')
+    for path in (destination,password):
+        require(path.is_file() and path.stat().st_uid==0 and not path.stat().st_mode & 0o077,
+                'Tujuan eksternal belum siap.')
+    cmd('restic','--repository-file',destination,'-p',password,'copy',
+        '--from-repo',folder/'repo','--from-password-file',folder/'key',snap,
+        env=dict(os.environ,HOME='/root',GOMAXPROCS='2'))
+    (folder/('copied-'+snap)).touch()
+    return {'message':'Snapshot disalin ke repositori kedua.'}
+
+
+def backup(site):
+    name=site['linux_user']
+    with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        dump=Path(tmp)/'database.sql'
+        with dump.open('wb') as out:
+            subprocess.run(['mariadb-dump','--no-defaults','--socket=/run/hera-db/mariadb.sock',
+                            '--single-transaction','--quick','--skip-lock-tables',name],
+                           stdout=out,check=True,timeout=120)
+        (Path(tmp)/'site.json').write_text(json.dumps(dict(site,release=active(name))))
+        result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*','--tag',name,site['volume'],tmp,init=True)
+        snap=json.loads(result.splitlines()[-1])['snapshot_id']
+    if (CONFIG/(name+'.repository')).exists():
+        try:
+            external(name,snap)
+        except Exception:
+            traceback.print_exc()
+            return dict(snapshot=snap,message='Backup lokal berhasil. Salinan eksternal gagal, coba lagi.')
+    return {'snapshot':snap}
+
+
+def grow(db,site,row,job,auth):
+    name=site['linux_user']
+    size=job['requested_disk']
+    require(type(size)==int and row['disk']<size<=10,'Hanya pembesaran hingga 10 GiB.')
+    image=ROOT/(name+'.ext4')
+    dev=cmd('findmnt','-nr','-o','SOURCE','--mountpoint',site['volume']).decode().strip()
+    require(re.fullmatch('/dev/loop[0-9]+',dev) and
+            cmd('losetup','-lnO','BACK-FILE',dev).decode().strip()==str(image),'Volume tidak cocok.')
+    snap=backup(site)
+    auth()
+    target=size*1024**3
+    require(image.stat().st_size<=target,'Pengecilan ditolak.')
+    cmd('truncate','-s',str(target),image)
+    cmd('losetup','-c',dev)
+    cmd('resize2fs',dev)
+    fs=os.statvfs(site['volume'])
+    require(fs.f_blocks*fs.f_frsize>target*.9,'Periksa kapasitas filesystem.')
+    db.execute('UPDATE deployments SET disk=? WHERE site=?',(size,job['site']))
+    return dict(snap,size=size)
+
+
+def active(name):
+    path=ROOT/(name+'.release')
+    version=path.read_text().strip() if path.exists() else ''
+    require(not version or re.fullmatch('[a-f0-9]{40}-[a-f0-9]{10}',version),'Versi tidak valid.')
+    return version
+
+
+def git(name, *args):
+    repo=Path('/var/lib/hera-git')/name
+    require(repo.is_dir(),'Hubungkan mirror Git situs di WSL terlebih dahulu.')
+    return cmd('runuser','-u','hera-git','--','git','--git-dir='+str(repo),*args)
+
+
+def publish(site,kind,args,reload,auth):
+    name=site['linux_user']
+    current=active(name)
+    history=ROOT/(name+'.previous')
+    pointer=ROOT/(name+'.release')
+    if kind=='rollback':
+        require(history.exists(),'Tidak ada versi sebelumnya.')
+        new=history.read_text().strip()
+    else:
+        branch=args.get('branch','main')
+        require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._/-]{0,90}',branch) and '..' not in branch,'Cabang tidak valid.')
+        if (CONFIG/(name+'.fetch')).is_file():
+            git(name,'-c','protocol.allow=never','-c','protocol.https.allow=always',
+                'fetch','--no-tags','origin','refs/heads/'+branch+':refs/heads/'+branch)
+        commit=git(name,'rev-parse','--verify','refs/heads/'+branch+'^{commit}').decode().strip()
+        require(re.fullmatch('[0-9a-f]{40}',commit),'Commit tidak valid.')
+        if kind=='git':
+            return dict(commit=commit)
+        require(commit==args.get('commit'),'Cabang berubah. Tinjau ulang.')
+        if current.startswith(commit+'-'):
+            return dict(release=current)
+        with tempfile.TemporaryFile() as f:
+            subprocess.run(['runuser','-u','hera-git','--','prlimit','--fsize=268435456','--',
+                'git','--git-dir=/var/lib/hera-git/'+name,'archive','--format=tar',commit],
+                stdout=f,timeout=90,check=True)
+            f.seek(0)
+            new=local(name,'release',f,commit,site['app'])['release']
+    auth()
+    pointer.write_text(new)
+    try:
+        reload(site)
+        auth()
+    except Exception:
+        pointer.write_text(current)
+        reload(site)
+        raise
+    history.write_text(current)
+    return dict(release=new)
+
+
+def perform(db,job,query,descriptor,reload):
+    def auth():
+        row=db.execute(query+""" WHERE d.site=? AND d.generation=? AND d.state='ready'
+         AND EXISTS(SELECT 1 FROM actors a JOIN sessions se ON a.id=se.user_id
+         WHERE a.id=? AND a.role='admin' AND se.digest=? AND se.expires>unixepoch())""",
+         (job['site'],job['generation'],job['actor'],job['session'])).fetchone()
+        require(row and not row['stopped'],'Akses tidak lagi aktif.')
+        return row
+    row=auth()
+    site=descriptor(row)
+    name=site['linux_user']
+    require(Path(site['volume']).is_mount() and json.loads((ROOT/(name+'.json')).read_text())==site,
+            'Volume atau identitas tidak cocok.')
+    kind=job['kind']
+    data=json.loads(job['payload'])
+    if kind=='info':
+        snaps=[]
+        if (BACKUPS/name/'repo/config').exists():
+            snaps=[dict(id=s['id'],time=s['time'],copied=(BACKUPS/name/('copied-'+s['id'])).exists()) for s in json.loads(restic(name,'snapshots','--json','--tag',name))[-20:]]
+        return dict(snapshots=snaps,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
+                    schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir())
+    if kind in ('list','read','write','mkdir','upload_start','upload_chunk','upload_finish','upload_cancel'):
+        return local(name,kind,job['payload'].encode())
+    if kind=='schedule':
+        hours=data.get('hours')
+        require(type(hours)==int and hours in (0,1,6,12,24,168),'Interval tidak valid.')
+        settings=schedule_info(name)
+        settings.update(hours=hours,next=int(time.time())+hours*3600 if hours else 0)
+        save_schedule(name,settings)
+        return {'message':'Jadwal backup tersimpan.'}
+    if kind=='backup':
+        return backup(site)
+    if kind=='copy':
+        return external(name,data['snapshot'])
+    if kind=='restore_file':
+        snap,path=data.get('snapshot'),data.get('path')
+        require(isinstance(snap,str) and re.fullmatch('[a-f0-9]{64}',snap),'Snapshot tidak valid.')
+        require(str(safe(path, check_links=False))!='.','Pilih satu berkas.')
+        # Dump streams through a temporary file so a failed Restic read cannot publish a partial file.
+        folder=BACKUPS/name
+        with tempfile.TemporaryFile(dir=ROOT) as staged:
+            subprocess.run(['restic','-r',folder/'repo','-p',folder/'key','dump',snap,
+                            site['volume']+'/'+path],stdout=staged,check=True,timeout=300)
+            staged.seek(0)
+            auth()
+            raw=cmd(sys.executable,'-IB',Path(__file__).with_name('sitefiles.py'),name,kind,
+                    stdin=staged,env=dict(os.environ,HERA_PATH=path))
+        result=json.loads(raw)
+        if 'error' in result:
+            raise ValueError(result['error'])
+        return result
+    if kind=='restore':
+        snap=data['snapshot']
+        require(re.fullmatch('[a-f0-9]{64}',snap),'Snapshot tidak valid.')
+        target=Path(tempfile.mkdtemp(dir=BACKUPS/name,prefix='restore-'))
+        restic(name,'restore',snap,'--verify','--target',target)
+        return dict(restored=target.name)
+    if kind=='resize':
+        return grow(db,site,row,job,auth)
+    if kind in ('git','publish','rollback'):
+        return publish(site,kind,data,reload,auth)
+    if kind in ('dns','https'):
+        return public_site.apply(site,kind,reload)
+    raise ValueError('Operasi tidak tersedia.')
+
+
+def schedule_info(name):
+    path=ROOT/(name+'.schedule')
+    return json.loads(path.read_text()) if path.exists() else {'hours':0,'next':0}
+
+
+def save_schedule(name, settings):
+    path=ROOT/(name+'.schedule')
+    temp=path.with_suffix('.schedule.tmp')
+    temp.write_text(json.dumps(settings))
+    temp.replace(path)
+
+
+def scheduled(db,query,descriptor):
+    for row in db.execute(query+" WHERE d.state='ready'").fetchall():
+        if row['stopped']:
+            continue
+        site=descriptor(row)
+        name=site['linux_user']
+        settings=schedule_info(name)
+        if not settings['hours'] or settings['next']>time.time():
+            continue
+        if db.execute("SELECT 1 FROM operations WHERE site=? AND state IN ('queued','running')",(row['site'],)).fetchone():
+            continue
+        try:
+            result=backup(site)
+            settings.update(last=int(time.time()), snapshot=result['snapshot'],
+                            status=result.get('message','Backup lokal berhasil.'))
+            settings['next']=int(time.time())+settings['hours']*3600
+        except Exception:
+            traceback.print_exc()
+            settings.update(status='Backup gagal. Dicoba lagi dalam 15 menit.',next=int(time.time())+900)
+        save_schedule(name,settings)
+        return
+
+
+def process(db,query,descriptor,reload):
+    job=db.execute("SELECT * FROM operations WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+    if not job:
+        return
+    db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=?",(job['id'],))
+    try:
+        result=perform(db,job,query,descriptor,reload)
+        state='done'
+    except Exception as exc:
+        traceback.print_exc()
+        result={'error':str(exc)[:180] if type(exc)==ValueError else 'Gagal. Periksa jurnal hera-agent.'}
+        state='error'
+    db.execute("UPDATE operations SET state=?,result=? WHERE id=?",(state,json.dumps(result),job['id']))

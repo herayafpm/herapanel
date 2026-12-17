@@ -1,15 +1,15 @@
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Server {
     memory_mib: u32,
     reserved_mib: u32,
     accounts: Vec<Account>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Account {
     id: String,
@@ -17,7 +17,7 @@ struct Account {
     cpu_percent: u32,
     sites: Vec<Site>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Site {
     id: String,
@@ -26,14 +26,14 @@ struct Site {
     memory_mib: u32,
     cpu_percent: u32,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Access {
     Internal,
     Managed,
     Public,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
     Native,
@@ -49,6 +49,48 @@ fn valid(id: &str) -> bool {
 
 pub fn compile(input: &str) -> Result<String, String> {
     let server: Server = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    render(build(server)?)
+}
+
+fn render(value: Value) -> Result<String, String> {
+    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+pub fn matrix(input: &str) -> Result<String, String> {
+    let server: Server = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let hybrid = build(server.clone())?;
+    let mut native = server.clone();
+    let mut container = server;
+    let mut modes = (false, false);
+    for account in &mut native.accounts {
+        for site in &mut account.sites {
+            if !matches!(site.access, Access::Internal) {
+                return Err("Matrix requires internal sites only".into());
+            }
+            match site.mode {
+                Mode::Native => modes.0 = true,
+                Mode::Container => modes.1 = true,
+            }
+            site.mode = Mode::Native;
+        }
+    }
+    if modes != (true, true) {
+        return Err("Matrix requires a hybrid input with both native and container sites".into());
+    }
+    for account in &mut container.accounts {
+        for site in &mut account.sites {
+            site.mode = Mode::Container;
+        }
+    }
+    render(json!({
+        "dry_run": true,
+        "native": build(native)?,
+        "container": build(container)?,
+        "hybrid": hybrid
+    }))
+}
+
+fn build(server: Server) -> Result<Value, String> {
     let mut accounts = HashSet::new();
     let mut sites = HashSet::new();
     let mut reserved = u64::from(server.reserved_mib);
@@ -102,5 +144,19 @@ pub fn compile(input: &str) -> Result<String, String> {
             }));
         }
     }
-    serde_json::to_string_pretty(&json!({"dry_run":true,"unallocated_mib":u64::from(server.memory_mib)-reserved,"sites":items})).map_err(|e|e.to_string())
+    Ok(
+        json!({"dry_run":true,"unallocated_mib":u64::from(server.memory_mib)-reserved,"sites":items}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn matrix_requires_both_modes() {
+        let input = include_str!("../examples/lab.json");
+        for (from, to) in [("native", "container"), ("container", "native")] {
+            let error = super::matrix(&input.replace(from, to)).unwrap_err();
+            assert!(error.contains("hybrid"));
+        }
+    }
 }

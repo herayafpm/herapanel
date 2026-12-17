@@ -5,6 +5,8 @@
     "check": "tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target es2022 --strict --skipLibCheck src.tsx"
   },
   "dependencies": {
+    "@codemirror/view": "^6.44.3",
+    "codemirror": "^6.0.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

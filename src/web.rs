@@ -197,6 +197,11 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/logout", post(logout))
                 .route("/api/me", get(crate::management::me))
                 .route("/api/manage", post(crate::management::manage))
+                .route(
+                    "/api/ops",
+                    post(crate::management::operations)
+                        .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
+                )
                 .layer(axum::extract::DefaultBodyLimit::max(4096))
                 .layer(axum::middleware::from_fn(protect))
                 .with_state(state);

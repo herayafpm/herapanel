@@ -721,7 +721,21 @@
           font-size: 22px;
         }
       }
-    </style>
+    .ops{width:min(880px,96vw);max-height:92vh;overflow:auto;overflow-wrap:anywhere}
+.ops fieldset{min-width:0;padding:12px 0;border:0}
+.ops button,.ops input{border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:9px 12px;max-width:100%}
+.ops button:hover,.optabs button[aria-pressed=true]{background:#1853b0;color:white}
+.ops .codebox{background:white;color:#132239;border:1px solid var(--line);margin-top:12px}
+.ops .cm-editor{height:42vh;text-align:left}
+.ops .cm-scroller{overflow:auto}
+.ops .ophead,.optabs,.fileline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.ophead> :first-child,.fileline> :first-child{flex:1;text-align:left}
+.ops .fileline{border-bottom:1px solid var(--line);padding:6px 0}
+.fileline button{border:none;overflow-wrap:anywhere}
+.ops [role=alert]{color:#ce462c}
+.ops button:disabled{opacity:.55}
+article .tools{flex-wrap:wrap}
+</style>
   </head>
   <body>
     <div id="root"></div>

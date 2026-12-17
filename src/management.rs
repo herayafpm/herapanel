@@ -42,16 +42,19 @@ fn rows(db: &Connection, sql: &str, a: &Actor) -> Result<Vec<Value>> {
     rows.map(|r| serde_json::from_str(&r.map_err(|_| ERR)?).map_err(|_| ERR))
         .collect()
 }
+fn linux_enabled() -> bool {
+    cfg!(target_os = "linux") && std::env::var("HERA_PROVISION").as_deref() == Ok("1")
+}
 fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
-    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked)
- FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site
+    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk)
+ FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",a)?;
     let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked)
  FROM members m WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
@@ -86,6 +89,13 @@ pub enum Change {
         owner: i64,
         app: String,
         mode: String,
+    },
+    Deploy {
+        id: i64,
+        cpu: u32,
+        ram: u32,
+        disk: u32,
+        tasks: u32,
     },
     Suspend {
         id: i64,
@@ -280,6 +290,33 @@ fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Resul
                 .map_err(conflict)?;
             }
         }
+        Change::Deploy {
+            id,
+            cpu,
+            ram,
+            disk,
+            tasks,
+        } => {
+            allowed(admin && linux_enabled())?;
+            check("SELECT 1 FROM sites s JOIN members m ON s.owner=m.id WHERE s.id=?1 AND m.blocked=0 AND ?3 AND ?2>0 AND NOT EXISTS (SELECT 1 FROM paused WHERE site=s.id)",id)?;
+            if !(10..=200).contains(&cpu)
+                || !(256..=2048).contains(&ram)
+                || !(1..=10).contains(&disk)
+                || !(32..=512).contains(&tasks)
+            {
+                return Err(INVALID);
+            }
+            let changed=db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks) VALUES(?,?,?,?,?)
+              ON CONFLICT(site) DO UPDATE SET cpu=excluded.cpu,ram=excluded.ram,tasks=excluded.tasks,
+              state='queued',generation=generation+1,message=''
+              WHERE disk=excluded.disk AND state IN ('ready','failed','stopped')",params![id,cpu,ram,disk,tasks]).map_err(conflict)?;
+            if changed == 0 {
+                return Err((
+                    Code::CONFLICT,
+                    "Volume tetap atau provisioning masih berjalan.",
+                ));
+            }
+        }
         Change::Pause { id, value } => {
             site(id)?;
             allowed(staff)?;
@@ -313,6 +350,13 @@ fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Resul
             };
             db.execute(sql, [id]).map_err(conflict)?;
         }
+    }
+    let exceeds:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(d.disk),0) FROM deployments d JOIN sites s ON d.site=s.id WHERE s.owner=m.id)) OR (SELECT coalesce(sum(ram),0) FROM deployments)>4096",[],|r|r.get(0)).map_err(|_|ERR)?;
+    if exceeds || disk_exceeded(db)? {
+        return Err((
+            Code::CONFLICT,
+            "Alokasi disk paket atau anggaran 4096 MiB server terlampaui.",
+        ));
     }
     let over:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE used>slots OR (role='reseller' AND (slots<(SELECT coalesce(sum(slots),0) FROM members WHERE parent=m.id) OR disk<(SELECT coalesce(sum(disk),0) FROM members WHERE parent=m.id))))",[],|r|r.get(0)).map_err(|_|ERR)?;
     if over {
@@ -356,4 +400,51 @@ pub async fn manage(
     })
     .await
     .map_err(|_| ERR)?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    site: i64,
+    kind: String,
+    job: Option<i64>,
+    #[serde(default)]
+    payload: Value,
+}
+
+pub async fn operations(
+    State(state): State<Db>,
+    h: HeaderMap,
+    Json(input): Json<Operation>,
+) -> Result<Json<Value>> {
+    let key = token(&h).map_err(|_| AUTH)?;
+    tokio::task::spawn_blocking(move || {
+        let mut guard = state.lock().map_err(|_| ERR)?;
+        let db = guard.0.transaction().map_err(|_| ERR)?;
+        let user = actor(&db, &key)?;
+        allowed(linux_enabled() && user.role=="admin")?;
+        let site=input.site;
+        let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
+        if let Some(job)=input.job {
+            let (status,data):(String,String)=db.query_row("SELECT state,result FROM operations WHERE id=? AND site=? AND actor=? AND session=?",params![job,site,user.id,key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|ERR)?.ok_or(DENY)?;
+            return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
+        }
+        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"rollback"|"backup"|"copy"|"restore"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
+        let mut disk=0;
+        if input.kind=="resize" {
+            disk=input.payload["size"].as_i64().ok_or(INVALID)?;
+            let ok:bool=db.query_row("SELECT ?2 BETWEEN d.disk+1 AND 10 FROM deployments d WHERE d.site=?1",params![site,disk],|r|r.get(0)).map_err(|_|ERR)?;
+            if !ok {return Err(INVALID);}
+        }
+        db.execute("DELETE FROM operations WHERE created<unixepoch()-900 AND state IN ('done','error')",[]).map_err(|_|ERR)?;
+        db.execute("INSERT INTO operations(site,actor,session,generation,kind,payload,requested_disk) VALUES(?,?,?,?,?,?,?)",params![site,user.id,key,gen,input.kind,input.payload.to_string(),disk]).map_err(|_|(Code::CONFLICT,"Masih ada pekerjaan untuk situs ini."))?;
+        if disk>0 && disk_exceeded(&db)? {return Err((Code::CONFLICT,"Alokasi disk paket terlampaui."));}
+        let job=db.last_insert_rowid();
+        db.commit().map_err(|_|ERR)?;
+        Ok(Json(json!({"job":job})))
+    }).await.map_err(|_|ERR)?
+}
+
+fn disk_exceeded(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(max(d.disk,coalesce(o.requested_disk,0))),0) FROM deployments d JOIN sites s ON d.site=s.id LEFT JOIN operations o ON o.site=d.site AND o.state IN ('queued','running') WHERE s.owner=m.id))",[],|r|r.get(0)).map_err(|_|ERR)
 }
