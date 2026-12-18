@@ -1,0 +1,14 @@
+[Unit]
+Description=Hera internal SMTP
+Wants=hera-mail-dovecot.service
+After=network.target hera-mail-dovecot.service
+
+[Service]
+ExecStart=/usr/sbin/postfix -c /etc/hera-mail/postfix start-fg
+ExecStop=/usr/sbin/postfix -c /etc/hera-mail/postfix stop
+ExecReload=/usr/sbin/postfix -c /etc/hera-mail/postfix reload
+SuccessExitStatus=143
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

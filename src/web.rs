@@ -198,6 +198,11 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/me", get(crate::management::me))
                 .route("/api/manage", post(crate::management::manage))
                 .route(
+                    "/api/mail",
+                    get(crate::management::mail_list).post(crate::management::mail_change),
+                )
+                .route("/api/download", get(crate::management::download))
+                .route(
                     "/api/ops",
                     post(crate::management::operations)
                         .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),

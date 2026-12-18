@@ -1,5 +1,5 @@
 use crate::web::{token, Db};
-use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
+use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode as Code},
@@ -31,6 +31,101 @@ struct Actor {
     name: String,
     role: String,
 }
+
+#[derive(Deserialize)]
+pub struct Download {
+    site: i64,
+    path: String,
+}
+
+pub async fn download(
+    State(state): State<Db>,
+    h: HeaderMap,
+    axum::extract::Query(input): axum::extract::Query<Download>,
+) -> Result<axum::response::Response> {
+    let key = token(&h).map_err(|_| AUTH)?;
+    {
+        let guard = state.lock().map_err(|_| ERR)?;
+        allowed(linux_enabled() && actor(&guard.0, &key)?.role == "admin")?;
+    }
+    if input.path.is_empty() || input.path.len() > 2048 {
+        return Err(INVALID);
+    }
+    stream_download(input, key).await
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn stream_download(_: Download, _: String) -> Result<axum::response::Response> {
+    Err(DENY)
+}
+
+#[cfg(target_os = "linux")]
+async fn stream_download(input: Download, key: String) -> Result<axum::response::Response> {
+    use axum::{body::Body, http::header, response::Response};
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::UnixStream,
+        time::{timeout, Duration},
+    };
+
+    let unavailable = (Code::SERVICE_UNAVAILABLE, "Layanan unduhan tidak tersedia.");
+    let (size, reader) = timeout(Duration::from_secs(10), async {
+        let mut socket = UnixStream::connect("/run/hera-agent/download.sock")
+            .await
+            .map_err(|_| unavailable)?;
+        let request = json!({"site": input.site, "path": input.path, "session": key});
+        socket
+            .write_all(request.to_string().as_bytes())
+            .await
+            .map_err(|_| unavailable)?;
+        socket.write_all(b"\n").await.map_err(|_| unavailable)?;
+        let mut reader = BufReader::new(socket);
+        let mut status = String::new();
+        reader.read_line(&mut status).await.map_err(|_| unavailable)?;
+        if status.trim() == "busy" {
+            return Err((Code::TOO_MANY_REQUESTS, "Batas unduhan bersamaan tercapai."));
+        }
+        let size = status
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| (Code::NOT_FOUND, "Berkas tidak tersedia atau akses ditolak."))?;
+        Ok((size, reader))
+    })
+    .await
+    .map_err(|_| unavailable)??;
+
+    let filename = input.path.rsplit('/').next().ok_or(INVALID)?;
+    let mut encoded = String::new();
+    for byte in filename.bytes() {
+        use std::fmt::Write;
+        write!(&mut encoded, "%{byte:02X}").unwrap();
+    }
+    let stream = futures_util::stream::try_unfold(
+        (reader, size),
+        |(mut reader, remaining)| async move {
+            if remaining == 0 {
+                return Ok(None);
+            }
+            let mut chunk = vec![0; remaining.min(64 * 1024) as usize];
+            let count = reader.read(&mut chunk).await?;
+            if count == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+            }
+            chunk.truncate(count);
+            Ok(Some((chunk, (reader, remaining - count as u64))))
+        },
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, size)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename*=UTF-8''{encoded}"),
+        )
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from_stream(stream))
+        .map_err(|_| unavailable)
+}
 fn actor(db: &Connection, key: &str) -> Result<Actor> {
     db.query_row("SELECT a.id,a.name,a.role FROM actors a JOIN sessions s ON a.id=s.user_id WHERE s.digest=? AND s.expires>strftime('%s','now')",[key],|r|Ok(Actor{id:r.get(0)?,name:r.get(1)?,role:r.get(2)?})).optional().map_err(|_|ERR)?.ok_or(AUTH)
 }
@@ -45,16 +140,97 @@ fn rows(db: &Connection, sql: &str, a: &Actor) -> Result<Vec<Value>> {
 fn linux_enabled() -> bool {
     cfg!(target_os = "linux") && std::env::var("HERA_PROVISION").as_deref() == Ok("1")
 }
+
+pub async fn mail_list(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
+    mail_control(state, h, json!({"action":"list"})).await
+}
+
+pub async fn mail_change(
+    State(state): State<Db>,
+    h: HeaderMap,
+    Json(request): Json<Value>,
+) -> Result<Json<Value>> {
+    if !matches!(
+        request["action"].as_str(),
+        Some("mailbox" | "alias" | "remove_alias" | "snapshots" | "backup" | "restore" | "schedule" | "offsite" | "test_s3" | "mail_status" | "backup_history" | "resend_notice" | "pause_notice" | "resume_notice" | "cancel_notice" | "cleanup_retention" | "audit_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "retry_now" | "cancel_retry" | "notice_recipient" | "test_notice")
+    ) {
+        return Err(INVALID);
+    }
+    mail_control(state, h, request).await
+}
+
+async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Value>> {
+    let key = token(&h).map_err(|_| AUTH)?;
+    let user = {
+        let guard = state.lock().map_err(|_| ERR)?;
+        let user = actor(&guard.0, &key)?;
+        allowed(linux_enabled())?;
+        let scope = match user.role.as_str() {
+            "admin" => "*".to_owned(),
+            "customer" => guard.0.query_row("SELECT domain FROM mail_domains WHERE owner=?",
+                [user.id], |row| row.get::<_, String>(0)).optional().map_err(|_| ERR)?.ok_or(DENY)?,
+            _ => return Err(DENY),
+        };
+        if scope != "*" {
+            allowed(request["action"] != "offsite" && request["action"] != "test_s3")?;
+            if matches!(request["action"].as_str(), Some("schedule" | "cleanup_retention" | "audit_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "notice_recipient" | "test_notice")) {
+                allowed(request["domain"] == scope)?;
+            }
+            if matches!(request["action"].as_str(), Some("notice_recipient" | "test_notice")) {
+                if let Some(value) = request["recipient"].as_str().filter(|v| !v.is_empty()) {
+                    allowed(value.trim().to_ascii_lowercase().ends_with(&format!("@{scope}")))?;
+                }
+            }
+            for field in ["address", "target"] {
+                if let Some(value) = request.get(field).and_then(Value::as_str) {
+                    allowed(value.trim().to_ascii_lowercase().ends_with(&format!("@{scope}")))?;
+                }
+            }
+        }
+        json!({"actor": user.id, "scope": scope, "request": request})
+    };
+    mail_broker(user).await
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn mail_broker(_: Value) -> Result<Json<Value>> {
+    Err(DENY)
+}
+
+#[cfg(target_os = "linux")]
+async fn mail_broker(request: Value) -> Result<Json<Value>> {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::UnixStream,
+        time::{timeout, Duration},
+    };
+    let unavailable = (Code::SERVICE_UNAVAILABLE, "Layanan pengelolaan email tidak tersedia.");
+    let reply = timeout(Duration::from_secs(1850), async {
+        let mut socket = UnixStream::connect("/run/hera-mail-admin/control.sock").await?;
+        socket.write_all(request.to_string().as_bytes()).await?;
+        socket.write_all(b"\n").await?;
+        socket.shutdown().await?;
+        let mut reply = Vec::new();
+        socket.take(128 * 1024).read_to_end(&mut reply).await?;
+        Ok::<_, std::io::Error>(reply)
+    })
+    .await
+    .map_err(|_| unavailable)?
+    .map_err(|_| unavailable)?;
+    let value: Value = serde_json::from_slice(&reply).map_err(|_| unavailable)?;
+    Ok(Json(value))
+}
 fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
     let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk)
  FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",a)?;
+    let mail = linux_enabled() && (a.role == "admin" || a.role == "customer" && db.query_row("SELECT EXISTS(SELECT 1 FROM mail_domains WHERE owner=?)", [a.id], |r| r.get::<_, bool>(0)).map_err(|_| ERR)?);
     let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked)
  FROM members m WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"mail":mail,"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
@@ -408,6 +584,7 @@ pub struct Operation {
     site: i64,
     kind: String,
     job: Option<i64>,
+    password: Option<String>,
     #[serde(default)]
     payload: Value,
 }
@@ -419,17 +596,42 @@ pub async fn operations(
 ) -> Result<Json<Value>> {
     let key = token(&h).map_err(|_| AUTH)?;
     tokio::task::spawn_blocking(move || {
+        if input.kind == "restore_full" && input.job.is_none() {
+            let password = input
+                .password
+                .as_ref()
+                .filter(|p| p.len() <= 128)
+                .ok_or(INVALID)?;
+            let digest: String = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                let user = actor(&guard.0, &key)?;
+                allowed(linux_enabled() && user.role == "admin")?;
+                guard
+                    .0
+                    .query_row("SELECT digest FROM actors WHERE id=?", [user.id], |r| r.get(0))
+                    .map_err(|_| ERR)?
+            };
+            if !PasswordHash::new(&digest).is_ok_and(|h| {
+                Argon2::default().verify_password(password.as_bytes(), &h).is_ok()
+            }) {
+                return Err((Code::FORBIDDEN, "Kata sandi admin tidak cocok."));
+            }
+        }
         let mut guard = state.lock().map_err(|_| ERR)?;
         let db = guard.0.transaction().map_err(|_| ERR)?;
         let user = actor(&db, &key)?;
         allowed(linux_enabled() && user.role=="admin")?;
         let site=input.site;
-        let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
         if let Some(job)=input.job {
             let (status,data):(String,String)=db.query_row("SELECT state,result FROM operations WHERE id=? AND site=? AND actor=? AND session=?",params![job,site,user.id,key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|ERR)?.ok_or(DENY)?;
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
-        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"rollback"|"backup"|"copy"|"restore"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
+        let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
+        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
+        if input.kind=="restore_full" && !input.payload["snapshot"].as_str().is_some_and(|s|
+            s.len()==64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+            return Err(INVALID);
+        }
         let mut disk=0;
         if input.kind=="resize" {
             disk=input.payload["size"].as_i64().ok_or(INVALID)?;

@@ -188,6 +188,33 @@ def restore_file(relative):
     return {'restored':str(target)}
 
 
+def download(relative):
+    path = safe(relative, check_links=False)
+    require(path.parts, 'Pilih satu berkas.')
+    directory = os.open('.', os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in path.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa.')
+        out = sys.stdout.buffer
+        out.write(f'{info.st_size}\n'.encode())
+        out.flush()
+        remaining = info.st_size
+        while remaining:
+            chunk = source.read(min(remaining, LIMIT))
+            if not chunk:
+                break
+            out.write(chunk)
+            remaining -= len(chunk)
+
+
 if __name__=='__main__':
     name,kind=sys.argv[1:]
     user=pwd.getpwnam(name)
@@ -199,6 +226,13 @@ if __name__=='__main__':
     os.setgid(user.pw_gid)
     os.setuid(user.pw_uid)
     os.umask(0o077)
+    if kind=='download':
+        try:
+            download(json.load(sys.stdin)['path'])
+        except (OSError, ValueError):
+            # The stream may already contain a length and file data.
+            sys.exit(1)
+        sys.exit(0)
     try:
         if kind=='release':
             result=release(os.environ['COMMIT'],os.environ['HERA_APP'])

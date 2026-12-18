@@ -1,4 +1,5 @@
 """Local-only Nginx frontend and minimal PHP-FPM filesystem for the lab."""
+import os
 import pwd
 import subprocess
 from pathlib import Path
@@ -98,7 +99,7 @@ def sockets(sites, suffix="lab"):
     subprocess.run(['systemd-tmpfiles', '--create', rules], check=True)
 
 
-def nginx(base, units, sites, panel=False):
+def nginx(base, units, sites, panel=False, private=None):
     address = "127.0.0.1:18788" if panel else "127.0.0.1:18787"
     config = base / ('sites.conf' if panel else 'nginx.conf')
     body = """daemon off;
@@ -133,10 +134,14 @@ http {
         ssl_certificate {cert}/fullchain.pem;
         ssl_certificate_key {cert}/privkey.pem;
         ssl_protocols TLSv1.2 TLSv1.3;'''
+            guard = ''
+            if private and site['linux_user'] == private[0]:
+                guard = f'if ($http_x_hera_restore != "{private[1]}") {{ return 503; }}'
             body += f'''    server {{
         {https}
         listen {address};
         server_name {site['domain']};
+        {guard}
         location = / {{
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME {entry};
@@ -188,9 +193,20 @@ http {
         runtime = Path('/run/hera-sites')
         subprocess.run(['install','-d','-o',frontend,'-g',frontend,runtime],check=True)
         candidate = config.with_suffix('.new')
-        candidate.write_text(body + '}\n')
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, 'w') as out:
+            os.fchown(out.fileno(), 0, pwd.getpwnam(frontend).pw_gid)
+            os.fchmod(out.fileno(), 0o640)
+            out.write(body + '}\n')
+            out.flush()
+            os.fsync(out.fileno())
         subprocess.run(['runuser','-u',frontend,'--','nginx','-t','-e','stderr','-c',candidate],check=True)
         candidate.replace(config)
+        directory = os.open(config.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     else:
         config.write_text(body + '}\n')
     (units / unit).write_text(f"""[Unit]

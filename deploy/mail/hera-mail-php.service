@@ -1,0 +1,17 @@
+[Unit]
+Description=Hera Roundcube PHP runtime
+After=hera-mail-dovecot.service hera-mail-postfix.service
+
+[Service]
+ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/hera-mail/php-fpm.conf
+RuntimeDirectory=hera-webmail-php
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hera-mail/webmail
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

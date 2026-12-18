@@ -2,6 +2,8 @@
 
 [Rancangan](./RANCANGAN.md) · [Demo dashboard](./dashboard.html) · [Contoh dua akun dan tiga situs](./examples/sites.json)
 
+[Pilot email internal Tahap 3](./deploy/EMAIL-INTERNAL.md) mencakup Postfix, Dovecot, Roundcube, pengelolaan per pelanggan, indikator kuota, serta backup manual, jadwal harian, retensi per pelanggan, backup offsite S3-compatible, uji koneksi, riwayat, batas dan jeda retry, kontrol retry manual, email batas retry dan pemulihan dengan penerima per domain serta email uji, peringatan kegagalan dan restore mailbox dari dashboard.
+
 CLI menyediakan pemeriksaan awal host dan simulasi isolasi. Dashboard React memakai API Axum dan SQLite untuk mengelola akun, paket dan situs. Di WSL, agen provisioning terpisah menerapkan permintaan admin pada layanan Linux lokal.
 
 ## Tahap 2 • Dashboard WSL
@@ -25,7 +27,7 @@ curl.exe -H "Host: selaras.example:18788" http://127.0.0.1:18788/
 
 - Satu UID, database, soket PHP dan volume ext4 khusus per situs. CPU 100% setara satu inti. Batas 10–200%, RAM 256–2.048 MiB, tugas 32–512. Anggaran alokasi RAM panel 4.096 MiB di luar layanan lab lain. Volume 1–10 GiB dapat diperbesar, dihitung terhadap disk paket. Angka disk paket diperlakukan sebagai GiB. Berkas image bersifat sparse tanpa reservasi fisik. Metadata ext4 mengurangi ruang efektif. Data MariaDB, image container dan log host berada di luar volume.
 - Penangguhan mengeluarkan rute dan menghentikan runtime. Pengaktifan ulang memakai data yang sama. Domain, aplikasi dan mode terkunci setelah permintaan pertama. Penghapusan situs terkelola ditolak untuk menjaga data. Jika instalasi awal berhenti di tengah penyalinan, periksa volume sebelum pemulihan manual.
-- Ini pilot HTTP untuk halaman utama aplikasi. PHP menggunakan halaman diagnostik. WordPress dan Laravel memakai paket lab. Buka [panduan Kelola](deploy/OPERASI.md) untuk File Manager, Git, backup, volume, DNS dan HTTPS. Penghapusan permanen dan pemulihan otomatis instalasi parsial belum tersedia.
+- Ini pilot HTTP untuk halaman utama aplikasi. PHP menggunakan halaman diagnostik. WordPress dan Laravel memakai paket lab. Buka [panduan Kelola](deploy/OPERASI.md) untuk unduhan File Manager, Git, backup dan restore penuh, volume, DNS dan HTTPS. Penghapusan permanen dan pemulihan otomatis instalasi parsial belum tersedia.
 - Prasyarat instalasi ulang adalah lab Ubuntu di bawah ini, layanan MariaDB dan frontend lab, dukungan loop ext4, rilis tepercaya WordPress dan Laravel dengan vendor di `/opt/hera/releases/wordpress` dan `/opt/hera/releases/laravel`. Bangun UI dan binary Linux dahulu. Jalankan `sudo bash deploy/install-wsl.sh target/debug/hera` saat tidak ada pekerjaan aktif. Installer memulai ulang dashboard dan agen. Unit systemd diaktifkan saat distro mulai.
 - Periksa `sudo journalctl -u hera-agent -n 50` untuk kegagalan. Jalankan `sudo python3 -B tests/wsl-panel.py` untuk memeriksa tiga situs demo aktif. Jangan jalankan benchmark bersama provisioning jika ingin mengukur penggunaan RAM lab secara terpisah.
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Hera internal IMAP and LMTP
+After=network.target
+Before=hera-mail-postfix.service
+
+[Service]
+ExecStart=/usr/sbin/dovecot -F -c /etc/hera-mail/dovecot.conf
+ExecReload=/bin/kill -HUP $MAINPID
+RuntimeDirectory=hera-dovecot
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

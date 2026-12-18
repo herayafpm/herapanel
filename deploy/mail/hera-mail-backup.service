@@ -1,0 +1,11 @@
+[Unit]
+Description=Run due Hera mailbox backups and retention
+After=hera-mail-dovecot.service
+Requires=hera-mail-dovecot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/hera/mail-admin.py --scheduled
+UMask=0077
+PrivateTmp=yes
+Nice=10

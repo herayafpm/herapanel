@@ -1,4 +1,5 @@
 import { Operations } from "./operations";
+import { MailSettings, type BackupStatus } from "./mail";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -32,6 +33,7 @@ type Item = {
 };
 type Session = {
   linux?: boolean;
+  mail?: boolean;
   id: number;
   name: string;
   role: string;
@@ -132,6 +134,22 @@ function Dashboard({
   set: (v: Session | null) => void;
 }) {
   const [tools,manageSite] = useState<Item|null>(null);
+  const [mail, showMail] = useState(false);
+  const [backups, setBackups] = useState<BackupStatus[]>([]);
+  useEffect(() => {
+    if (!me.mail) return;
+    let active = true;
+    async function refresh() {
+      try {
+        const reply = await api("mail", {action:"mail_status"});
+        if (active && reply?.backups) setBackups(reply.backups);
+      } catch { /* Keep the last known failures during a connection outage. */ }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => { active = false; clearInterval(timer); };
+  }, [me.mail, me.id, mail]);
+  const failures = backups.filter(row => row.error || row.pendingError).length;
   const [page, jump] = useState<Page>("home"),
     [filter, search] = useState(""),
     [edit, open] = useState<Edit | null>(null);
@@ -347,6 +365,15 @@ function Dashboard({
               <span>{customer && k === "home" ? "Alat" : labels[k]}</span>
             </button>
           ))}
+          {me.mail && (
+            <button title="Email internal" onClick={() => {
+              document.body.classList.remove("open");
+              showMail(true);
+            }}>
+              <Icon name="globe" />
+              <span>Email internal{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} backup S3 gagal</strong>}</span>
+            </button>
+          )}
         </nav>
         <div className="profile">
           <span className="av">{me.name.slice(0, 2).toUpperCase()}</span>
@@ -543,6 +570,7 @@ function Dashboard({
         </div>
       </main>
       {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
+      {mail && me.mail && <MailSettings backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
       {edit && (
         <Editor
           key={edit.kind}

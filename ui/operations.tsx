@@ -62,6 +62,7 @@ export function Operations({
     [msg, notify] = useState(""),
     [error, fail] = useState(""),
     [info, setInfo] = useState<Info>(),
+    [restoreSnapshot, confirmRestore] = useState<Info["snapshots"][number]>(),
     [path, cd] = useState(""),
     [entries, show] = useState<Entry[]>([]),
     [free, available] = useState(0),
@@ -86,10 +87,12 @@ export function Operations({
       throw Error((await r.text()) || "Sesi atau akses tidak tersedia.");
     return r.json();
   }
-  async function run(kind: string, payload: object = {}) {
-    const { job } = await post({ kind, payload });
-    for (let i = 0; i < 720; i++) {
-      await new Promise((r) => setTimeout(r, 400));
+  async function run(kind: string, payload: object = {}, password?: string) {
+    const { job } = await post({ kind, payload, password });
+    const restore = kind === "restore_full";
+    const deadline = Date.now() + (restore ? 30 * 60_000 : 288_000);
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, restore ? 1000 : 400));
       const data = await post({ kind, job });
       if (data.state === "error") throw Error(data.result.error);
       if (data.state === "done") return data.result;
@@ -367,29 +370,18 @@ export function Operations({
                       {!x.folder && (
                         <>
                           <small>{x.size} B</small>
-                          <button
-                            onClick={() =>
-                              action(async () => {
-                                const r = await run("read", {
-                                  path: join(x.name),
-                                });
-                                const a = document.createElement("a");
-                                a.href = URL.createObjectURL(
-                                  new Blob([editBytes(r.content)], {
-                                    type: "application/octet-stream",
-                                  }),
-                                );
-                                a.download = x.name;
-                                a.click();
-                                setTimeout(
-                                  () => URL.revokeObjectURL(a.href),
-                                  30000,
-                                );
+                          <a
+                            href={
+                              "/api/download?" +
+                              new URLSearchParams({
+                                site: String(site.id),
+                                path: join(x.name),
                               })
                             }
+                            download={x.name}
                           >
                             Unduh
-                          </button>
+                          </a>
                         </>
                       )}
                     </div>
@@ -470,6 +462,55 @@ export function Operations({
                 )}
               </p>
             )}
+            {restoreSnapshot && (
+              <form
+                key={restoreSnapshot.id}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  const password = String(new FormData(form).get("password"));
+                  form.reset();
+                  action(async () => {
+                    const result = await run(
+                      "restore_full",
+                      { snapshot: restoreSnapshot.id },
+                      password,
+                    );
+                    confirmRestore(undefined);
+                    reset();
+                    cd("");
+                    show([]);
+                    notify(result.message);
+                    refresh();
+                    await reload();
+                  });
+                }}
+              >
+                <h3>Pulihkan situs aktif {site.domain}</h3>
+                <p>
+                  Snapshot {restoreSnapshot.id.slice(0, 12)} akan mengganti
+                  file, rilis aktif, dan MariaDB. Perubahan setelah snapshot
+                  akan terganti. Situs akan berhenti sementara.
+                </p>
+                <label>
+                  Kata sandi admin{" "}
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    maxLength={128}
+                    autoFocus
+                    required
+                  />
+                </label>{" "}
+                <button type="button" onClick={() => confirmRestore(undefined)}>
+                  Batal
+                </button>{" "}
+                <button type="submit" className="danger">
+                  Ganti situs dan MariaDB
+                </button>
+              </form>
+            )}
             {info?.snapshots.map((s) => (
               <div className="fileline" key={s.id}>
                 <span>
@@ -486,6 +527,9 @@ export function Operations({
                   ))}
                 <button onClick={() => op("restore", { snapshot: s.id })}>
                   Pulihkan situs ke salinan
+                </button>
+                <button onClick={() => confirmRestore(s)}>
+                  Pulihkan penuh
                 </button>
                 <button
                   onClick={() => {

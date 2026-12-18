@@ -12,7 +12,9 @@ from pathlib import Path
 import siteops
 import apps
 import database
+import downloads
 import isolation as linux
+import siterestore
 import web
 from verify import as_user, output
 
@@ -133,21 +135,25 @@ def stop(site):
             run(*user,'systemctl','--user','daemon-reload')
 
 
-def routes(db,extra=None):
+def routes(db,extra=None,token=None):
     active = [descriptor(r) for r in db.execute(query) if r['state']=='ready' and not r['stopped']]
+    active = [site for site in active if not siterestore.maintenance(site['linux_user'])]
     if extra:
         active.append(extra)
     # Separate configuration, port and PID from the benchmark frontend.
-    web.nginx(base,units,active,panel=True)
+    web.nginx(base,units,active,panel=True,private=(extra['linux_user'],token) if token else None)
 
 
-def probe(site):
+def probe(site,token=None):
     for _ in range(20):
         conn = HTTPConnection('127.0.0.1',18788,timeout=6)
         try:
-            conn.request('GET','/',headers={'Host':site['domain']+':18788'})
+            headers = {'Host':site['domain']+':18788'}
+            if token:
+                headers['X-Hera-Restore'] = token
+            conn.request('GET','/',headers=headers)
             res = conn.getresponse()
-            body = res.read()
+            body = res.read(1)
             if res.status==200 and body:
                 return
         except OSError:
@@ -195,7 +201,28 @@ def main():
     db.execute('PRAGMA trusted_schema=OFF')
     db.execute('PRAGMA foreign_keys=ON')
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
-    db.execute("""UPDATE operations SET state='error',result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
+    def update_routes(extra=None, token=None):
+        routes(db, extra, token)
+    for row in db.execute(query).fetchall():
+        site = descriptor(row)
+        try:
+            recovered = siterestore.recover(site, row, update_routes, stop, setup, probe)
+            if recovered:
+                phase = recovered['phase']
+                result = ({'message':'Situs dan MariaDB dipulihkan.'} if phase == 'committed'
+                          else {'error':'Restore terputus. Data situs sebelum restore dipertahankan.'})
+                db.execute("UPDATE operations SET state=?,result=?,created=unixepoch() WHERE id=? AND state='running'",
+                           ('done' if phase == 'committed' else 'error', json.dumps(result), recovered['job']))
+                print(f"restore recovered job={recovered['job']} site={row['site']} phase={phase}")
+        except Exception:
+            traceback.print_exc()
+    db.execute("""UPDATE operations SET state='error',created=unixepoch(),
+               result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
+    downloads.start(dbpath, query, descriptor, siterestore.maintenance)
+    def restore(site, row, job, data, auth):
+        def current():
+            return db.execute(query+' WHERE d.site=?', (row['site'],)).fetchone()
+        return siterestore.restore(site, current, job, data, auth, update_routes, stop, setup, probe)
     def reload(site):
         routes(db)
         time.sleep(.5)
@@ -206,12 +233,14 @@ def main():
             row = db.execute(query+' WHERE d.site=?',(row['site'],)).fetchone()
             if not row:
                 continue
+            if siterestore.maintenance(f"hp_panel_{row['site']}"):
+                continue
             if row['state']=='queued' or (row['state'] in ('ready','stopped') and
                                           bool(row['stopped'])!=(row['state']=='stopped')):
                 reconcile(db,row)
-        siteops.process(db,query,descriptor,reload)
+        siteops.process(db,query,descriptor,reload,restore)
         db.execute("DELETE FROM operations WHERE created<unixepoch()-900 AND state IN ('done','error') AND kind IN ('read','list','write')")
-        siteops.scheduled(db,query,descriptor)
+        siteops.scheduled(db,query,descriptor,siterestore.maintenance)
         time.sleep(.2)
 
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=Hera HTTPS webmail on loopback
+Wants=hera-mail-php.service
+After=network.target hera-mail-php.service
+
+[Service]
+ExecStartPre=/usr/sbin/nginx -t -e stderr -c /etc/hera-mail/nginx.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/hera-mail/nginx.conf
+RuntimeDirectory=hera-webmail
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -11,6 +11,7 @@ import traceback
 import time
 
 from sitefiles import require, safe
+from database import endpoint
 import public_site
 
 ROOT = Path('/var/lib/hera-agent')
@@ -18,8 +19,8 @@ BACKUPS = Path('/var/backups/hera')
 CONFIG = Path('/etc/hera')
 
 
-def cmd(*argv, **kwargs):
-    return subprocess.run(argv, check=True, timeout=300, stdout=subprocess.PIPE, **kwargs).stdout
+def cmd(*argv, timeout=300, **kwargs):
+    return subprocess.run(argv, check=True, timeout=timeout, stdout=subprocess.PIPE, **kwargs).stdout
 
 
 def local(name, kind, data, commit='', app='PHP'):
@@ -32,7 +33,7 @@ def local(name, kind, data, commit='', app='PHP'):
     return result
 
 
-def restic(name,*args,init=False):
+def restic(name,*args,init=False,timeout=300):
     folder = BACKUPS/name
     repo, key = folder/'repo',folder/'key'
     if init:
@@ -43,7 +44,8 @@ def restic(name,*args,init=False):
             key.chmod(0o600)
         if not repo.exists():
             cmd('restic','-r',repo,'-p',key,'init')
-    return cmd('restic','-r',repo,'-p',key,*args,env=dict(os.environ,GOMAXPROCS='2',HOME='/root'))
+    return cmd('restic','-r',repo,'-p',key,*args,timeout=timeout,
+               env=dict(os.environ,GOMAXPROCS='2',HOME='/root'))
 
 
 def external(name,snap):
@@ -61,18 +63,19 @@ def external(name,snap):
     return {'message':'Snapshot disalin ke repositori kedua.'}
 
 
-def backup(site):
+def backup(site, *, copy_external=True, timeout=300):
     name=site['linux_user']
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         dump=Path(tmp)/'database.sql'
         with dump.open('wb') as out:
-            subprocess.run(['mariadb-dump','--no-defaults','--socket=/run/hera-db/mariadb.sock',
+            subprocess.run(['mariadb-dump','--no-defaults','--socket='+endpoint,
                             '--single-transaction','--quick','--skip-lock-tables',name],
-                           stdout=out,check=True,timeout=120)
+                           stdout=out,check=True,timeout=timeout)
         (Path(tmp)/'site.json').write_text(json.dumps(dict(site,release=active(name))))
-        result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*','--tag',name,site['volume'],tmp,init=True)
+        result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*',
+                      '--tag',name,site['volume'],tmp,init=True,timeout=timeout)
         snap=json.loads(result.splitlines()[-1])['snapshot_id']
-    if (CONFIG/(name+'.repository')).exists():
+    if copy_external and (CONFIG/(name+'.repository')).exists():
         try:
             external(name,snap)
         except Exception:
@@ -81,14 +84,19 @@ def backup(site):
     return {'snapshot':snap}
 
 
-def grow(db,site,row,job,auth):
+def volume_image(site):
     name=site['linux_user']
-    size=job['requested_disk']
-    require(type(size)==int and row['disk']<size<=10,'Hanya pembesaran hingga 10 GiB.')
     image=ROOT/(name+'.ext4')
     dev=cmd('findmnt','-nr','-o','SOURCE','--mountpoint',site['volume']).decode().strip()
     require(re.fullmatch('/dev/loop[0-9]+',dev) and
             cmd('losetup','-lnO','BACK-FILE',dev).decode().strip()==str(image),'Volume tidak cocok.')
+    return image, dev
+
+
+def grow(db,site,row,job,auth):
+    size=job['requested_disk']
+    require(type(size)==int and row['disk']<size<=10,'Hanya pembesaran hingga 10 GiB.')
+    image,dev=volume_image(site)
     snap=backup(site)
     auth()
     target=size*1024**3
@@ -107,6 +115,12 @@ def active(name):
     version=path.read_text().strip() if path.exists() else ''
     require(not version or re.fullmatch('[a-f0-9]{40}-[a-f0-9]{10}',version),'Versi tidak valid.')
     return version
+
+
+def check_volume(site):
+    name = site['linux_user']
+    require(Path(site['volume']).is_mount() and json.loads((ROOT/(name+'.json')).read_text())==site,
+            'Volume atau identitas tidak cocok.')
 
 
 def git(name, *args):
@@ -155,7 +169,7 @@ def publish(site,kind,args,reload,auth):
     return dict(release=new)
 
 
-def perform(db,job,query,descriptor,reload):
+def perform(db,job,query,descriptor,reload,restore_full):
     def auth():
         row=db.execute(query+""" WHERE d.site=? AND d.generation=? AND d.state='ready'
          AND EXISTS(SELECT 1 FROM actors a JOIN sessions se ON a.id=se.user_id
@@ -166,8 +180,9 @@ def perform(db,job,query,descriptor,reload):
     row=auth()
     site=descriptor(row)
     name=site['linux_user']
-    require(Path(site['volume']).is_mount() and json.loads((ROOT/(name+'.json')).read_text())==site,
-            'Volume atau identitas tidak cocok.')
+    import siterestore
+    require(not siterestore.maintenance(name), 'Situs ditahan sampai pemulihan selesai. Periksa jurnal hera-agent.')
+    check_volume(site)
     kind=job['kind']
     data=json.loads(job['payload'])
     if kind=='info':
@@ -212,6 +227,9 @@ def perform(db,job,query,descriptor,reload):
         target=Path(tempfile.mkdtemp(dir=BACKUPS/name,prefix='restore-'))
         restic(name,'restore',snap,'--verify','--target',target)
         return dict(restored=target.name)
+    if kind=='restore_full':
+        print(f"restore start job={job['id']} actor={job['actor']} site={job['site']} snapshot={data['snapshot']}")
+        return restore_full(site, row, job, data, auth)
     if kind=='resize':
         return grow(db,site,row,job,auth)
     if kind in ('git','publish','rollback'):
@@ -233,12 +251,14 @@ def save_schedule(name, settings):
     temp.replace(path)
 
 
-def scheduled(db,query,descriptor):
+def scheduled(db,query,descriptor,maintenance):
     for row in db.execute(query+" WHERE d.state='ready'").fetchall():
         if row['stopped']:
             continue
         site=descriptor(row)
         name=site['linux_user']
+        if maintenance(name):
+            continue
         settings=schedule_info(name)
         if not settings['hours'] or settings['next']>time.time():
             continue
@@ -256,16 +276,20 @@ def scheduled(db,query,descriptor):
         return
 
 
-def process(db,query,descriptor,reload):
+def process(db,query,descriptor,reload,restore_full):
     job=db.execute("SELECT * FROM operations WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
     if not job:
         return
     db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=?",(job['id'],))
     try:
-        result=perform(db,job,query,descriptor,reload)
+        result=perform(db,job,query,descriptor,reload,restore_full)
         state='done'
     except Exception as exc:
         traceback.print_exc()
         result={'error':str(exc)[:180] if type(exc)==ValueError else 'Gagal. Periksa jurnal hera-agent.'}
         state='error'
-    db.execute("UPDATE operations SET state=?,result=? WHERE id=?",(state,json.dumps(result),job['id']))
+    db.execute("""UPDATE operations SET state=?,result=?,
+               created=CASE WHEN kind='restore_full' THEN unixepoch() ELSE created END
+               WHERE id=?""",(state,json.dumps(result),job['id']))
+    if job['kind']=='restore_full':
+        print(f"restore result job={job['id']} actor={job['actor']} site={job['site']} state={state} {json.dumps(result)}")

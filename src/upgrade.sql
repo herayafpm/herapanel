@@ -12,4 +12,10 @@ INSERT INTO subscriptions(uid,plan)
  JOIN plans p ON p.manager=coalesce(u.parent,a.id)
  AND p.name=CASE u.role WHEN 'reseller' THEN 'Agency' ELSE 'Business' END
  WHERE u.role!='admin' AND u.id NOT IN (SELECT uid FROM subscriptions);
+CREATE TABLE IF NOT EXISTS mail_domains(
+ domain TEXT PRIMARY KEY, owner INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL
+);
+INSERT OR IGNORE INTO mail_domains(domain,owner)
+ SELECT name || '.mail.test',id FROM users WHERE role='customer'
+ AND ((id=3 AND name='aksara') OR (id=4 AND name='selaras'));
 RELEASE bootstrap;

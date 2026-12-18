@@ -1,0 +1,15 @@
+[Unit]
+Description=Hera admin mailbox control
+After=hera-mail-postfix.service hera-mail-dovecot.service
+Wants=hera-mail-postfix.service hera-mail-dovecot.service
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/hera/mail-admin.py
+RuntimeDirectory=hera-mail-admin
+UMask=0077
+Restart=on-failure
+RestartSec=2
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
