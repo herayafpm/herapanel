@@ -187,3 +187,49 @@ fn revocation_cancels_only_queued_jobs_for_that_session() {
         "running"
     );
 }
+
+#[test]
+fn mail_domains_follow_customers() {
+    let db = fixture();
+    let guard = db.lock().unwrap();
+    let c = &guard.0;
+    // Only customers can own a domain; one domain per customer; owned domains are not stolen.
+    assert_eq!(
+        link_domain(c, "one.example", 2).unwrap_err().0,
+        Code::FORBIDDEN
+    );
+    link_domain(c, "one.example", 4).unwrap();
+    assert_eq!(
+        link_domain(c, "two.example", 4).unwrap_err().0,
+        Code::CONFLICT
+    );
+    assert_eq!(
+        link_domain(c, "one.example", 5).unwrap_err().0,
+        Code::CONFLICT
+    );
+    link_domain(c, "two.example", 5).unwrap();
+    // Candidates exclude customers that already have a domain.
+    let view = assignments(c).unwrap();
+    assert_eq!(view["assignments"].as_array().unwrap().len(), 2);
+    assert!(view["customers"].as_array().unwrap().is_empty());
+    // A domain whose owner was deleted can be handed to someone else.
+    c.execute("DELETE FROM sites WHERE owner=4", []).unwrap();
+    c.execute("DELETE FROM users WHERE id=4", []).unwrap();
+    assert_eq!(
+        assignments(c).unwrap()["assignments"][0]["owner"],
+        Value::Null
+    );
+    c.execute("INSERT INTO users VALUES(6,'three','customer',2,'-')", [])
+        .unwrap();
+    c.execute("INSERT INTO subscriptions VALUES(6,2,0)", [])
+        .unwrap();
+    link_domain(c, "one.example", 6).unwrap();
+    let owner: i64 = c
+        .query_row(
+            "SELECT owner FROM mail_domains WHERE domain='one.example'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(owner, 6);
+}

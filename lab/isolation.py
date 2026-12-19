@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from web import prepare_root, sockets, nginx
+from web import prepare_root, sockets, nginx, account_lock
 from verify import as_user, output, verify
 
 base = Path('/var/lib/hera-lab')
@@ -26,11 +26,12 @@ def write(path, body):
 
 def account(name):
     home = base / 'homes' / name
-    try:
-        user = pwd.getpwnam(name)
-    except KeyError:
-        run('useradd', '-U', '-m', '-d', home, '-s', '/usr/sbin/nologin', name)
-        user = pwd.getpwnam(name)
+    with account_lock:
+        try:
+            user = pwd.getpwnam(name)
+        except KeyError:
+            run('useradd', '-U', '-m', '-d', home, '-s', '/usr/sbin/nologin', name)
+            user = pwd.getpwnam(name)
     if user.pw_dir != str(home) or user.pw_uid < 1000:
         raise RuntimeError('Unexpected account ' + name)
     return user.pw_uid, user.pw_gid

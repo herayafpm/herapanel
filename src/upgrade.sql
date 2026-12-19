@@ -17,5 +17,6 @@ CREATE TABLE IF NOT EXISTS mail_domains(
 );
 INSERT OR IGNORE INTO mail_domains(domain,owner)
  SELECT name || '.mail.test',id FROM users WHERE role='customer'
- AND ((id=3 AND name='aksara') OR (id=4 AND name='selaras'));
+ AND ((id=3 AND name='aksara') OR (id=4 AND name='selaras'))
+ AND NOT EXISTS(SELECT 1 FROM mail_domains);
 RELEASE bootstrap;

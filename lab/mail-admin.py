@@ -28,8 +28,20 @@ POSTFIX = CONFIG / 'postfix'
 MAIL = Path('/var/lib/hera-mail/mail')
 USERS = CONFIG / 'users'
 ALIASES = POSTFIX / 'aliases'
+DOMAINS_FILE = CONFIG / 'domains'
+# Default for fresh pilots. A root-owned /etc/hera-mail/domains replaces it when present.
 DOMAINS = ('aksara.mail.test', 'selaras.mail.test')
+DOMAIN_PATTERN = r'(?=.{4,60}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+'
+RESERVED_DOMAINS = ('mail.hera.test', 'localhost')
+MAX_DOMAINS = 50
 SOCKET = Path('/run/hera-mail-admin/control.sock')
+
+
+def load_domains():
+    global DOMAINS
+    if DOMAINS_FILE.exists():
+        DOMAINS = tuple(sorted({line.strip() for line in DOMAINS_FILE.read_text().splitlines() if line.strip()}))
+    return DOMAINS
 
 
 def run(*args, **options):
@@ -85,6 +97,9 @@ def map_file(path, data):
 
 
 def maps(mailboxes, aliases):
+    map_file(POSTFIX / 'vdomains', ''.join(f'{domain} OK\n' for domain in sorted(DOMAINS)))
+    map_file(POSTFIX / 'local-senders', ''.join(
+        f'{domain} REJECT Gunakan submission terautentikasi untuk alamat internal\n' for domain in sorted(DOMAINS)))
     map_file(POSTFIX / 'mailboxes', ''.join(f'{key} {key}\n' for key in sorted(mailboxes)))
     map_file(ALIASES, ''.join(f'{key} {value}\n' for key, value in sorted(aliases.items())))
 
@@ -787,6 +802,7 @@ def run_offsite(key, day=None, keep=None, retry=False, control=None):
 
 
 def scheduled():
+    load_domains()
     now = datetime.now(timezone.utc)
     day = now.date().isoformat()
     for domain in DOMAINS:
@@ -908,10 +924,49 @@ def save_users(mailboxes):
           0o640, grp.getgrnam('dovecot').gr_gid)
 
 
+def change_domain(action, domain, actor):
+    global DOMAINS
+    require(isinstance(domain, str), 'Nama domain tidak valid.')
+    domain = domain.strip().lower()
+    require(re.fullmatch(DOMAIN_PATTERN, domain) and not domain.rsplit('.', 1)[1].isdigit()
+            and domain not in RESERVED_DOMAINS, 'Nama domain tidak valid.')
+    previous = load_domains()
+    mailboxes, aliases = current()
+    if action == 'add_domain':
+        if domain in previous:
+            return listing(mailboxes, aliases, DOMAINS)
+        require(len(previous) < MAX_DOMAINS, f'Batas {MAX_DOMAINS} domain email tercapai.')
+        updated = tuple(sorted((*previous, domain)))
+    else:
+        if domain not in previous:
+            return listing(mailboxes, aliases, DOMAINS)
+        suffix = '@' + domain
+        require(not any(key.endswith(suffix) for key in (*mailboxes, *aliases, *aliases.values())),
+                'Hapus semua mailbox dan alias domain ini terlebih dahulu.')
+        updated = tuple(item for item in previous if item != domain)
+    write(DOMAINS_FILE, ''.join(item + '\n' for item in updated), 0o640)
+    DOMAINS = updated
+    try:
+        maps(mailboxes, aliases)
+        run('postfix', '-c', POSTFIX, 'reload')
+    except Exception:
+        write(DOMAINS_FILE, ''.join(item + '\n' for item in previous), 0o640)
+        DOMAINS = previous
+        maps(mailboxes, aliases)
+        raise
+    print(f'Mail actor={actor} action={action} domain={domain}', flush=True)
+    return listing(mailboxes, aliases, DOMAINS)
+
+
 def apply(data, actor, scope):
+    action = data.get('action')
+    if action in ('add_domain', 'remove_domain'):
+        require(scope == '*', 'Khusus admin.')
+        with CONFIG_LOCK:
+            return change_domain(action, data.get('domain'), actor)
+    load_domains()
     require(scope == '*' or scope in DOMAINS, 'Akses tidak diizinkan.')
     domains = DOMAINS if scope == '*' else (scope,)
-    action = data.get('action')
     if action in ('cleanup_retention', 'audit_cleanup_history'):
         with CONFIG_LOCK:
             if action == 'cleanup_retention':
@@ -1090,6 +1145,7 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--scheduled']:
         scheduled()
         raise SystemExit(0)
+    load_domains()
     maps(*current())
     if sys.argv[1:] == ['--sync']:
         raise SystemExit(0)

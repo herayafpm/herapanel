@@ -2,11 +2,14 @@
 import os
 import pwd
 import subprocess
+import threading
 from pathlib import Path
 
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
 fpm = '/usr/sbin/php-fpm8.3'
+# useradd fails when another process holds /etc/passwd, so agent threads take turns.
+account_lock = threading.Lock()
 
 
 def prepare_root(base, site, names):
@@ -86,11 +89,12 @@ echo json_encode(['opcache' => [
 
 
 def sockets(sites, suffix="lab"):
-    try:
-        user = pwd.getpwnam(frontend)
-    except KeyError:
-        subprocess.run(['useradd', '--system', '-U', '-M', '-s', '/usr/sbin/nologin', frontend], check=True)
-        user = pwd.getpwnam(frontend)
+    with account_lock:
+        try:
+            user = pwd.getpwnam(frontend)
+        except KeyError:
+            subprocess.run(['useradd', '--system', '-U', '-M', '-s', '/usr/sbin/nologin', frontend], check=True)
+            user = pwd.getpwnam(frontend)
     if user.pw_uid == 0 or user.pw_shell != '/usr/sbin/nologin':
         raise ValueError('Unexpected frontend user')
     rules = Path(f'/etc/tmpfiles.d/hera-{suffix}.conf')

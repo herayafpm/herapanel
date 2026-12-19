@@ -251,38 +251,54 @@ def save_schedule(name, settings):
     temp.replace(path)
 
 
-def scheduled(db,query,descriptor,maintenance):
+def due(db,query,descriptor,maintenance,accept=lambda name: True):
+    """First site whose scheduled backup is due and which accept() allows to start now."""
     for row in db.execute(query+" WHERE d.state='ready'").fetchall():
         if row['stopped']:
             continue
         site=descriptor(row)
         name=site['linux_user']
-        if maintenance(name):
+        if maintenance(name) or not accept(name):
             continue
         settings=schedule_info(name)
         if not settings['hours'] or settings['next']>time.time():
             continue
         if db.execute("SELECT 1 FROM operations WHERE site=? AND state IN ('queued','running')",(row['site'],)).fetchone():
             continue
-        try:
-            result=backup(site)
-            settings.update(last=int(time.time()), snapshot=result['snapshot'],
-                            status=result.get('message','Backup lokal berhasil.'))
-            settings['next']=int(time.time())+settings['hours']*3600
-        except Exception:
-            traceback.print_exc()
-            settings.update(status='Backup gagal. Dicoba lagi dalam 15 menit.',next=int(time.time())+900)
-        save_schedule(name,settings)
-        return
+        return site
 
 
-def process(db,query,descriptor,reload,restore_full):
-    job=db.execute("SELECT * FROM operations WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
-    if not job:
-        return
-    claimed = db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=? AND state='queued'",(job['id'],))
-    if not claimed.rowcount:
-        return
+def run_scheduled(site):
+    name=site['linux_user']
+    settings=schedule_info(name)
+    try:
+        result=backup(site)
+        settings.update(last=int(time.time()), snapshot=result['snapshot'],
+                        status=result.get('message','Backup lokal berhasil.'))
+        settings['next']=int(time.time())+settings['hours']*3600
+    except Exception:
+        traceback.print_exc()
+        settings.update(status='Backup gagal. Dicoba lagi dalam 15 menit.',next=int(time.time())+900)
+    save_schedule(name,settings)
+
+
+def scheduled(db,query,descriptor,maintenance):
+    site=due(db,query,descriptor,maintenance)
+    if site:
+        run_scheduled(site)
+
+
+def claim(db,accept=lambda job: True):
+    """Mark the oldest queued job that accept() allows as running and return it."""
+    for job in db.execute("SELECT * FROM operations WHERE state='queued' ORDER BY id LIMIT 64").fetchall():
+        if not accept(job):
+            continue
+        claimed = db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=? AND state='queued'",(job['id'],))
+        if claimed.rowcount:
+            return job
+
+
+def execute(db,job,query,descriptor,reload,restore_full):
     try:
         result=perform(db,job,query,descriptor,reload,restore_full)
         state='done'
@@ -295,3 +311,9 @@ def process(db,query,descriptor,reload,restore_full):
                WHERE id=?""",(state,json.dumps(result),job['id']))
     if job['kind']=='restore_full':
         print(f"restore result job={job['id']} actor={job['actor']} site={job['site']} state={state} {json.dumps(result)}")
+
+
+def process(db,query,descriptor,reload,restore_full):
+    job=claim(db)
+    if job:
+        execute(db,job,query,descriptor,reload,restore_full)
