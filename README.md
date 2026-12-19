@@ -44,6 +44,17 @@ Jalankan `init-demo` sekali dan simpan sandi acak yang dicetak di terminal priba
 
 Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasikan lewat proxy. Sesi berumur satu jam dan diperpanjang setiap ada aksi yang berhasil (polling tidak menghitung). Login dibatasi 8 kegagalan per menit untuk setiap nama akun. Saat startup, akun demo versi sebelumnya otomatis mendapat paket awal. Situs awal adalah data contoh. Perubahan formulir disimpan permanen di SQLite. Prototipe lengkap di dashboard.html tetap terpisah.
 
+### Pengaturan lewat variabel lingkungan
+
+| Variabel | Bawaan | Fungsi |
+| --- | --- | --- |
+| `HERA_BIND` | `127.0.0.1:8787` | Alamat dan port yang didengarkan panel. |
+| `HERA_DATA` | `data` (relatif terhadap folder kerja) | Folder database `hera.db`. Gunakan jalur absolut agar tidak bergantung pada folder tempat panel dijalankan. |
+| `HERA_HOSTS` | kosong | Nama Host tambahan yang diterima, dipisah koma. Bawaan hanya alamat bind dan `localhost:<port>`. |
+| `HERA_ALLOW_REMOTE` | kosong | Setel `1` agar `HERA_BIND` boleh bukan loopback. Panel hanya melayani HTTP, jadi pasang di belakang gerbang HTTPS dan jangan buka ke internet. |
+
+Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan sebagian uji Node masih mengasumsikan port 8787. Uji pengaturan dengan `node tests/config.cjs`.
+
 ## Alur pengelolaan
 
 1. Admin membuat paket berisi jumlah slot situs dan alokasi disk dalam GB. Gunakan paket itu saat membuat akun pelanggan langsung atau reseller.

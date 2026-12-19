@@ -19,7 +19,7 @@ import web
 from verify import as_user, output
 from workpool import Pool, RouteTable
 
-dbpath = '/var/lib/hera-panel/data/hera.db'
+dbpath = os.path.join(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data'), 'hera.db')
 state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
