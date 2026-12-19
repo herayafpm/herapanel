@@ -1,3 +1,5 @@
+import { t, stamp, useI18n } from "./i18n";
+import { Preferences } from "./preferences";
 import { Operations } from "./operations";
 import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
@@ -47,11 +49,11 @@ type Session = {
   plans: Item[];
 };
 type Edit = { deploy?: boolean; kind: Kind; item?: Item; remove?: boolean; now?: boolean };
-const when = (ts: number) => new Date(ts * 1000).toLocaleString("id-ID");
+const when = (ts: number) => stamp(ts * 1000);
 const deleteLabel = (x: Item) =>
-  x.deletePhase === "failed" ? "Pembersihan gagal"
-  : x.deletePhase === "purging" ? "Menghapus data…"
-  : `Dihapus ${when(x.deleteDue ?? 0)}`;
+  x.deletePhase === "failed" ? t("Pembersihan gagal")
+  : x.deletePhase === "purging" ? t("Menghapus data…")
+  : t("Dihapus {time}", { time: when(x.deleteDue ?? 0) });
 const labels = {
   home: "Ringkasan",
   site: "Situs web",
@@ -75,16 +77,17 @@ const api = async (path: string, body?: object) => {
   if (!res.ok)
     throw Error(
       res.status === 429
-        ? "Coba lagi dalam satu menit."
+        ? t("Coba lagi dalam satu menit.")
         : path === "login"
-          ? "Nama pengguna atau sandi salah."
+          ? t("Nama pengguna atau sandi salah.")
           : res.status === 422
-            ? "Isian belum lengkap."
-            : (await res.text()) || "Permintaan gagal.",
+            ? t("Isian belum lengkap.")
+            : (await res.text()) || t("Permintaan gagal."),
     );
   return res.status === 204 ? null : res.json();
 };
 function App() {
+  useI18n();
   const [me, set] = useState<Session | null>(null),
     [ready, start] = useState(false),
     [msg, error] = useState(""),
@@ -108,20 +111,21 @@ function App() {
       wait(false);
     }
   }
-  if (!ready) return <main>Memuat…</main>;
+  if (!ready) return <main>{t("Memuat…")}</main>;
   return me ? (
     <Dashboard me={me} set={set} />
   ) : (
     <form className="card login" onSubmit={login}>
       <Logo />
-      <h1>Masuk ke panel</h1>
-      <p>Lingkungan pengembangan lokal</p>
+      <Preferences />
+      <h1>{t("Masuk ke panel")}</h1>
+      <p>{t("Lingkungan pengembangan lokal")}</p>
       <label>
-        Nama pengguna
+        {t("Nama pengguna")}
         <input required name="name" autoComplete="username" />
       </label>
       <label>
-        Kata sandi
+        {t("Kata sandi")}
         <input
           required
           type="password"
@@ -129,9 +133,9 @@ function App() {
           autoComplete="current-password"
         />
       </label>
-      {msg && <div role="alert">{msg}</div>}
+      {msg && <div role="alert">{t(msg)}</div>}
       <button className="primary" disabled={busy}>
-        {busy ? "Memeriksa…" : "Masuk"}
+        {busy ? t("Memeriksa…") : t("Masuk")}
       </button>
     </form>
   );
@@ -180,10 +184,10 @@ function Dashboard({
   };
   const menu: Page[] = ["home", ...kinds];
   const homeTitle = customer
-    ? "Alat hosting"
+    ? t("Alat hosting")
     : admin
-      ? "Ringkasan server"
-      : "Ringkasan reseller";
+      ? t("Ringkasan server")
+      : t("Ringkasan reseller");
   function nav(p: Page) {
     jump(p);
     search("");
@@ -215,7 +219,7 @@ function Dashboard({
       if (data) {
         open(null);
         search("");
-        notify("Perubahan tersimpan di panel lokal.");
+        notify(t("Perubahan tersimpan di panel lokal."));
       }
     } catch (e) {
       if (seq.current === n) fail((e as Error).message);
@@ -254,7 +258,7 @@ function Dashboard({
       {name}
     </button>
   );
-  const heading = page === "home" ? homeTitle : labels[page];
+  const heading = page === "home" ? homeTitle : t(labels[page]);
   const q = filter.trim().toLowerCase();
   const show = (k: Kind) => {
     const rows = lists[k].filter((x) =>
@@ -263,19 +267,19 @@ function Dashboard({
       ),
     );
     const cols = {
-      site: ["Domain", "Aplikasi", "Isolasi", "Status"],
-      account: ["Akun", "Paket", "Situs", "Status"],
-      plan: ["Paket", "Batas situs", "Disk", "Akun"],
+      site: [t("Domain"), t("Aplikasi"), t("Isolasi"), t("Status")],
+      account: [t("Akun"), t("Paket"), t("Situs"), t("Status")],
+      plan: [t("Paket"), t("Batas situs"), t("Disk"), t("Akun")],
     }[k];
     return (
       <section className="list card" key={k}>
         <div className="row between content">
           <h2>
-            {labels[k]} · {rows.length}
+            {t(labels[k])} · {rows.length}
           </h2>
           {page === "home" && (
             <button className="link" onClick={() => nav(k)}>
-              Lihat semua <Icon name="arrow" />
+              {t("Lihat semua")} <Icon name="arrow" />
             </button>
           )}
         </div>
@@ -283,11 +287,11 @@ function Dashboard({
           {cols.map((s) => (
             <span key={s}>{s}</span>
           ))}
-          <span>Tindakan</span>
+          <span>{t("Tindakan")}</span>
         </div>
         {!rows.length && (
           <p className="content">
-            {q ? "Tidak ada hasil." : "Belum ada data."}
+            {q ? t("Tidak ada hasil.") : t("Belum ada data.")}
           </p>
         )}
         {rows.map((x) => {
@@ -299,21 +303,21 @@ function Dashboard({
               <div>
                 <b>{x.domain || x.name}</b>
                 <small>{x.owner || x.role || x.by}</small>
-                {x.state && <small>CPU {x.cpu}% · {x.ram} MiB · {x.volume} GiB · {x.tasks} tugas</small>}
+                {x.state && <small>CPU {x.cpu}% · {x.ram} {t("MiB ·")} {x.volume} {t("GiB ·")} {x.tasks} {t("tugas")}</small>}
                 {x.detail && !deleting && <small>{x.detail}</small>}
                 {deleting && (
                   <small role={x.deletePhase === "failed" ? "alert" : "status"}>
-                    {x.deletePhase === "waiting" && `Situs dihentikan. Data dihapus permanen pada ${when(x.deleteDue ?? 0)}. Backup akhir dibuat lebih dulu; domain email dan DNS tidak ikut dihapus. Masih bisa dibatalkan.`}
-                    {x.deletePhase === "purging" && "Pembersihan sedang berjalan dan tidak bisa dibatalkan."}
-                    {x.deletePhase === "failed" && (x.deleteMessage || "Pembersihan gagal.")}
+                    {x.deletePhase === "waiting" && t("Situs dihentikan. Data dihapus permanen pada {time}. Backup akhir dibuat lebih dulu; domain email dan DNS tidak ikut dihapus. Masih bisa dibatalkan.", { time: when(x.deleteDue ?? 0) })}
+                    {x.deletePhase === "purging" && t("Pembersihan sedang berjalan dan tidak bisa dibatalkan.")}
+                    {x.deletePhase === "failed" && (x.deleteMessage || t("Pembersihan gagal."))}
                   </small>
                 )}
               </div>
               {k === "plan" ? (
                 <>
-                  <span>{x.slots} situs</span>
-                  <span>{x.disk} GB</span>
-                  <span>{x.used} akun</span>
+                  <span>{x.slots} {t("situs")}</span>
+                  <span>{x.disk} {t("GB")}</span>
+                  <span>{x.used} {t("akun")}</span>
                 </>
               ) : (
                 <>
@@ -324,26 +328,26 @@ function Dashboard({
                     {deleting
                       ? deleteLabel(x)
                       : off
-                      ? "Ditangguhkan"
+                      ? t("Ditangguhkan")
                       : k === "site"
-                        ? (x.state === "ready" ? "Berjalan" : x.state === "failed" ? "Gagal" : x.state === "stopped" ? "Berhenti" : x.state ? "Diproses" : "Terdaftar")
-                        : "Aktif"}
+                        ? (x.state === "ready" ? t("Berjalan") : x.state === "failed" ? t("Gagal") : x.state === "stopped" ? t("Berhenti") : x.state ? t("Diproses") : t("Terdaftar"))
+                        : t("Aktif")}
                   </span>
                 </>
               )}
               <div className="tools">
-                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>Kelola</button>}
+                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>{t("Kelola")}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
-                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? "Kuota" : "Terapkan di WSL"}</button>}
-                {!x.state && <button onClick={() => form({ kind: k, item: x })}>Edit</button>}
+                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di WSL")}</button>}
+                {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
                 {deleting && x.deletePhase === "waiting" && (
-                  <button disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}>Batalkan penghapusan</button>
+                  <button disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}>{t("Batalkan penghapusan")}</button>
                 )}
                 {deleting && x.deletePhase === "waiting" && admin && (
-                  <button className="danger" disabled={busy} onClick={() => form({ kind: k, item: x, remove: true, now: true })}>Hapus sekarang</button>
+                  <button className="danger" disabled={busy} onClick={() => form({ kind: k, item: x, remove: true, now: true })}>{t("Hapus sekarang")}</button>
                 )}
                 {deleting && x.deletePhase === "failed" && admin && (
-                  <button disabled={busy} onClick={() => request("manage", { action: "RetryDelete", id: x.id })}>Ulangi pembersihan</button>
+                  <button disabled={busy} onClick={() => request("manage", { action: "RetryDelete", id: x.id })}>{t("Ulangi pembersihan")}</button>
                 )}
                 {!customer && k !== "plan" && !deleting && (
                   <button
@@ -356,12 +360,12 @@ function Dashboard({
                       })
                     }
                   >
-                    {paused ? "Aktifkan" : "Tangguhkan"}
+                    {paused ? t("Aktifkan") : t("Tangguhkan")}
                   </button>
                 )}
                 {!deleting && <button
                   className="danger"
-                  aria-label={"Hapus " + (x.name || x.domain)}
+                  aria-label={t("Hapus ") + (x.name || x.domain)}
                   onClick={() => form({ kind: k, item: x, remove: true })}
                 >
                   <Icon name="x" />
@@ -377,38 +381,38 @@ function Dashboard({
     <div className={customer ? "customer" : ""}>
       <button
         className="shade"
-        aria-label="Tutup"
+        aria-label={t("Tutup")}
         onClick={() => document.body.classList.remove("open")}
       />
       <aside>
         <Logo />
         <nav>
-          <div className="heading">Menu utama</div>
+          <div className="heading">{t("Menu utama")}</div>
           {menu.map((k) => (
             <button
               key={k}
               className={k === page ? "on" : ""}
-              title={labels[k]}
+              title={t(labels[k])}
               onClick={() => nav(k)}
             >
               <Icon name={icons[k]} />
-              <span>{customer && k === "home" ? "Alat" : labels[k]}</span>
+              <span>{customer && k === "home" ? t("Alat") : t(labels[k])}</span>
             </button>
           ))}
-          <button title="Monitoring" onClick={() => {
+          <button title={t("Monitoring")} onClick={() => {
             document.body.classList.remove("open");
             showMonitoring(true);
           }}>
             <Icon name="monitor" />
-            <span>Monitoring</span>
+            <span>{t("Monitoring")}</span>
           </button>
           {me.mail && (
-            <button title="Email internal" onClick={() => {
+            <button title={t("Email internal")} onClick={() => {
               document.body.classList.remove("open");
               showMail(true);
             }}>
               <Icon name="globe" />
-              <span>Email internal{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} backup S3 gagal</strong>}</span>
+              <span>{t("Email internal")}{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} {t("backup S3 gagal")}</strong>}</span>
             </button>
           )}
         </nav>
@@ -423,11 +427,11 @@ function Dashboard({
       <main>
         <header>
           <button className="secondary" onClick={() => request("logout", {})}>
-            Keluar
+            {t("Keluar")}
           </button>
           <button
             className="icon"
-            aria-label="Menu"
+            aria-label={t("Menu")}
             onClick={() =>
               document.body.classList.toggle(
                 innerWidth <= 860 ? "open" : "slim",
@@ -440,39 +444,33 @@ function Dashboard({
             <Icon name="search" />
             <input
               type="search"
-              aria-label="Cari"
+              aria-label={t("Cari")}
               ref={field}
-              placeholder={customer ? "Cari domain" : "Cari situs, akun, paket"}
+              placeholder={customer ? t("Cari domain") : t("Cari situs, akun, paket")}
               value={filter}
               onChange={(e) => {
                 search(e.target.value);
                 if (page !== "home") jump("home");
               }}
             />
-            <kbd>Ctrl K</kbd>
+            <kbd>{t("Ctrl K")}</kbd>
           </label>
-          <span className="demo">Lokal</span>
-          <button
-            className="icon"
-            aria-label="Tema"
-            onClick={() => document.documentElement.classList.toggle("dark")}
-          >
-            <Icon name="moon" />
-          </button>
+          <span className="demo">{t("Lokal")}</span>
+          <Preferences />
         </header>
         <div className="wrap">
           <div className="row between title">
             <div>
               <h1>{heading}</h1>
               <p>
-                {me.name} · {me.role} · Konfigurasi lokal
+                {me.name} · {me.role} {t("· Konfigurasi lokal")}
               </p>
             </div>
             <button
               className="primary"
               onClick={() => add(page === "home" ? "site" : page)}
             >
-              + Tambah {titles[page === "home" ? "site" : page]}
+              {t("+ Tambah")} {t(titles[page === "home" ? "site" : page])}
             </button>
           </div>
           {done && (
@@ -480,24 +478,24 @@ function Dashboard({
               {done}
             </div>
           )}
-          {!edit && error && <div role="alert">{error}</div>}
+          {!edit && error && <div role="alert">{t(error)}</div>}
           {page === "home" &&
             !q &&
             (customer ? (
               <div className="account">
                 <div>
                   <details open className="card">
-                    <summary>Domain dan situs</summary>
+                    <summary>{t("Domain dan situs")}</summary>
                     <div className="quick">
-                      {quick("Domain", "globe", () => nav("site"))}
-                      {quick("Tambah situs", "home", () => add("site"))}
-                      {quick("Paket saya", "box", () =>
+                      {quick(t("Domain"), "globe", () => nav("site"))}
+                      {quick(t("Tambah situs"), "home", () => add("site"))}
+                      {quick(t("Paket saya"), "box", () =>
                         document.getElementById("usage")?.scrollIntoView(),
                       )}
                     </div>
                   </details>
                   <details open className="card">
-                    <summary>Perangkat lunak</summary>
+                    <summary>{t("Perangkat lunak")}</summary>
                     <div className="quick">
                       {["WordPress", "Laravel", "PHP"].map((x) =>
                         quick(x, "code", () => search(x)),
@@ -506,12 +504,12 @@ function Dashboard({
                   </details>
                 </div>
                 <div className="card content" id="usage">
-                  <h2>Informasi umum</h2>
-                  <p>Pengguna · {me.name}</p>
-                  <p>Paket · {own?.package}</p>
-                  <p>Alokasi disk · {own?.disk} GB</p>
+                  <h2>{t("Informasi umum")}</h2>
+                  <p>{t("Pengguna ·")} {me.name}</p>
+                  <p>{t("Paket ·")} {own?.package}</p>
+                  <p>{t("Alokasi disk ·")} {own?.disk} {t("GB")}</p>
                   <p>
-                    Situs · {own?.used} / {own?.slots}
+                    {t("Situs ·")} {own?.used} / {own?.slots}
                   </p>
                   <progress max={own?.slots} value={own?.used} />
                 </div>
@@ -526,19 +524,19 @@ function Dashboard({
                       </span>
                       <span>
                         <b>{lists[k].length}</b>
-                        <small>{labels[k]}</small>
+                        <small>{t(labels[k])}</small>
                       </span>
                     </button>
                   ))}
                 </div>
                 {own && (
                   <div className="card content section">
-                    <h2>Alokasi reseller · {own.package}</h2>
+                    <h2>{t("Alokasi reseller ·")} {own.package}</h2>
                     <p>
                       {lists.account.reduce((n, a) => n + a.slots!, 0)} /{" "}
-                      {own.slots} slot situs ·{" "}
+                      {own.slots} {t("slot situs ·")}{" "}
                       {lists.account.reduce((n, a) => n + a.disk!, 0)} /{" "}
-                      {own.disk} GB
+                      {own.disk} {t("GB")}
                     </p>
                   </div>
                 )}
@@ -556,7 +554,7 @@ function Dashboard({
                     return (
                       <div className="card content" key={key}>
                         <h2>
-                          {key === "app" ? "Aplikasi situs" : "Profil isolasi"}
+                          {key === "app" ? t("Aplikasi situs") : t("Profil isolasi")}
                         </h2>
                         <div className="bars">
                           {buckets.map((b) => (
@@ -590,10 +588,10 @@ function Dashboard({
                     );
                   })}
                 </div>
-                <h2>Akses cepat</h2>
+                <h2>{t("Akses cepat")}</h2>
                 <div className="quick">
                   {kinds.map((k) =>
-                    quick("Tambah " + titles[k], icons[k], () => add(k)),
+                    quick(t("Tambah ") + t(titles[k]), icons[k], () => add(k)),
                   )}
                 </div>
               </>
@@ -602,7 +600,7 @@ function Dashboard({
             show,
           )}
           <p>
-            {me.linux ? "WSL aktif · Pilih Kelola pada situs berjalan untuk membuka alat situs." : "Data disimpan di SQLite. Agen Linux tidak aktif."}
+            {me.linux ? t("WSL aktif · Pilih Kelola pada situs berjalan untuk membuka alat situs.") : t("Data disimpan di SQLite. Agen Linux tidak aktif.")}
           </p>
         </div>
       </main>
@@ -702,52 +700,51 @@ function Editor({
     >
       <form onSubmit={send}>
         <h2>
-          {edit.deploy ? "Terapkan" : remove ? "Hapus" : x ? "Edit" : "Tambah"} {titles[kind]}
+          {edit.deploy ? t("Terapkan") : remove ? t("Hapus") : x ? t("Edit") : t("Tambah")} {t(titles[kind])}
         </h2>
         {edit.deploy ? (<>
           <p>{x?.domain} · {x?.app} · {x?.mode}</p>
-          <label>CPU (%)<input type="number" name="cpu" min="10" max="200" defaultValue={x?.cpu ?? 50} required /></label>
-          <label>RAM (MiB)<input type="number" name="ram" min="256" max="2048" defaultValue={x?.ram ?? 512} required /></label>
-          <label>Disk awal (GiB, perbesar di Kelola)<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
-          <label>Batas tugas<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
-          <p>Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain, aplikasi dan mode dikunci setelah penerapan.</p>
+          <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" defaultValue={x?.cpu ?? 50} required /></label>
+          <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" defaultValue={x?.ram ?? 512} required /></label>
+          <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
+          <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
+          <p>{t("Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain, aplikasi dan mode dikunci setelah penerapan.")}</p>
         </>) : remove && kind === "site" ? (<>
           <p>
-            Hapus <b>{x?.domain}</b>?{" "}
+            {t("Hapus")} <b>{x?.domain}</b>?{" "}
             {!x?.state
-              ? "Situs belum dipasang, jadi langsung dihapus dari panel."
+              ? t("Situs belum dipasang, jadi langsung dihapus dari panel.")
               : edit.now
-                ? "Data situs, database, akun Linux dan volume dihapus permanen segera setelah backup akhir selesai."
-                : "Situs dihentikan sekarang. Data, database dan volume dihapus permanen setelah 7 hari. Dalam masa itu penghapusan bisa dibatalkan. Backup akhir dibuat lebih dulu."}{" "}
-            Domain email dan zona DNS tidak ikut dihapus. Backup lama tetap tersimpan.
+                ? t("Data situs, database, akun Linux dan volume dihapus permanen segera setelah backup akhir selesai.")
+                : t("Situs dihentikan sekarang. Data, database dan volume dihapus permanen setelah 7 hari. Dalam masa itu penghapusan bisa dibatalkan. Backup akhir dibuat lebih dulu.")}{" "}
+            {t("Domain email dan zona DNS tidak ikut dihapus. Backup lama tetap tersimpan.")}
           </p>
-          <label>Ketik <b>{x?.domain}</b> untuk melanjutkan<input name="confirm" autoComplete="off" required /></label>
-          <label>Kata sandi Anda<input type="password" name="password" autoComplete="current-password" required /></label>
+          <label>{t("Ketik")} <b>{x?.domain}</b> {t("untuk melanjutkan")}<input name="confirm" autoComplete="off" required /></label>
+          <label>{t("Kata sandi Anda")}<input type="password" name="password" autoComplete="current-password" required /></label>
         </>) : remove ? (
           <p>
-            Hapus <b>{x?.name || x?.domain}</b> dari panel lokal? Tindakan ini
-            tidak dapat dibatalkan.
+            {t("Hapus")} <b>{x?.name || x?.domain}</b> {t("dari panel lokal? Tindakan ini tidak dapat dibatalkan.")}
           </p>
         ) : missing ? (
           <p>
             {kind === "site"
-              ? "Buat atau aktifkan akun pelanggan dahulu."
-              : "Buat paket hosting terlebih dahulu."}
+              ? t("Buat atau aktifkan akun pelanggan dahulu.")
+              : t("Buat paket hosting terlebih dahulu.")}
           </p>
         ) : kind === "site" ? (
           <>
             <label>
-              Domain
+              {t("Domain")}
               <input
                 name="domain"
                 defaultValue={x?.domain}
                 required
-                placeholder="contoh.id"
+                placeholder={t("contoh.id")}
                 maxLength={253}
               />
             </label>
             <label>
-              Pemilik
+              {t("Pemilik")}
               <select
                 name="owner"
                 value={owner}
@@ -762,10 +759,10 @@ function Editor({
               </select>
             </label>
             <p>
-              {active?.package} · {active?.used} dari {active?.slots} situs
+              {active?.package} · {active?.used} {t("dari")} {active?.slots} {t("situs")}
             </p>
             <label>
-              Aplikasi
+              {t("Aplikasi")}
               <select name="app" defaultValue={x?.app}>
                 {["WordPress", "PHP", "Laravel"].map((a) => (
                   <option key={a}>{a}</option>
@@ -773,7 +770,7 @@ function Editor({
               </select>
             </label>
             <label>
-              Isolasi
+              {t("Isolasi")}
               <select
                 name="mode"
                 defaultValue={x?.mode}
@@ -783,12 +780,12 @@ function Editor({
                 <option>Native</option>
               </select>
             </label>
-            <p>Native hanya untuk aplikasi internal yang disetujui admin.</p>
+            <p>{t("Native hanya untuk aplikasi internal yang disetujui admin.")}</p>
           </>
         ) : kind === "plan" ? (
           <>
             <label>
-              Nama paket
+              {t("Nama paket")}
               <input
                 name="name"
                 required
@@ -797,7 +794,7 @@ function Editor({
               />
             </label>
             <label>
-              Batas situs
+              {t("Batas situs")}
               <input
                 name="slots"
                 type="number"
@@ -808,7 +805,7 @@ function Editor({
               />
             </label>
             <label>
-              Alokasi disk (GB)
+              {t("Alokasi disk (GB)")}
               <input
                 name="disk"
                 type="number"
@@ -818,12 +815,12 @@ function Editor({
                 required
               />
             </label>
-            {x && <p>Perubahan berlaku untuk {x.used} akun.</p>}
+            {x && <p>{t("Perubahan berlaku untuk")} {x.used} {t("akun.")}</p>}
           </>
         ) : (
           <>
             <label>
-              Nama pengguna
+              {t("Nama pengguna")}
               <input
                 name="name"
                 required
@@ -831,28 +828,28 @@ function Editor({
                 defaultValue={x?.name}
               />
             </label>
-            <p>3–24 huruf kecil, angka atau garis bawah.</p>
+            <p>{t("3–24 huruf kecil, angka atau garis bawah.")}</p>
             {me.role === "admin" && (
               <label>
-                Peran
+                {t("Peran")}
                 <select name="role" defaultValue={x?.role} disabled={!!x}>
-                  <option value="customer">Customer</option>
-                  <option value="reseller">Reseller</option>
+                  <option value="customer">{t("Customer")}</option>
+                  <option value="reseller">{t("Reseller")}</option>
                 </select>
               </label>
             )}
             <label>
-              Paket
+              {t("Paket")}
               <select name="plan" defaultValue={x?.plan}>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} · {p.slots} situs · {p.disk} GB
+                    {p.name} · {p.slots} {t("situs ·")} {p.disk} {t("GB")}
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              {x ? "Sandi baru (opsional)" : "Kata sandi"}
+              {x ? t("Sandi baru (opsional)") : t("Kata sandi")}
               <input
                 name="password"
                 type="password"
@@ -862,10 +859,10 @@ function Editor({
                 maxLength={128}
               />
             </label>
-            <p>Minimal 12 karakter. Mengubah sandi mengakhiri sesi akun.</p>
+            <p>{t("Minimal 12 karakter. Mengubah sandi mengakhiri sesi akun.")}</p>
           </>
         )}
-        {error && <div role="alert">{error}</div>}
+        {error && <div role="alert">{t(error)}</div>}
         <div className="row end">
           <button
             type="button"
@@ -873,11 +870,11 @@ function Editor({
             className="secondary"
             onClick={close}
           >
-            Batal
+            {t("Batal")}
           </button>
           {!missing && (
             <button className="primary" disabled={busy}>
-              {busy ? "Memproses…" : remove ? "Hapus" : "Simpan"}
+              {busy ? t("Memproses…") : remove ? t("Hapus") : t("Simpan")}
             </button>
           )}
         </div>

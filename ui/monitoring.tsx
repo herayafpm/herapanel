@@ -1,3 +1,4 @@
+import { t, stamp } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { segments, siteStatus } from "./monitoringLogic";
 import type { AlertRow, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
@@ -9,13 +10,13 @@ const names: Record<string, [string, string]> = {
   net_rx_kbps: ["Jaringan masuk", "kbps"], net_tx_kbps: ["Jaringan keluar", "kbps"],
   mem_mib: ["Memori", "MiB"], pids: ["Proses", ""], http_up: ["HTTP lokal", ""], http_ms: ["Waktu respons", "ms"],
 };
-const clock = (ts: number) => new Date(ts * 1000).toLocaleString("id-ID");
+const clock = (ts: number) => stamp(ts * 1000);
 const number = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1));
 
 function show(metric: string, entry?: Metric) {
-  if (!entry) return "Belum tersedia";
-  const text = metric === "http_up" ? (entry.v ? "Merespons" : "Gagal") : `${number(entry.v)} ${names[metric]?.[1] ?? ""}`.trim();
-  return entry.stale ? `Kedaluwarsa (terakhir ${text}, ${clock(entry.ts)})` : text;
+  if (!entry) return t("Belum tersedia");
+  const text = metric === "http_up" ? (entry.v ? t("Merespons") : t("Gagal")) : `${number(entry.v)} ${names[metric]?.[1] ?? ""}`.trim();
+  return entry.stale ? t("Kedaluwarsa (terakhir {value}, {time})", { value: text, time: clock(entry.ts) }) : text;
 }
 
 function Chart({ metric, points, gap }: { metric: string; points: Point[]; gap: number }) {
@@ -28,8 +29,8 @@ function Chart({ metric, points, gap }: { metric: string; points: Point[]; gap: 
   const y = (v: number) => height - (v / top) * (height - 4) - 2;
   return (
     <figure style={{ margin: 0 }}>
-      <figcaption><b>{label}</b> <small>puncak {number(top)} {unit}</small></figcaption>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${label}, rata-rata dan puncak, ${points.length} sampel`} style={{ width: "100%", height: 70, border: "1px solid var(--line)", borderRadius: 8 }}>
+      <figcaption><b>{t(label)}</b> <small>{t("puncak")} {number(top)} {unit}</small></figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={t("{label}, rata-rata dan puncak, {count} sampel", { label, count: points.length })} style={{ width: "100%", height: 70, border: "1px solid var(--line)", borderRadius: 8 }}>
         {segments(points, gap).map((run, i) => run.length === 1
           ? <circle key={i} cx={x(run[0][0])} cy={y(run[0][1])} r="2" fill="currentColor" />
           : <g key={i}>
@@ -57,11 +58,11 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
       try {
         const reply = await load(query);
         if (!active) return;
-        if (!reply) throw Error("Sesi panel berakhir.");
+        if (!reply) throw Error(t("Sesi panel berakhir."));
         setData(reply);
         fail("");
       } catch (e) {
-        if (active) fail(e instanceof Error ? e.message : "Gagal memuat monitoring.");
+        if (active) fail(e instanceof Error ? e.message : t("Gagal memuat monitoring."));
       }
     }
     void refresh();
@@ -74,50 +75,50 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
   return (
     <dialog ref={dialog} className="ops" onCancel={(event) => { event.preventDefault(); close(); }}>
       <div className="row between">
-        <h2>Monitoring</h2>
-        <button onClick={close}>Tutup</button>
+        <h2>{t("Monitoring")}</h2>
+        <button onClick={close}>{t("Tutup")}</button>
       </div>
-      {error && <p role="alert">{error}</p>}
-      {!data && !error && <p role="status">Memuat monitoring…</p>}
+      {error && <p role="alert">{t(error)}</p>}
+      {!data && !error && <p role="status">{t("Memuat monitoring…")}</p>}
       {data && collector && (
         <>
           <p role="status">
-            {collector.state === "ok" && `✓ Pengumpul aktif. Sampel terakhir ${clock(collector.last!)}.`}
-            {collector.state === "stale" && `◌ Kedaluwarsa: pengumpul berhenti. Sampel terakhir ${clock(collector.last!)}. Nilai di bawah bukan kondisi saat ini.`}
-            {collector.state === "missing" && "? Belum tersedia: pengumpul belum berjalan atau belum menulis data."}
-            {collector.historyPaused && " Riwayat dijeda karena anggaran disk habis. Peringatan tetap berjalan."}
+            {collector.state === "ok" && t("✓ Pengumpul aktif. Sampel terakhir {time}.", { time: clock(collector.last!) })}
+            {collector.state === "stale" && t("◌ Kedaluwarsa: pengumpul berhenti. Sampel terakhir {time}. Nilai di bawah bukan kondisi saat ini.", { time: clock(collector.last!) })}
+            {collector.state === "missing" && t("? Belum tersedia: pengumpul belum berjalan atau belum menulis data.")}
+            {collector.historyPaused && t(" Riwayat dijeda karena anggaran disk habis. Peringatan tetap berjalan.")}
           </p>
-          <h3>Peringatan aktif</h3>
-          {open.length === 0 ? <p>Tidak ada peringatan aktif.</p> : (
+          <h3>{t("Peringatan aktif")}</h3>
+          {open.length === 0 ? <p>{t("Tidak ada peringatan aktif.")}</p> : (
             <ul>{open.map((a) => (
-              <li key={`${a.scope}-${a.kind}`}>⚠ <b>{a.domain ?? "Server"}</b> · {a.kind} · sejak {clock(a.opened)}. {a.detail}</li>
+              <li key={`${a.scope}-${a.kind}`}>⚠ <b>{a.domain ?? t("Server")}</b> · {a.kind} {t("· sejak")} {clock(a.opened)}. {a.detail}</li>
             ))}</ul>
           )}
           {data.server && (
             <>
-              <h3>Server</h3>
+              <h3>{t("Server")}</h3>
               <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(180px,1fr))", gap: "8px 16px", margin: 0 }}>{Object.entries(data.server).sort().map(([metric, entry]) => (
-                <div key={metric}><dt>{names[metric]?.[0] ?? metric}</dt><dd style={{ margin: 0 }}><b>{show(metric, entry)}</b></dd></div>
+                <div key={metric}><dt>{t(names[metric]?.[0] ?? metric)}</dt><dd style={{ margin: 0 }}><b>{show(metric, entry)}</b></dd></div>
               ))}</dl>
-              <button aria-pressed={scope === "server"} onClick={() => pick(scope === "server" ? undefined : "server")}>Grafik server</button>
+              <button aria-pressed={scope === "server"} onClick={() => pick(scope === "server" ? undefined : "server")}>{t("Grafik server")}</button>
             </>
           )}
-          <h3>Situs</h3>
+          <h3>{t("Situs")}</h3>
           {data.totals && data.sites.length > 1 && (
-            <p>Total situs: CPU {number(data.totals.cpu_pct)}% dari satu inti, memori {number(data.totals.mem_mib)} MiB.</p>
+            <p>{t("Total situs: CPU")} {number(data.totals.cpu_pct)}{t("% dari satu inti, memori")} {number(data.totals.mem_mib)} {t("MiB.")}</p>
           )}
-          {data.sites.length === 0 ? <p>Belum ada situs yang diukur.</p> : (
+          {data.sites.length === 0 ? <p>{t("Belum ada situs yang diukur.")}</p> : (
             <table>
-              <thead><tr><th>Situs</th><th>Status</th><th>CPU (batas)</th><th>Memori (batas)</th><th>Proses (batas)</th><th>HTTP</th><th></th></tr></thead>
+              <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("HTTP")}</th><th></th></tr></thead>
               <tbody>{data.sites.map((site) => (
                 <tr key={site.id}>
                   <td>{site.domain}</td>
-                  <td>{siteStatus(site, data.alerts, collector)}</td>
+                  <td>{t(siteStatus(site, data.alerts, collector))}</td>
                   <td>{show("cpu_pct", site.metrics.cpu_pct)} ({site.cpu}%)</td>
-                  <td>{show("mem_mib", site.metrics.mem_mib)} ({site.ram} MiB)</td>
+                  <td>{show("mem_mib", site.metrics.mem_mib)} ({site.ram} {t("MiB)")}</td>
                   <td>{show("pids", site.metrics.pids)} ({site.tasks})</td>
                   <td>{show("http_up", site.metrics.http_up)}{site.metrics.http_ms && !site.metrics.http_ms.stale ? `, ${number(site.metrics.http_ms.v)} ms` : ""}</td>
-                  <td><button aria-pressed={scope === `site:${site.id}`} onClick={() => pick(scope === `site:${site.id}` ? undefined : `site:${site.id}`)}>Grafik</button></td>
+                  <td><button aria-pressed={scope === `site:${site.id}`} onClick={() => pick(scope === `site:${site.id}` ? undefined : `site:${site.id}`)}>{t("Grafik")}</button></td>
                 </tr>
               ))}</tbody>
             </table>
@@ -125,15 +126,15 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
           {scope && data.series && (
             <section>
               <div className="row between">
-                <h3>Grafik {scope === "server" ? "server" : data.sites.find((s) => `site:${s.id}` === scope)?.domain}</h3>
+                <h3>{t("Grafik")} {scope === "server" ? "server" : data.sites.find((s) => `site:${s.id}` === scope)?.domain}</h3>
                 <span>
-                  <button aria-pressed={range === "day"} onClick={() => setRange("day")}>24 jam</button>{" "}
-                  <button aria-pressed={range === "month"} onClick={() => setRange("month")}>30 hari</button>
+                  <button aria-pressed={range === "day"} onClick={() => setRange("day")}>{t("24 jam")}</button>{" "}
+                  <button aria-pressed={range === "month"} onClick={() => setRange("month")}>{t("30 hari")}</button>
                 </span>
               </div>
-              {data.series.since && <p><small>Riwayat tersedia sejak {clock(data.series.since)}. Garis tebal rata-rata, garis putus-putus puncak. Celah berarti tidak ada sampel.</small></p>}
+              {data.series.since && <p><small>{t("Riwayat tersedia sejak")} {clock(data.series.since)}{t(". Garis tebal rata-rata, garis putus-putus puncak. Celah berarti tidak ada sampel.")}</small></p>}
               {Object.keys(data.series.metrics).length === 0
-                ? <p>Belum ada riwayat pada rentang ini.</p>
+                ? <p>{t("Belum ada riwayat pada rentang ini.")}</p>
                 : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(260px,1fr))", gap: 12 }}>
                     {Object.entries(data.series.metrics).map(([metric, points]) => (
                       <Chart key={metric} metric={metric} points={points} gap={data.series!.range === "day" ? 180 : 10800} />

@@ -68,6 +68,16 @@ Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya u
 
 Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan Node membaca `HERA_BIND` yang sama (bawaan 8787), jadi jalankan dengan variabel itu bila port lain dipakai. Uji pengaturan dengan `node tests/config.cjs` dan mode HTTPS dengan `node tests/https.cjs`.
 
+
+## Tema dan bahasa
+
+Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (mengikuti sistem), Terang atau Gelap, serta bahasa Indonesia atau English. Pilihan disimpan di peramban ini (`localStorage`), bukan di akun.
+
+- Teks sumber memakai bahasa Indonesia dan sekaligus menjadi kunci terjemahan: `t("Simpan")` di `ui/*.tsx`, kamus Inggris di `ui/en.ts`. Teks baru harus dibungkus `t()` dan diberi entri di `ui/en.ts`, kalau tidak `node tests/i18n.mjs` gagal (CI memeriksa teks mentah, entri yang hilang atau tak terpakai, dan placeholder `{nama}`).
+- Pesan galat dari API yang ada di `src/*.rs` ikut diterjemahkan. Pesan dinamis dari agen Python dan broker email tampil apa adanya (Indonesia) bila tidak ada di kamus.
+- Ekspor CSV tetap berbahasa Indonesia agar berkas dari pengguna berbeda sebanding.
+- Teks yang hanya tampil di dialog yang butuh lab (File Manager, backup, email internal) diperiksa oleh pemindai statis, belum dilihat satu per satu di peramban.
+
 ## Monitoring
 
 Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.

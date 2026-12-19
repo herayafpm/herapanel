@@ -1,3 +1,4 @@
+import { t, stamp } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
@@ -15,7 +16,7 @@ type Info = {
 type Entry = { name: string; size: number; folder: boolean };
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS"];
 function encode(data: Uint8Array) {
-  if (data.length > 262144) throw Error("Ukuran maksimum 256 KiB.");
+  if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
   for (const b of data) raw += String.fromCharCode(b);
   return btoa(raw);
@@ -84,7 +85,7 @@ export function Operations({
       body: JSON.stringify({ site: site.id, ...body }),
     });
     if (!r.ok)
-      throw Error((await r.text()) || "Sesi atau akses tidak tersedia.");
+      throw Error((await r.text()) || t("Sesi atau akses tidak tersedia."));
     return r.json();
   }
   async function run(kind: string, payload: object = {}, password?: string) {
@@ -97,7 +98,7 @@ export function Operations({
       if (data.state === "error") throw Error(data.result.error);
       if (data.state === "done") return data.result;
     }
-    throw Error("Waktu tunggu habis. Periksa status sebelum mengulang.");
+    throw Error(t("Waktu tunggu habis. Periksa status sebelum mengulang."));
   }
   async function action(fn: () => Promise<void>) {
     if (busy) return;
@@ -120,7 +121,7 @@ export function Operations({
     filter("");
   }
   const discard = () =>
-    !dirty || window.confirm("Buang draf yang belum disimpan?");
+    !dirty || window.confirm(t("Buang draf yang belum disimpan?"));
   function reset() {
     open(false);
     mark(false);
@@ -153,10 +154,10 @@ export function Operations({
       notify(
         r.message ||
           (r.restored
-            ? "Salinan terverifikasi di " + r.restored
+            ? t("Salinan terverifikasi di ") + r.restored
             : r.snapshot
-              ? "Snapshot " + r.snapshot.slice(0, 12)
-              : "Rute aktif diperbarui."),
+              ? t("Snapshot ") + r.snapshot.slice(0, 12)
+              : t("Rute aktif diperbarui.")),
       );
       review("");
       await reload();
@@ -174,13 +175,13 @@ export function Operations({
       <div className="ophead">
         <h2>{site.domain}</h2>
         <button disabled={busy} onClick={exit}>
-          Tutup
+          {t("Tutup")}
         </button>
       </div>
       <div className="optabs">
-        {tabs.map((t, i) => (
+        {tabs.map((name, i) => (
           <button
-            key={t}
+            key={name}
             disabled={busy}
             aria-pressed={tab === i}
             onClick={() => {
@@ -190,26 +191,24 @@ export function Operations({
               action(i === 0 ? () => list() : reload);
             }}
           >
-            {t}
+            {t(name)}
           </button>
         ))}
       </div>
-      {busy && <p role="status">Memproses di WSL…</p>}
-      {error && <p role="alert">{error}</p>}
-      {msg && <p role="status">{msg}</p>}
+      {busy && <p role="status">{t("Memproses di WSL…")}</p>}
+      {error && <p role="alert">{t(error)}</p>}
+      {msg && <p role="status">{t(msg)}</p>}
       <fieldset disabled={busy}>
         {tab === 0 && (
           <>
             <p>
-              /{path} · {(free / 1048576).toFixed(0)} MiB tersedia. Editor dan
-              unduhan hingga 256 KiB. Pilih ulang berkas yang sama untuk
-              melanjutkan unggahan.
+              /{path} · {(free / 1048576).toFixed(0)} {t("MiB tersedia. Editor dan unduhan hingga 256 KiB. Pilih ulang berkas yang sama untuk melanjutkan unggahan.")}
             </p>
             {editor ? (
               <>
                 <div className="ophead">
                   <input
-                    placeholder="Nama berkas"
+                    placeholder={t("Nama berkas")}
                     readOnly={!!version}
                     value={filename}
                     onChange={(e) => name(e.target.value)}
@@ -219,7 +218,7 @@ export function Operations({
                       if (discard()) reset();
                     }}
                   >
-                    Kembali
+                    {t("Kembali")}
                   </button>
                   <button
                     className="primary"
@@ -233,18 +232,18 @@ export function Operations({
                         });
                         revision(r.version);
                         mark(false);
-                        notify("Tersimpan.");
+                        notify(t("Tersimpan."));
                         await list();
                       })
                     }
                   >
-                    Simpan{dirty ? " *" : ""}
+                    {t("Simpan")}{dirty ? " *" : ""}
                   </button>
                 </div>
                 <Code
                   initial={text}
-                  change={(t) => {
-                    edit(t);
+                  change={(value) => {
+                    edit(value);
                     mark(true);
                   }}
                 />
@@ -260,11 +259,11 @@ export function Operations({
                         )
                       }
                     >
-                      ↑ Induk
+                      {t("↑ Induk")}
                     </button>
                   )}
                   <input
-                    placeholder="Cari di folder"
+                    placeholder={t("Cari di folder")}
                     value={search}
                     onChange={(e) => filter(e.target.value)}
                   />
@@ -274,11 +273,11 @@ export function Operations({
                       open(true);
                     }}
                   >
-                    Berkas baru
+                    {t("Berkas baru")}
                   </button>
                   <button
                     onClick={() => {
-                      const n = prompt("Nama folder");
+                      const n = prompt(t("Nama folder"));
                       if (n)
                         action(async () => {
                           await run("mkdir", { path: join(n) });
@@ -286,10 +285,10 @@ export function Operations({
                         });
                     }}
                   >
-                    Folder baru
+                    {t("Folder baru")}
                   </button>
                   <label>
-                    Unggah{" "}
+                    {t("Unggah")}{" "}
                     <input
                       type="file"
                       onChange={(e) => {
@@ -327,20 +326,20 @@ export function Operations({
                                 content: encode(new Uint8Array(chunk)),
                               }));
                               notify(
-                                "Unggah " +
+                                t("Unggah ") +
                                   Math.floor((100 * offset) / f.size) +
                                   "%",
                               );
                             }
                             await run("upload_finish", params);
-                            notify("Unggah selesai.");
+                            notify(t("Unggah selesai."));
                             await list();
                           });
                       }}
                     />
                   </label>
                 </div>
-                {entries.length === 0 && <p>Folder kosong.</p>}
+                {entries.length === 0 && <p>{t("Folder kosong.")}</p>}
                 {entries
                   .filter((x) =>
                     x.name.toLowerCase().includes(search.toLowerCase()),
@@ -352,12 +351,12 @@ export function Operations({
                           action(async () => {
                             if (x.folder) return list(join(x.name));
                             const r = await run("read", { path: join(x.name) });
-                            const t = new TextDecoder("utf-8", {
+                            const text = new TextDecoder("utf-8", {
                               fatal: true,
                             }).decode(editBytes(r.content));
-                            if (t.includes("\0"))
-                              throw Error("Berkas biner. Gunakan Unduh.");
-                            edit(t);
+                            if (text.includes("\0"))
+                              throw Error(t("Berkas biner. Gunakan Unduh."));
+                            edit(text);
                             name(x.name);
                             revision(r.version);
                             open(true);
@@ -369,7 +368,7 @@ export function Operations({
                       </button>
                       {!x.folder && (
                         <>
-                          <small>{x.size} B</small>
+                          <small>{x.size} {t("B")}</small>
                           <a
                             href={
                               "/api/download?" +
@@ -380,7 +379,7 @@ export function Operations({
                             }
                             download={x.name}
                           >
-                            Unduh
+                            {t("Unduh")}
                           </a>
                         </>
                       )}
@@ -392,10 +391,10 @@ export function Operations({
         )}
         {tab === 1 && (
           <>
-            <h3>Publikasi Git</h3>
-            <p>Rilis aktif · {info?.release || "Bawaan"}</p>
+            <h3>{t("Publikasi Git")}</h3>
+            <p>{t("Rilis aktif ·")} {info?.release || t("Bawaan")}</p>
             {!info?.git ? (
-              <p>Mirror Git belum dikonfigurasi di WSL.</p>
+              <p>{t("Mirror Git belum dikonfigurasi di WSL.")}</p>
             ) : (
               <>
                 <input
@@ -404,22 +403,22 @@ export function Operations({
                     setBranch(e.target.value);
                     review("");
                   }}
-                  aria-label="Cabang"
+                  aria-label={t("Cabang")}
                 />
                 <button onClick={() => op("git", { branch })}>
-                  Tinjau commit
+                  {t("Tinjau commit")}
                 </button>
                 {commit && (
                   <p>
                     {commit}{" "}
                     <button onClick={() => op("publish", { branch, commit })}>
-                      Terbitkan
+                      {t("Terbitkan")}
                     </button>
                   </p>
                 )}
                 {info.rollback && (
                   <button onClick={() => op("rollback")}>
-                    Kembali ke rilis sebelumnya
+                    {t("Kembali ke rilis sebelumnya")}
                   </button>
                 )}
               </>
@@ -428,19 +427,18 @@ export function Operations({
         )}
         {tab === 2 && (
           <>
-            <h3>Restic · lokal</h3>
+            <h3>{t("Restic · lokal")}</h3>
             <p>
-              Volume situs dan dump MariaDB. Pemulihan membuat salinan terpisah
-              di WSL.{" "}
+              {t("Volume situs dan dump MariaDB. Pemulihan membuat salinan terpisah di WSL.")}{" "}
               {info?.external
-                ? "Penyalinan eksternal dikonfigurasi."
-                : "Penyimpanan eksternal belum aktif."}
+                ? t("Penyalinan eksternal dikonfigurasi.")
+                : t("Penyimpanan eksternal belum aktif.")}
             </p>
-            <button onClick={() => op("backup")}>Buat backup</button>
+            <button onClick={() => op("backup")}>{t("Buat backup")}</button>
             {info && (
               <p>
                 <label>
-                  Interval backup{" "}
+                  {t("Interval backup")}{" "}
                   <select
                     value={info.schedule.hours}
                     onChange={(e) =>
@@ -449,14 +447,14 @@ export function Operations({
                   >
                     {[0, 1, 6, 12, 24, 168].map((h) => (
                       <option value={h} key={h}>
-                        {h ? h + " jam" : "Nonaktif"}
+                        {h ? h + t(" jam") : t("Nonaktif")}
                       </option>
                     ))}
                   </select>
                 </label>{" "}
                 {info.schedule.next > 0 &&
-                  "Berikutnya " +
-                    new Date(info.schedule.next * 1000).toLocaleString("id-ID")}
+                  t("Berikutnya ") +
+                    stamp(info.schedule.next * 1000)}
                 {info.schedule.status && (
                   <small> · {info.schedule.status}</small>
                 )}
@@ -486,14 +484,12 @@ export function Operations({
                   });
                 }}
               >
-                <h3>Pulihkan situs aktif {site.domain}</h3>
+                <h3>{t("Pulihkan situs aktif")} {site.domain}</h3>
                 <p>
-                  Snapshot {restoreSnapshot.id.slice(0, 12)} akan mengganti
-                  file, rilis aktif, dan MariaDB. Perubahan setelah snapshot
-                  akan terganti. Situs akan berhenti sementara.
+                  {t("Snapshot")} {restoreSnapshot.id.slice(0, 12)} {t("akan mengganti file, rilis aktif, dan MariaDB. Perubahan setelah snapshot akan terganti. Situs akan berhenti sementara.")}
                 </p>
                 <label>
-                  Kata sandi admin{" "}
+                  {t("Kata sandi admin")}{" "}
                   <input
                     name="password"
                     type="password"
@@ -504,40 +500,40 @@ export function Operations({
                   />
                 </label>{" "}
                 <button type="button" onClick={() => confirmRestore(undefined)}>
-                  Batal
+                  {t("Batal")}
                 </button>{" "}
                 <button type="submit" className="danger">
-                  Ganti situs dan MariaDB
+                  {t("Ganti situs dan MariaDB")}
                 </button>
               </form>
             )}
             {info?.snapshots.map((s) => (
               <div className="fileline" key={s.id}>
                 <span>
-                  {new Date(s.time).toLocaleString("id-ID")} ·{" "}
+                  {stamp(s.time)} ·{" "}
                   {s.id.slice(0, 12)}
                 </span>
                 {info?.external &&
                   (s.copied ? (
-                    <small>Tersalin</small>
+                    <small>{t("Tersalin")}</small>
                   ) : (
                     <button onClick={() => op("copy", { snapshot: s.id })}>
-                      Salin eksternal
+                      {t("Salin eksternal")}
                     </button>
                   ))}
                 <button onClick={() => op("restore", { snapshot: s.id })}>
-                  Pulihkan situs ke salinan
+                  {t("Pulihkan situs ke salinan")}
                 </button>
                 <button onClick={() => confirmRestore(s)}>
-                  Pulihkan penuh
+                  {t("Pulihkan penuh")}
                 </button>
                 <button
                   onClick={() => {
-                    const path = prompt("Jalur relatif berkas dalam snapshot");
+                    const path = prompt(t("Jalur relatif berkas dalam snapshot"));
                     if (path) op("restore_file", { snapshot: s.id, path });
                   }}
                 >
-                  Pulihkan berkas
+                  {t("Pulihkan berkas")}
                 </button>
               </div>
             ))}
@@ -545,10 +541,9 @@ export function Operations({
         )}
         {tab === 3 && (
           <>
-            <h3>Volume ext4 · {size} GiB</h3>
+            <h3>{t("Volume ext4 ·")} {size} GiB</h3>
             <p>
-              Backup dibuat dahulu. Volume hanya dapat diperbesar, maksimum 10
-              GiB sesuai alokasi paket.
+              {t("Backup dibuat dahulu. Volume hanya dapat diperbesar, maksimum 10 GiB sesuai alokasi paket.")}
             </p>
             {size < 10 && (
               <>
@@ -564,11 +559,11 @@ export function Operations({
                     !Number.isInteger(target) || target <= size || target > 10
                   }
                   onClick={() => {
-                    if (confirm("Perbesar volume menjadi " + target + " GiB?"))
+                    if (confirm(t("Perbesar volume menjadi ") + target + t(" GiB?")))
                       op("resize", { size: target });
                   }}
                 >
-                  Perbesar volume
+                  {t("Perbesar volume")}
                 </button>
               </>
             )}
@@ -576,44 +571,42 @@ export function Operations({
         )}
         {tab === 4 && (
           <>
-            <h3>DNS publik dan sertifikat</h3>
+            <h3>{t("DNS publik dan sertifikat")}</h3>
             <p>
-              HTTPS · {info?.public.tls} {info?.public.expires}
+              {t("HTTPS ·")} {info?.public.tls} {info?.public.expires}
             </p>
             {!info?.public.dns ? (
               <p>
-                Admin perlu menyiapkan profil DNS manual, PowerDNS atau Cloudflare
-                untuk situs ini di WSL.
+                {t("Admin perlu menyiapkan profil DNS manual, PowerDNS atau Cloudflare untuk situs ini di WSL.")}
               </p>
             ) : (
               <>
                 <p>
-                  {info.public.provider === "powerdns" ? "PowerDNS" : info.public.provider === "manual" ? "Manual" : "Cloudflare"}
-                  {" · "}{site.domain} A {info.public.ipv4}
+                  {info.public.provider === "powerdns" ? "PowerDNS" : info.public.provider === "manual" ? t("Manual") : "Cloudflare"}
+                  {" · "}{site.domain} {t("A")} {info.public.ipv4}
                 </p>
                 {info.public.provider === "manual" ? <>
-                  <p>Pasang record A di penyedia DNS, lalu periksa alamat melalui resolver host.</p>
-                  <button onClick={() => op("dns")}>Periksa record A</button>
+                  <p>{t("Pasang record A di penyedia DNS, lalu periksa alamat melalui resolver host.")}</p>
+                  <button onClick={() => op("dns")}>{t("Periksa record A")}</button>
                 </> : <>
                 <button
                   onClick={() => {
                     if (
-                      confirm("Terbitkan record A untuk " + site.domain + " ke " + info.public.ipv4 + "?")
+                      confirm(t("Terbitkan record A untuk ") + site.domain + " ke " + info.public.ipv4 + "?")
                     )
                       op("dns");
                   }}
                 >
-                  Terbitkan record A
+                  {t("Terbitkan record A")}
                 </button>
                 {info.public.provider === "cloudflare" && <button onClick={() => op("https")}>
-                  Aktifkan HTTPS otomatis
+                  {t("Aktifkan HTTPS otomatis")}
                 </button>}
                 </>}
               </>
             )}
             <p>
-              Listener TLS lokal memakai port 18443. Akses internet memerlukan
-              penerusan trafik dari gerbang publik.
+              {t("Listener TLS lokal memakai port 18443. Akses internet memerlukan penerusan trafik dari gerbang publik.")}
             </p>
           </>
         )}
