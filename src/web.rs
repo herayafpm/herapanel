@@ -426,6 +426,7 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/manage", post(crate::management::manage))
                 .route("/api/hook", post(crate::management::hooks::configure))
+                .route("/api/staging", post(crate::management::staging::configure))
                 .route(
                     "/hook/{site}",
                     post(crate::management::hooks::receive)

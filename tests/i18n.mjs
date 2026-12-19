@@ -26,7 +26,10 @@ for (const file of sources()) {
 assert.deepEqual(problems, [], problems.join("\n"));
 
 // Words only used through a lookup (t(titles[kind])) cannot be seen as call sites.
-const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang", "Gelap"]);
+const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang", "Gelap",
+  // Errors raised by the agent (lab/siteops.py) and shown as the result of an operation.
+  "Commit staging belum ada di cabang produksi. Gabungkan dulu.", "Situs ini tidak punya staging.", "Staging belum siap.",
+  "Staging belum punya rilis dari Git.", "Commit tidak valid."]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
 for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/web.rs", "lab/webhook.py"]) {

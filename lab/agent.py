@@ -10,6 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import siteops
+import stagingauth
 import webhook
 import apps
 import database
@@ -27,9 +28,10 @@ dbpath = os.path.join(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data'), '
 state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
-query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped
+query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped,
+(stg.site IS NOT NULL) AS staging
 FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
-LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id"""
+LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id LEFT JOIN stagings stg ON stg.site=s.id"""
 run = linux.run
 
 
@@ -47,7 +49,7 @@ def descriptor(row):
         if type(row[key]) is not int or not low <= row[key] <= high:
             raise ValueError('Invalid quota')
     name = f'hp_panel_{sid}'
-    return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'],
+    return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'], staging=bool(row['staging']),
                 backend='systemd' if row['mode']=='Native' else 'podman-rootless',
                 socket=f'/run/hera/{name}/php.sock', volume=f'/srv/hera/sites/{name}')
 
@@ -165,6 +167,7 @@ def site_name(site_id):
 
 
 def routes(db,extra=None,token=None):
+    stagingauth.sync(db)
     def active():
         sites = [descriptor(r) for r in db.execute(query) if r['state']=='ready' and not r['stopped']]
         return [site for site in sites if not siterestore.maintenance(site['linux_user'])]
@@ -192,6 +195,8 @@ def probe(site,token=None):
             headers = {'Host':site['domain']+':18788'}
             if token:
                 headers['X-Hera-Restore'] = token
+            if site.get('staging'):
+                headers['X-Hera-Probe'] = stagingauth.probe_key()
             conn.request('GET','/',headers=headers)
             res = conn.getresponse()
             body = res.read(1)
@@ -339,6 +344,8 @@ def main():
                 if pool.can(name,heavy):
                     pool.submit(name,heavy,reconcile_task,row['site'],done=release_routes)
         installretry.requeue(db)
+        if db.execute("SELECT EXISTS(SELECT 1 FROM stagings WHERE password IS NOT NULL)").fetchone()[0]:
+            routes(db)    # a new or rotated staging password: write its htpasswd and reload the routes
         if not booted and time.time() >= probe_at:
             probe_at = time.time() + 5
             if bootcheck.settled() or time.time() >= give_up:

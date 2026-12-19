@@ -32,6 +32,7 @@ type Item = {
   blocked?: number;
   suspended?: number;
   paused?: number;
+  stagingOf?: number | null;
   deleteDue?: number | null;
   deletePhase?: "waiting" | "purging" | "failed" | null;
   deleteMessage?: string | null;
@@ -301,7 +302,7 @@ function Dashboard({
           return (
             <article key={x.id}>
               <div>
-                <b>{x.domain || x.name}</b>
+                <b>{x.domain || x.name}</b>{x.stagingOf ? <small>{t("Staging")}</small> : null}
                 <small>{x.owner || x.role || x.by}</small>
                 {x.state && <small>CPU {x.cpu}% · {x.ram} {t("MiB ·")} {x.volume} {t("GiB ·")} {x.tasks} {t("tugas")}</small>}
                 {x.detail && !deleting && <small>{x.detail}</small>}

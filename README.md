@@ -71,7 +71,7 @@ Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau
 
 ## Deploy otomatis dari GitHub
 
-Admin dapat mengaktifkan per situs agar push ke cabang terpilih menerbitkan commit terbarunya, dengan pemulihan ke rilis sebelumnya bila situs gagal diperiksa. Tanda tangan HMAC, filter repositori dan cabang, serta batas laju diuraikan di [deploy/WEBHOOK.md](deploy/WEBHOOK.md). Hanya GitHub yang didukung dan belum dicoba dengan GitHub atau mirror Git asli. Staging belum ada.
+Admin dapat mengaktifkan per situs agar push ke cabang terpilih menerbitkan commit terbarunya, dengan pemulihan ke rilis sebelumnya bila situs gagal diperiksa. Tanda tangan HMAC, filter repositori dan cabang, serta batas laju diuraikan di [deploy/WEBHOOK.md](deploy/WEBHOOK.md). Hanya GitHub yang didukung dan belum dicoba dengan GitHub atau mirror Git asli. Admin juga dapat membuat satu situs staging per situs produksi dan mempromosikan commit-nya ke produksi ([deploy/STAGING.md](deploy/STAGING.md)); belum dicoba di lab WSL.
 
 ## Tema dan bahasa
 

@@ -1,5 +1,6 @@
 pub mod hooks;
 pub mod monitor;
+pub mod staging;
 use crate::web::{token, Db};
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
@@ -430,8 +431,8 @@ async fn mail_broker(request: Value) -> Result<Json<Value>> {
     Ok(Json(value))
 }
 fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
-    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'deleteDue',dl.due,'deletePhase',dl.phase,'deleteMessage',dl.message,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk)
- FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id LEFT JOIN deletions dl ON dl.site=s.id
+    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'deleteDue',dl.due,'deletePhase',dl.phase,'deleteMessage',dl.message,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk,'stagingOf',st.production)
+ FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN stagings st ON st.site=s.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id LEFT JOIN deletions dl ON dl.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",a)?;
     let mail = linux_enabled()
         && (a.role == "admin"
@@ -774,6 +775,16 @@ fn apply(
                             "Ketik ulang domain dan kata sandi Anda untuk menghapus situs.",
                         ));
                     }
+                    let has_staging: bool = db
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM stagings WHERE production=?)",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|_| ERR)?;
+                    if has_staging {
+                        return Err((Code::CONFLICT, "Hapus situs staging terlebih dahulu."));
+                    }
                     let deployed: bool = db
                         .query_row(
                             "SELECT EXISTS(SELECT 1 FROM deployments WHERE site=?)",
@@ -962,7 +973,7 @@ pub async fn operations(
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
         let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
+        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
         if input.kind=="restore_full" && !input.payload["snapshot"].as_str().is_some_and(|s|
             s.len()==64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
             return Err(INVALID);

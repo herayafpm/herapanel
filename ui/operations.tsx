@@ -1,13 +1,15 @@
 import { t, stamp } from "./i18n";
 import { GitHook } from "./webhook";
+import { Staging } from "./staging";
 import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
 
-type Site = { id: number; domain?: string; app?: string; volume?: number };
+type Site = { id: number; domain?: string; app?: string; volume?: number; stagingOf?: number | null };
 type Info = {
   public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; tls: string; expires?: string };
   git: boolean;
+  staging?: { site: number; domain: string; release: string } | null;
   release: string;
   rollback: boolean;
   external: boolean;
@@ -425,6 +427,12 @@ export function Operations({
                 <GitHook site={site.id} branch={branch} />
               </>
             )}
+            <Staging
+              site={site.id}
+              domain={site.domain ?? ""}
+              release={info?.staging?.release ?? ""}
+              promote={() => op("promote", { branch })}
+            />
           </>
         )}
         {tab === 2 && (

@@ -178,12 +178,27 @@ class Sampler:
         return [(scope, metric, value) for metric, value in self.guarded(counters)]
 
 
-def fetch(domain):
-    """One loopback request with the site's Host header. Returns (status, milliseconds); status None on failure."""
+PROBE_KEY = os.environ.get('HERA_PROBE_KEY', '/var/lib/hera-agent/probe.key')
+
+
+def probe_key():
+    try:
+        with open(PROBE_KEY, encoding='ascii') as handle:
+            return handle.read().strip()
+    except OSError:
+        return None
+
+
+def fetch(domain, staging=False):
+    """One loopback request with the site's Host header. Returns (status, milliseconds); status None on failure.
+    Staging sites ask for a login; the probe secret stands in for it."""
     start = time.monotonic()
     try:
         conn = HTTPConnection(*HTTP_ADDRESS, timeout=HTTP_TIMEOUT)
-        conn.request('GET', '/', headers={'Host': domain, 'Connection': 'close', 'User-Agent': 'hera-monitor'})
+        headers = {'Host': domain, 'Connection': 'close', 'User-Agent': 'hera-monitor'}
+        if staging and probe_key():
+            headers['X-Hera-Probe'] = probe_key()
+        conn.request('GET', '/', headers=headers)
         response = conn.getresponse()
         response.read(1024)
         status = response.status
@@ -200,15 +215,15 @@ def load_sites(path):
     """Deployed sites with the facts that decide whether to measure and check them."""
     db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=10)
     try:
-        rows = db.execute("""SELECT s.id,s.domain,s.mode,d.state,(p.site IS NOT NULL OR m.blocked)
+        rows = db.execute("""SELECT s.id,s.domain,s.mode,d.state,(p.site IS NOT NULL OR m.blocked),(stg.site IS NOT NULL)
             FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
-            LEFT JOIN paused p ON p.site=s.id""").fetchall()
+            LEFT JOIN paused p ON p.site=s.id LEFT JOIN stagings stg ON stg.site=s.id""").fetchall()
     finally:
         db.close()
     sites = []
-    for sid, domain, mode, state, stopped in rows:
+    for sid, domain, mode, state, stopped, staging in rows:
         if type(sid) is int and 0 < sid < 10**12 and mode in ('Native', 'Container') and DOMAIN.fullmatch(domain) and len(domain) <= 253:
-            sites.append(dict(id=sid, domain=domain, mode=mode, ready=state == 'ready' and not stopped))
+            sites.append(dict(id=sid, domain=domain, mode=mode, ready=state == 'ready' and not stopped, staging=bool(staging)))
     return sites
 
 
@@ -273,7 +288,7 @@ class Monitor:
                 self.alerts.release(now, f"site:{site['id']}", 'http', 'Situs dihentikan atau belum siap.')
         pool = ThreadPoolExecutor(HTTP_WORKERS)
         try:
-            futures = {pool.submit(self.check, s['domain']): s for s in ready}
+            futures = {pool.submit(self.check, s['domain'], *([True] if s['staging'] else [])): s for s in ready}
             done, _ = wait(futures, timeout=HTTP_TIMEOUT * 3 + 1)
             for future, site in futures.items():
                 status, millis = future.result() if future in done and not future.exception() else (None, None)

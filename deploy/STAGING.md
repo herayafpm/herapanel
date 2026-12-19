@@ -1,0 +1,17 @@
+# Staging per situs
+
+Admin dapat membuat satu situs staging untuk setiap situs produksi (tab Git).
+
+## Cara kerja
+- Staging adalah situs biasa (domain, deployment, database, dan volume sendiri) yang dihubungkan lewat tabel `stagings`. Ia memakai slot dan alokasi disk pemilik situs produksi. Domain bawaannya `staging.<domain>`.
+- Staging mulai kosong; data produksi tidak disalin.
+- Satu staging per situs produksi. Situs produksi tidak bisa dihapus selama stagingnya ada.
+- Staging dilindungi Basic Auth (pengguna `staging`) dan header `X-Robots-Tag: noindex, nofollow`. Kata sandi 32 heksadesimal ditampilkan sekali; panel hanya menyimpannya sampai agen membuat hash `openssl passwd -6` di `/var/lib/hera-agent/<situs>.htpasswd`, lalu kolomnya dikosongkan. Jika berkas htpasswd hilang, Nginx menjawab 403 (gagal tertutup).
+- Pemeriksaan agen dan monitoring melewati Basic Auth dengan header rahasia `X-Hera-Probe` (`/var/lib/hera-agent/probe.key`). Header itu dikosongkan sebelum sampai ke PHP.
+
+## Promosi
+Tombol "Promosikan ke produksi" membuat produksi menerbitkan commit yang sedang aktif di staging, dari mirror Git produksi sendiri. Commit selalu diambil dari staging, bukan dari permintaan, dan harus leluhur dari kepala cabang produksi; jika tidak, promosi ditolak ("Gabungkan dulu."). Kegagalan pemeriksaan rute mengembalikan rilis sebelumnya (perilaku `publish`).
+
+## Status uji
+Diuji: `tests/staging.cjs` (panel asli), `tests/agent-staging.py` (teks Nginx, htpasswd, header probe, promosi dengan Git palsu), dengan uji mutasi.
+Belum diuji: `nginx -t`, login peramban, `openssl` dan Git di Ubuntu lab, promosi nyata.

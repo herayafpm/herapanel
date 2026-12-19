@@ -115,3 +115,12 @@ CREATE TABLE IF NOT EXISTS hook_runs(
  outcome TEXT NOT NULL,
  message TEXT NOT NULL DEFAULT ''
 );
+
+-- A staging site is an ordinary site (own domain, database, volume and quota) linked to one production site.
+-- `password` is the HTTP Basic password until the agent hashes it into an htpasswd file and clears it.
+CREATE TABLE IF NOT EXISTS stagings(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ production INTEGER NOT NULL UNIQUE REFERENCES sites(id) ON DELETE RESTRICT,
+ password TEXT,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);

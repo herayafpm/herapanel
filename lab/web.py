@@ -103,6 +103,23 @@ def sockets(sites, suffix="lab"):
     subprocess.run(['systemd-tmpfiles', '--create', rules], check=True)
 
 
+def stagingauth_map(site):
+    """Staging sites ask for a login unless the request carries the probe secret."""
+    import stagingauth
+    if not stagingauth.htpasswd(site['linux_user']).exists():
+        return ''
+    return f'    map $http_x_hera_probe $hera_auth_{site["linux_user"]} {{ "{stagingauth.probe_key()}" off; default "Staging"; }}\n'
+
+
+def stagingauth_rules(site):
+    import stagingauth
+    file = stagingauth.htpasswd(site['linux_user'])
+    if not file.exists():
+        return 'return 403;'    # no credentials yet: closed, never open
+    return (f'auth_basic $hera_auth_{site["linux_user"]};\n        auth_basic_user_file {file};\n'
+            '        add_header X-Robots-Tag "noindex, nofollow" always;')
+
+
 def nginx(base, units, sites, panel=False, private=None):
     address = "127.0.0.1:18788" if panel else "127.0.0.1:18787"
     config = base / ('sites.conf' if panel else 'nginx.conf')
@@ -141,6 +158,11 @@ http {
             guard = ''
             if private and site['linux_user'] == private[0]:
                 guard = f'if ($http_x_hera_restore != "{private[1]}") {{ return 503; }}'
+            hide = ''
+            if site.get('staging'):
+                guard += '\n        ' + stagingauth_rules(site)
+                hide = '            fastcgi_param HTTP_X_HERA_PROBE "";\n'
+                body += stagingauth_map(site)
             body += f'''    server {{
         {https}
         listen {address};
@@ -149,7 +171,7 @@ http {
         location = / {{
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME {entry};
-            fastcgi_pass unix:{site['socket']};
+{hide}            fastcgi_pass unix:{site['socket']};
         }}
         location / {{ return 404; }}
 '''
