@@ -10,8 +10,10 @@ import tempfile
 import traceback
 import time
 
+import siteid
 from sitefiles import require, safe
 from database import endpoint
+import cfdns
 import public_site
 
 ROOT = Path('/var/lib/hera-agent')
@@ -68,10 +70,10 @@ def backup(site, *, copy_external=True, timeout=300):
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         dump=Path(tmp)/'database.sql'
         with dump.open('wb') as out:
-            subprocess.run(['mariadb-dump','--no-defaults','--socket='+endpoint,
+            subprocess.run(['mariadb-dump','--no-defaults','--socket='+site.get('dbsock',endpoint),
                             '--single-transaction','--quick','--skip-lock-tables',name],
                            stdout=out,check=True,timeout=timeout)
-        (Path(tmp)/'site.json').write_text(json.dumps(dict(site,release=active(name))))
+        (Path(tmp)/'site.json').write_text(json.dumps(dict(siteid.identity(site),release=active(name))))
         result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*',
                       '--tag',name,site['volume'],tmp,init=True,timeout=timeout)
         snap=json.loads(result.splitlines()[-1])['snapshot_id']
@@ -147,7 +149,17 @@ def publish(site,kind,args,reload,auth):
         require(re.fullmatch('[0-9a-f]{40}',commit),'Commit tidak valid.')
         if kind=='git':
             return dict(commit=commit)
-        require(commit==args.get('commit'),'Cabang berubah. Tinjau ulang.')
+        if kind=='promote':
+            # The commit that is live on staging, which must already be part of the production branch.
+            wanted=args.get('commit')
+            require(isinstance(wanted,str) and re.fullmatch('[0-9a-f]{40}',wanted),'Commit tidak valid.')
+            try:
+                git(name,'merge-base','--is-ancestor',wanted,commit)
+            except subprocess.CalledProcessError:
+                raise ValueError('Commit staging belum ada di cabang produksi. Gabungkan dulu.')
+            commit=wanted
+        else:
+            require(commit==args.get('commit'),'Cabang berubah. Tinjau ulang.')
         if current.startswith(commit+'-'):
             return dict(release=current)
         with tempfile.TemporaryFile() as f:
@@ -167,6 +179,26 @@ def publish(site,kind,args,reload,auth):
         raise
     history.write_text(current)
     return dict(release=new)
+
+
+def promote(db,job,query,descriptor,data,site,reload,auth):
+    """Publish the commit that is live on this site's staging site. Nothing is copied between volumes:
+    production builds it from its own Git mirror, so it must be reachable from the production branch."""
+    link=db.execute("SELECT site FROM stagings WHERE production=?",(job['site'],)).fetchone()
+    require(link,'Situs ini tidak punya staging.')
+    row=db.execute(query+' WHERE d.site=?',(link['site'],)).fetchone()
+    require(row and row['state']=='ready','Staging belum siap.')
+    release=active(descriptor(row)['linux_user'])
+    require(release,'Staging belum punya rilis dari Git.')
+    return publish(site,'promote',{'branch':data.get('branch','main'),'commit':release[:40]},reload,auth)
+
+
+def staging_info(db,job,query,descriptor):
+    link=db.execute("SELECT st.site,s.domain FROM stagings st JOIN sites s ON s.id=st.site WHERE st.production=?",(job['site'],)).fetchone()
+    if not link:
+        return None
+    row=db.execute(query+' WHERE d.site=?',(link['site'],)).fetchone()
+    return dict(site=link['site'],domain=link['domain'],release=active(descriptor(row)['linux_user']) if row else '')
 
 
 def perform(db,job,query,descriptor,reload,restore_full):
@@ -190,7 +222,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
         if (BACKUPS/name/'repo/config').exists():
             snaps=[dict(id=s['id'],time=s['time'],copied=(BACKUPS/name/('copied-'+s['id'])).exists()) for s in json.loads(restic(name,'snapshots','--json','--tag',name))[-20:]]
         return dict(snapshots=snaps,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
-                    schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir())
+                    schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
+                    staging=staging_info(db,job,query,descriptor))
     if kind in ('list','read','write','mkdir','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':
@@ -234,8 +267,18 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return grow(db,site,row,job,auth)
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
+    if kind=='promote':
+        return promote(db,job,query,descriptor,data,site,reload,auth)
     if kind in ('dns','https'):
         return public_site.apply(site,kind,reload,auth)
+    if kind=='dns_setup':
+        return cfdns.setup(site,data,public_site.profile)
+    if kind=='dns_disconnect':
+        return cfdns.disconnect(site)
+    if kind=='dns_list':
+        return cfdns.listing(site,public_site.profile)
+    if kind=='dns_change':
+        return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
 
 

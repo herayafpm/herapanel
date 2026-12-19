@@ -1,0 +1,85 @@
+// Module Manager API against the real panel binary: admin only, request validation, one open plan per admin, and the
+// shape the dashboard reads. The planner itself is tests/modules.py. Port 18990.
+const { spawn, spawnSync } = require("node:child_process");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const assert = require("node:assert/strict");
+const exe = path.resolve("target/debug/hera" + (process.platform === "win32" ? ".exe" : ""));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "hera-modules-"));
+const origin = "http://127.0.0.1:18990";
+const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join(work, "data"), HERA_PROVISION: "1" };
+
+(async () => {
+  const demo = spawnSync(exe, ["init-demo"], { cwd: work, env, encoding: "utf8" });
+  assert.equal(demo.status, 0, demo.stderr);
+  const pass = Object.fromEntries(demo.stdout.trim().split(/\r?\n/).map((l) => l.split(" ")));
+  const panel = spawn(exe, ["serve"], { cwd: work, env });
+  const sql = (q) => {
+    const r = spawnSync("python3", ["-I", "-c", "import sqlite3,sys\ndb=sqlite3.connect(sys.argv[1],timeout=10,isolation_level=None)\nfor r in db.execute(sys.argv[2]): print(*r)", path.join(work, "data", "hera.db"), q], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  try {
+    await require("node:events").once(panel.stdout, "data");
+    const login = async (name) => {
+      const r = await fetch(origin + "/api/login", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1" }, body: JSON.stringify({ name, password: pass[name] }) });
+      assert.equal(r.status, 204);
+      return r.headers.get("set-cookie").split(";")[0];
+    };
+    const admin = await login("admin"), reseller = await login("studio"), customer = await login("aksara");
+    const call = (body, status = 200, cookie = admin) => fetch(origin + "/api/modules", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1", cookie }, body: JSON.stringify(body) }).then(async (r) => {
+      assert.equal(r.status, status, JSON.stringify(body) + " " + (await r.clone().text()));
+      return status === 200 ? r.json() : null;
+    });
+
+    // Only an admin may look or ask.
+    await call({ action: "get" }, 403, reseller);
+    await call({ action: "get" }, 403, customer);
+    await call({ action: "plan", profile: "web" }, 403, reseller);
+    const anonymous = await fetch(origin + "/api/modules", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1" }, body: JSON.stringify({ action: "get" }) });
+    assert.equal(anonymous.status, 401);
+
+    // Before the agent has reported anything, the dashboard is told so.
+    const first = await call({ action: "get" });
+    assert.deepEqual(first.modules, []);
+    assert.equal(first.collector.state, "missing");
+    assert.equal(first.plan, null);
+
+    // Bad requests never reach the queue.
+    await call({ action: "nope" }, 400);
+    await call({ action: "plan" }, 400);
+    await call({ action: "plan", profile: "enterprise" }, 400);
+    await call({ action: "plan", add: ["mail; reboot"] }, 400);
+    await call({ action: "plan", add: ["Mail"] }, 400);
+    await call({ action: "plan", add: [""] }, 400);
+    await call({ action: "plan", add: Array.from({ length: 17 }, (_, i) => "m" + i) }, 400);
+    await call({ action: "plan", add: ["a".repeat(33)] }, 400);
+    await call({ action: "plan", extra: 1 }, 422);
+    assert.equal(sql("SELECT count(*) FROM module_plans"), "0");
+
+    // A good request is queued as given; a second one waits for the agent.
+    const queued = await call({ action: "plan", profile: "web", add: ["mail"], remove: ["git"] });
+    assert.equal(queued.plan.state, "queued");
+    assert.deepEqual(JSON.parse(sql("SELECT request FROM module_plans")), { profile: "web", add: ["mail"], remove: ["git"] });
+    await call({ action: "plan", profile: "full" }, 409);
+    assert.equal(sql("SELECT count(*) FROM module_plans"), "1");
+
+    // The agent answers (here played by SQL); the dashboard sees the plan and the module list.
+    const result = JSON.stringify({ ok: true, steps: [], summary: "Tidak ada perubahan.", command: "" });
+    sql(`UPDATE module_plans SET state='done',result='${result}'`);
+    sql(`INSERT INTO modules(id,info,installed,enabled,healthy,detail,updated) VALUES('git','{"name":"Git Deployment","group":"Aplikasi"}',1,1,0,'service: x',unixepoch())`);
+    const seen = await call({ action: "get" });
+    assert.equal(seen.plan.state, "done");
+    assert.equal(seen.plan.result.summary, "Tidak ada perubahan.");
+    assert.deepEqual(seen.modules.map((m) => [m.id, m.name, m.installed, m.enabled, m.healthy, m.detail]), [["git", "Git Deployment", true, true, false, "service: x"]]);
+    assert.equal(seen.collector.state, "ok");
+    sql("UPDATE modules SET updated=unixepoch()-600");
+    assert.equal((await call({ action: "get" })).collector.state, "stale");
+
+    // With the answer in, the admin can ask again; another admin's plans are not shown.
+    await call({ action: "plan", profile: "minimal" });
+    assert.equal(sql("SELECT count(*) FROM module_plans"), "2");
+    console.log("modules api OK");
+  } finally {
+    panel.kill();
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

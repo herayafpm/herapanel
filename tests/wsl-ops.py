@@ -6,11 +6,13 @@ from pathlib import Path
 import secrets
 import time
 
+from hera_bind import HOST, PORT
+
 credentials = dict(line.split() for line in Path('/root/hera-panel-login').read_text().splitlines())
 
 
 def post(action, data, expected=200):
-    conn=http.client.HTTPConnection('127.0.0.1',8787,timeout=10)
+    conn=http.client.HTTPConnection(HOST,PORT,timeout=10)
     conn.request('POST','/api/'+action,json.dumps(data),{'Cookie':cookie,'Content-Type':'application/json','X-Hera':'1'})
     response=conn.getresponse()
     body=response.read()

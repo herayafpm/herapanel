@@ -8,7 +8,7 @@ const retentionPath = "/etc/hera-mail/audit-retention-" + domain + ".json";
 const timer = "hera-mail-backup.timer";
 const path = "/etc/hera-mail/s3-last-" + box + ".json";
 async function post(page, data, status=200) {
-  const r = await page.request.post("http://127.0.0.1:8787/api/mail", {headers:{"X-Hera":"1"},data});
+  const r = await page.request.post(`${require("./bind.cjs").origin}/api/mail`, {headers:{"X-Hera":"1"},data});
   assert.equal(r.status(),status);
   if (status===200) return r.json();
 }
@@ -59,7 +59,7 @@ print(event['incident'])
         await form.locator("[name="+key+"]").fill(String(settings[key]));
       await button(form,"Simpan retry email").click();
       await owner.getByText("Retry email tersimpan untuk " + domain + ".",{exact:true}).waitFor();
-      const read = async p => (await (await p.request.get("http://127.0.0.1:8787/api/mail")).json()).schedules;
+      const read = async p => (await (await p.request.get(`${require("./bind.cjs").origin}/api/mail`)).json()).schedules;
       const schedules = await read(owner);
       assert.equal(schedules.length,1);
       assert.deepEqual(schedules[0].noticeRetry,{limit:2,initial:3,maximum:5});

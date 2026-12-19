@@ -22,15 +22,36 @@ jobs:
         run: |
           npm --prefix ui run build
           git diff --exit-code ui/app.js
+      - name: Uji bahasa dan tema
+        run: node tests/i18n.mjs
       - name: Uji integrasi API
         run: |
           cargo build --locked
           node tests/session.cjs
           node tests/login-limits.cjs
           node tests/config.cjs
+          node tests/https.cjs
+          node tests/hooks.cjs
+          node tests/staging.cjs
+          node tests/dedicated.cjs
+          node tests/dns-ops.cjs
+          node tests/modules.cjs
       - name: Uji domain email broker
         run: python3 -B tests/mail-domains.py
       - name: Uji penjadwal agen
         run: |
           python3 -B tests/agent-pool.py
           python3 -B tests/agent-loop.py
+          python3 -B tests/agent-delete.py
+          python3 -B tests/site-purge.py
+          python3 -B tests/boot-recovery.py
+          python3 -B tests/reboot-checks.py
+          python3 -B tests/agent-hooks.py
+          python3 -B tests/agent-staging.py
+          python3 -B tests/agent-dedicated.py
+          python3 -B tests/agent-cloudflare.py
+          python3 -B tests/modules.py
+      - name: Uji pengumpul monitoring
+        run: |
+          python3 -B tests/monitor.py
+          node tests/monitoring-ui.mjs

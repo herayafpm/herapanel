@@ -1,0 +1,240 @@
+"""Module planner and installer, with a fake runner: no apt, no systemd. Checks the planning rules, the apply order,
+failure handling and resume, dry run, and the agent side against the real schema. No root needed."""
+import copy
+import json
+import os
+import sqlite3
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+LAB = Path(__file__).parent.parent / 'lab'
+sys.path.insert(0, str(LAB))
+sys.dont_write_bytecode = True
+tmp = Path(tempfile.mkdtemp())
+os.environ['HERA_MODULES_STATE'] = str(tmp / 'modules.json')
+import modules  # noqa: E402
+
+catalog = modules.load_catalog()
+fresh = lambda: dict(profile=None, modules={}, history=[])
+names = lambda p: [(s['module'], s['action']) for s in p['steps']]
+
+
+def raises(fn, text):
+    try:
+        fn()
+    except modules.PlanError as error:
+        assert text in str(error), error
+        return
+    raise AssertionError('PlanError expected: ' + text)
+
+
+# Catalog validation.
+bad = copy.deepcopy(catalog)
+bad['modules']['php']['requires'] = ['isolation']
+raises(lambda: modules.validate(bad), 'melingkar')
+bad = copy.deepcopy(catalog)
+bad['modules']['git']['requires'] = ['tidak-ada']
+raises(lambda: modules.validate(bad), 'tidak ada')
+bad = copy.deepcopy(catalog)
+bad['modules']['git']['install']['packages'] = ['--force-yes']
+raises(lambda: modules.validate(bad), 'paket tidak valid')
+bad = copy.deepcopy(catalog)
+bad['modules']['git']['install']['packages'] = ['git; rm -rf /']
+raises(lambda: modules.validate(bad), 'paket tidak valid')
+bad = copy.deepcopy(catalog)
+bad['modules']['git']['check'] = [{'shell': 'x'}]
+raises(lambda: modules.validate(bad), 'kesehatan')
+bad = copy.deepcopy(catalog)
+bad['modules']['core']['available'] = False
+raises(lambda: modules.validate(bad), 'wajib')
+bad = copy.deepcopy(catalog)
+bad['profiles']['web']['install'].append('hantu')
+raises(lambda: modules.validate(bad), 'Profil web')
+
+# Planning: dependencies first, reasons, profiles.
+p = modules.plan(catalog, fresh(), dict(add=['roundcube']))
+order = [s['module'] for s in p['steps']]
+assert order.index('webserver') < order.index('php') < order.index('roundcube'), order
+assert order.index('mail') < order.index('roundcube'), order
+assert next(s for s in p['steps'] if s['module'] == 'mail')['reason'].startswith('dependensi'), p['steps']
+assert next(s for s in p['steps'] if s['module'] == 'roundcube')['reason'] == 'diminta'
+assert p['ok'] and p['disk_mb'] > 0, p
+
+minimal = modules.plan(catalog, fresh(), dict(profile='minimal'))
+required = {m for m, c in catalog['modules'].items() if c.get('required')}
+assert {s['module'] for s in minimal['steps']} == required, minimal['steps']
+web = modules.plan(catalog, fresh(), dict(profile='web'))
+assert {'mariadb', 'git', 'wordpress', 'laravel'} <= {s['module'] for s in web['steps']}
+assert 'mail' not in {s['module'] for s in web['steps']}
+full = modules.plan(catalog, fresh(), dict(profile='full'))
+assert {'mail', 'roundcube', 'powerdns', 'reseller'} <= {s['module'] for s in full['steps']}
+raises(lambda: modules.plan(catalog, fresh(), dict(profile='ngawur')), 'Profil')
+raises(lambda: modules.plan(catalog, fresh(), dict(add=['hantu'])), 'tidak dikenal')
+raises(lambda: modules.plan(catalog, fresh(), dict(add=['git'], remove=['git'])), 'sekaligus')
+
+# An unavailable module is blocked, with its reason, and never planned.
+ols = modules.plan(catalog, fresh(), dict(add=['openlitespeed']))
+assert not ols['ok'] and ols['blocked'][0]['module'] == 'openlitespeed' and ols['blocked'][0]['reason'], ols
+assert 'openlitespeed' not in [s['module'] for s in ols['steps']]
+
+# Conflicts: OpenLiteSpeed would fight Nginx even if it were available.
+state = fresh()
+for mid in ('core', 'webserver'):
+    modules.record(state, mid, True)
+forced = copy.deepcopy(catalog)
+forced['modules']['openlitespeed']['available'] = True
+conflict = modules.plan(forced, state, dict(add=['openlitespeed']))
+assert not conflict['ok'] and any('Bertentangan' in b['reason'] for b in conflict['blocked']), conflict
+
+# Installed state: nothing to do, enable versus install, and disabling rules.
+state = fresh()
+for mid in modules.closure(catalog, ['roundcube', 'wordpress', 'backup']):
+    modules.record(state, mid, True)
+idle = modules.plan(catalog, state, dict(add=['roundcube']))
+assert idle['steps'] == [] and idle['ok'] and idle['summary'] == 'Tidak ada perubahan.', idle
+off = modules.plan(catalog, state, dict(remove=['mail']))
+assert not off['ok'] and any('Roundcube' in b['reason'] for b in off['blocked']), off
+both = modules.plan(catalog, state, dict(remove=['roundcube', 'mail']))
+assert both['ok'] and names(both) == [('roundcube', 'disable'), ('mail', 'disable')], names(both)
+core = modules.plan(catalog, state, dict(remove=['core']))
+assert not core['ok'] and 'wajib' in core['blocked'][0]['reason']
+never = modules.plan(catalog, state, dict(remove=['git']))
+assert not never['ok'] and 'belum terpasang' in never['blocked'][0]['reason']
+used = modules.plan(catalog, state, dict(remove=['roundcube']), {'roundcube': ['2 domain email memakai webmail.']})
+assert not used['ok'] and '2 domain' in used['blocked'][0]['reason'], used
+state['modules']['roundcube']['enabled'] = False
+again = modules.plan(catalog, state, dict(add=['roundcube']))
+assert names(again) == [('roundcube', 'enable')], again
+
+# Required modules cannot be asked away by naming a profile either.
+assert all(m in {s['module'] for s in modules.plan(catalog, fresh(), dict(profile='minimal'))['steps']} for m in required)
+
+# The command shown to the admin repeats the request exactly and cannot be shaped by it.
+command = modules.command_for(dict(profile='web', add=['mail'], remove=['git']))
+assert command.startswith('sudo python3 ') and '--profile web' in command and '--add mail' in command and '--remove git' in command, command
+import shlex  # noqa: E402
+assert shlex.split(modules.command_for(dict(add=['mail; reboot'])))[-1] == 'mail; reboot', 'quoted as one argument'
+
+# Apply with a fake runner.
+ran, saved = [], []
+runner = lambda argv: ran.append(argv)
+healthy = lambda mid: (True, '')
+base = fresh()
+modules.record(base, 'core', True)
+simple = modules.plan(catalog, base, dict(add=['git', 'backup']))
+state = copy.deepcopy(base)
+log = []
+ok, message = modules.apply(catalog, state, simple, runner, healthy, out=log.append, save=lambda s: saved.append(json.dumps(s)))
+assert ok, message
+apt = [a[-1] for a in ran if a[0] == 'apt-get']
+assert apt == ['git', 'restic'], ran
+assert all(state['modules'][m]['enabled'] for m in ('git', 'backup', 'core')), state
+assert 'git' in state['modules'] and 'backup' in state['modules'], state
+assert len(saved) >= 2, 'state is saved after every module'
+assert all(h['result'] == 'ok' and h['actor'] == 'cli' for h in state['history'])
+
+# A blocked or manual plan never runs anything.
+ran.clear()
+ok, message = modules.apply(catalog, fresh(), ols, runner, healthy, out=log.append, save=lambda s: None)
+assert not ok and not ran and 'ditahan' in message
+manual = modules.plan(catalog, fresh(), dict(profile='minimal'))
+assert manual['manual'], manual
+ok, message = modules.apply(catalog, fresh(), manual, runner, healthy, out=log.append, save=lambda s: None)
+assert not ok and not ran and 'manual' in message, message
+
+# Failure stops at the failing module, keeps what finished, and a second run resumes from there.
+state, ran = fresh(), []
+for mid in ('core', 'webserver', 'php', 'isolation', 'backup', 'monitoring'):
+    modules.record(state, mid, True)
+state['modules'].pop('backup')
+chain = modules.plan(catalog, state, dict(add=['mariadb', 'git']))
+assert names(chain)[0][1] == 'install' and len(chain['steps']) == 2, chain
+fail_on = {'mariadb'}
+sick = lambda mid: (mid not in fail_on, 'service: mariadb')
+saved = []
+ok, message = modules.apply(catalog, state, chain, runner, sick, out=log.append, save=lambda s: saved.append(copy.deepcopy(s)))
+assert not ok and 'MariaDB' in message and 'mariadb' not in state['modules'], (message, state['modules'].keys())
+assert state['history'][-1]['result'] == 'gagal' and 'git' not in state['modules']
+assert saved, 'state saved on failure'
+fail_on.clear()
+resume = modules.plan(catalog, state, dict(add=['mariadb', 'git']))
+assert [s['module'] for s in resume['steps']] == [s['module'] for s in chain['steps']], 'resume keeps unfinished steps'
+ok, message = modules.apply(catalog, state, resume, runner, sick, out=log.append, save=lambda s: None)
+assert ok and 'mariadb' in state['modules'] and 'git' in state['modules'], message
+
+# A command that fails stops the run too.
+state, boom = copy.deepcopy(base), lambda argv: (_ for _ in ()).throw(RuntimeError('apt gagal'))
+ok, message = modules.apply(catalog, state, simple, boom, healthy, out=log.append, save=lambda s: None)
+assert not ok and 'apt gagal' in message and set(state['modules']) == {'core'}, (message, state['modules'])
+
+# Dry run runs and records nothing, but still shows the commands.
+state, ran, log = copy.deepcopy(base), [], []
+ok, message = modules.apply(catalog, state, simple, runner, healthy, dry_run=True, out=log.append, save=lambda s: saved.append('dry'))
+assert ok and not ran and set(state['modules']) == {'core'} and not state['history'] and 'uji coba' in message
+assert any('apt-get' in line for line in log), log
+
+# A module provided by another one is not installed twice.
+state, ran = fresh(), []
+for mid in ('core', 'webserver', 'php', 'isolation', 'backup', 'monitoring'):
+    modules.record(state, mid, True)
+mail = modules.plan(catalog, state, dict(add=['roundcube']))
+modules.apply(catalog, state, mail, runner, healthy, out=log.append, save=lambda s: None)
+assert sum(1 for a in ran if 'install-mail-wsl.py' in ' '.join(a)) == 1, ran
+assert 'roundcube' in state['modules'] and 'mail' in state['modules']
+
+# State file: atomic, private, survives a round trip, and a lock excludes a second runner.
+path = tmp / 'sub' / 'state.json'
+state = fresh()
+modules.record(state, 'git', True)
+modules.save_state(state, path)
+assert stat.S_IMODE(path.stat().st_mode) == 0o600
+assert modules.load_state(path)['modules']['git']['enabled'] is True
+assert modules.load_state(tmp / 'none.json')['modules'] == {}
+assert not [f for f in path.parent.iterdir() if f.name.startswith('.modules-')], 'no temp files left'
+first = modules.lock()
+try:
+    try:
+        modules.lock()
+        raise AssertionError('second lock must fail')
+    except modules.Locked:
+        pass
+finally:
+    first.close()
+modules.lock().close()
+
+# Health checks come from the catalog and a failing one names itself.
+ok, detail = modules.health(catalog, 'git', lambda argv: 1)
+assert not ok and detail
+assert modules.passes({'service': 'nginx'}, lambda argv: 3) is False
+assert modules.passes({'service': 'nginx'}, lambda argv: 0) is True
+assert modules.passes({'file': str(path)}) and not modules.passes({'file': str(tmp / 'x')})
+
+# Dashboard info never carries install scripts.
+shown = json.dumps(modules.info(catalog, 'mail'))
+assert 'install-mail-wsl' not in shown and 'scripts' not in shown, shown
+
+# Agent side against the real schema.
+db = sqlite3.connect(':memory:')
+db.row_factory = sqlite3.Row
+db.executescript((LAB.parent / 'src/schema.sql').read_text())
+db.execute("INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'r','reseller','-')")
+state = fresh()
+modules.record(state, 'git', True)
+modules.refresh(db, catalog, state, runner=lambda argv: 0)
+rows = {r['id']: r for r in db.execute('SELECT * FROM modules')}
+assert set(rows) == set(catalog['modules']) and rows['git']['installed'] == 1 and rows['mail']['installed'] == 0
+assert json.loads(rows['git']['info'])['name'] == catalog['modules']['git']['name']
+modules.refresh(db, catalog, state, runner=lambda argv: 0)
+assert db.execute('SELECT count(*) FROM modules').fetchone()[0] == len(catalog['modules']), 'refresh upserts'
+db.execute('INSERT INTO module_plans(actor,request) VALUES(1,?)', (json.dumps(dict(profile='web', add=[], remove=[])),))
+db.execute('INSERT INTO module_plans(actor,request) VALUES(1,?)', (json.dumps(dict(add=['hantu'])),))
+modules.process(db, catalog, state, lambda: {})
+done, error = db.execute('SELECT state,result FROM module_plans ORDER BY id').fetchall()
+assert done['state'] == 'done' and json.loads(done['result'])['command'].startswith('sudo python3 '), done['result']
+assert error['state'] == 'error' and 'error' in json.loads(error['result'])
+usage = modules.usage_from_db(db, tmp)
+assert usage['reseller'] and 'mail' not in usage, usage
+assert not modules.usage_from_db(sqlite3.connect(':memory:'), tmp), 'missing tables never raise'
+print('modules OK')

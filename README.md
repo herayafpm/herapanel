@@ -60,9 +60,44 @@ Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya u
 | `HERA_BIND` | `127.0.0.1:8787` | Alamat dan port yang didengarkan panel. |
 | `HERA_DATA` | `data` (relatif terhadap folder kerja) | Folder database `hera.db`. Gunakan jalur absolut agar tidak bergantung pada folder tempat panel dijalankan. |
 | `HERA_HOSTS` | kosong | Nama Host tambahan yang diterima, dipisah koma. Bawaan hanya alamat bind dan `localhost:<port>`. |
+| `HERA_METRICS` | `<HERA_DATA>/metrics.db` | Database yang ditulis pengumpul monitoring. Panel hanya membacanya. |
+| `HERA_WEBMAIL` | `https://127.0.0.1:19443/` | Alamat webmail pada dialog Email internal. Harus `http://` atau `https://`. |
+| `HERA_DB_BUDGET` | `1024` | Total RAM (MiB) yang boleh dipesan semua instance MariaDB khusus akun. |
 | `HERA_ALLOW_REMOTE` | kosong | Setel `1` agar `HERA_BIND` boleh bukan loopback. Panel hanya melayani HTTP, jadi pasang di belakang gerbang HTTPS dan jangan buka ke internet. |
+| `HERA_HTTPS` | kosong | Setel `1` bila panel dijangkau lewat gerbang TLS di loopback ([deploy/HTTPS.md](deploy/HTTPS.md)). Cookie diberi `Secure` hanya untuk permintaan yang benar-benar lewat gerbang. Tidak boleh dikombinasikan dengan bind non-loopback. |
+| `HERA_HSTS_SECONDS` | `0` | Umur HSTS (0 sampai 63072000), hanya dikirim lewat gerbang. Bawaan mati karena CA pilot plus HSTS dapat mengunci peramban. |
 
-Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan sebagian uji Node masih mengasumsikan port 8787. Uji pengaturan dengan `node tests/config.cjs`.
+Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan Node membaca `HERA_BIND` yang sama (bawaan 8787), jadi jalankan dengan variabel itu bila port lain dipakai. Uji pengaturan dengan `node tests/config.cjs` dan mode HTTPS dengan `node tests/https.cjs`.
+
+
+## Deploy otomatis dari GitHub
+
+Admin dapat mengaktifkan per situs agar push ke cabang terpilih menerbitkan commit terbarunya, dengan pemulihan ke rilis sebelumnya bila situs gagal diperiksa. Tanda tangan HMAC, filter repositori dan cabang, serta batas laju diuraikan di [deploy/WEBHOOK.md](deploy/WEBHOOK.md). Hanya GitHub yang didukung dan belum dicoba dengan GitHub atau mirror Git asli. Admin juga dapat membuat satu situs staging per situs produksi dan mempromosikan commit-nya ke produksi ([deploy/STAGING.md](deploy/STAGING.md)); belum dicoba di lab WSL. Admin dapat menghubungkan situs ke zona Cloudflare dan mengelola record DNS dari panel ([deploy/CLOUDFLARE.md](deploy/CLOUDFLARE.md)); belum dicoba dengan Cloudflare nyata. Admin juga dapat memberi satu akun instance MariaDB sendiri dengan batas RAM dan pemindahan terverifikasi ([deploy/DEDICATED-DB.md](deploy/DEDICATED-DB.md)); belum dicoba di lab WSL.
+
+## Tema dan bahasa
+
+Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (mengikuti sistem), Terang atau Gelap, serta bahasa Indonesia atau English. Pilihan disimpan di peramban ini (`localStorage`), bukan di akun.
+
+- Teks sumber memakai bahasa Indonesia dan sekaligus menjadi kunci terjemahan: `t("Simpan")` di `ui/*.tsx`, kamus Inggris di `ui/en.ts`. Teks baru harus dibungkus `t()` dan diberi entri di `ui/en.ts`, kalau tidak `node tests/i18n.mjs` gagal (CI memeriksa teks mentah, entri yang hilang atau tak terpakai, dan placeholder `{nama}`).
+- Pesan galat dari API yang ada di `src/*.rs` ikut diterjemahkan. Pesan dinamis dari agen Python dan broker email tampil apa adanya (Indonesia) bila tidak ada di kamus.
+- Ekspor CSV tetap berbahasa Indonesia agar berkas dari pengguna berbeda sebanding.
+- Teks yang hanya tampil di dialog yang butuh lab (File Manager, backup, email internal) diperiksa oleh pemindai statis, belum dilihat satu per satu di peramban.
+
+## Module Manager
+
+Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan sehat, lalu menyusun rencana perubahan dari profil Minimal, Web Hosting atau Full Hosting. Dashboard hanya merencanakan: ia menunjukkan dependensi, konflik, paket dan perintah `sudo python3 /opt/hera/lab/modules.py apply …` yang dijalankan admin di server. Katalog ada di `lab/modules.json`. Cakupan dan hal yang belum teruji ada di [deploy/MODULES.md](deploy/MODULES.md). Uji tanpa server: `python3 -B tests/modules.py` dan `node tests/modules.cjs`.
+
+## Monitoring
+
+Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
+
+## Setelah reboot WSL
+
+Setelah boot agen menunggu systemd tenang, lalu mengantrekan ulang situs `ready` yang volume, unit, atau soketnya tidak kembali. Cara membuktikannya di lab dengan `tests/wsl-reboot.py` ada di [deploy/REBOOT.md](deploy/REBOOT.md).
+
+## Menghapus situs
+
+Situs yang sudah dipasang dihentikan dulu dan datanya dihapus permanen setelah 7 hari, dengan backup akhir. Selama menunggu, penghapusan bisa dibatalkan. Instalasi yang gagal diulang otomatis tiga kali. Rincian, hal yang tidak ikut dihapus, dan bagian yang belum diuji di lab ada di [deploy/PENGHAPUSAN.md](deploy/PENGHAPUSAN.md).
 
 ## Alur pengelolaan
 
@@ -169,7 +204,7 @@ Untuk memeriksa status gunakan `sudo systemctl status hera-db`. Untuk administra
 
 `doctor` memeriksa Ubuntu 24.04 x86-64, systemd, pengendali cgroups v2 dan AppArmor. Status berkas Podman hanya informasi. Kode keluar 1 di Windows memang diharapkan. Pemeriksaan ini belum memvalidasi delegasi cgroup, jaringan, kuota disk, profil AppArmor per layanan, Quadlet, atau kesiapan Podman rootless.
 
-Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL, pemeriksaan kesehatan kontinu, delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](deploy/PILOT.md), [lab/BENCHMARK.md](lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
+Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL (skrip verifikasi dan perbaikan otomatis sudah ada, [deploy/REBOOT.md](deploy/REBOOT.md), tetapi belum pernah dijalankan di lab), delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](deploy/PILOT.md), [lab/BENCHMARK.md](lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
 
 ## Benchmark web WSL
 

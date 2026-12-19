@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import traceback
 
+import siteid
 from database import endpoint
 from downloads import volume_lock
 from siteops import ROOT, active, backup, cmd, require, restic, volume_image
@@ -41,13 +42,18 @@ def store(path, value):
     sync_dir(path.parent)
 
 
+def sock_of(state):
+    """The instance the site's database lives on. Journals written before dedicated instances have no `sock`."""
+    return state.get('sock', endpoint)
+
+
 def record(work, state, phase):
     store(work / 'journal', json.dumps(dict(state, phase=phase)))
     state['phase'] = phase
 
 
-def sql(query):
-    return cmd('mariadb', '--no-defaults', '--socket='+endpoint, '-uroot',
+def sql(query, sock=endpoint):
+    return cmd('mariadb', '--no-defaults', '--socket='+sock, '-uroot',
                '--batch', '--skip-column-names', input=query.encode()).decode().splitlines()
 
 
@@ -55,10 +61,10 @@ def ident(name):
     return '`' + name.replace('`', '``') + '`'
 
 
-def tables(schema):
+def tables(schema, sock=endpoint):
     require(re.fullmatch('[a-z0-9_]+', schema), 'Nama database tidak valid.')
     rows = sql(f"""SELECT HEX(TABLE_NAME), TABLE_TYPE, COALESCE(ENGINE, '')
-        FROM information_schema.TABLES WHERE TABLE_SCHEMA='{schema}'""")
+        FROM information_schema.TABLES WHERE TABLE_SCHEMA='{schema}'""", sock)
     result = []
     for row in rows:
         name, kind, engine = row.split('\t')
@@ -70,7 +76,7 @@ def tables(schema):
         UNION SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA='{schema}'
         UNION SELECT 1 FROM information_schema.KEY_COLUMN_USAGE
         WHERE (TABLE_SCHEMA='{schema}' OR REFERENCED_TABLE_SCHEMA='{schema}')
-          AND REFERENCED_TABLE_SCHEMA<>TABLE_SCHEMA""")
+          AND REFERENCED_TABLE_SCHEMA<>TABLE_SCHEMA""", sock)
     require(not unsupported, 'Database berisi objek atau relasi lintas skema di luar profil restore.')
     require('lab_check' in result, 'Tabel penanda database situs tidak ditemukan.')
     return result
@@ -78,8 +84,9 @@ def tables(schema):
 
 def stage_sql(work, state, dump):
     live, stage, old = (state[key] for key in ('name', 'stage', 'old'))
+    sock = sock_of(state)
     defaults, = sql(f"""SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME
-        FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{live}'""")
+        FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{live}'""", sock)
     charset, collation = defaults.split('\t')
     for value in (charset, collation):
         require(re.fullmatch('[a-zA-Z0-9_]+', value), 'Konfigurasi database tidak valid.')
@@ -90,9 +97,9 @@ def stage_sql(work, state, dump):
         CREATE DATABASE `{old}` CHARACTER SET {charset} COLLATE {collation};
         CREATE USER {account} IDENTIFIED BY '{password}';
         GRANT SELECT, INSERT, CREATE, DROP, ALTER, INDEX, REFERENCES, LOCK TABLES
-        ON `{grant}`.* TO {account};""")
+        ON `{grant}`.* TO {account};""", sock)
     settings = work / 'client.ini'
-    store(settings, f'[client]\nuser={stage}\npassword={password}\nsocket={endpoint}\n')
+    store(settings, f'[client]\nuser={stage}\npassword={password}\nsocket={sock}\n')
     try:
         with dump.open('rb') as source:
             subprocess.run(['mariadb', '--defaults-file='+str(settings), '--binary-mode',
@@ -102,8 +109,8 @@ def stage_sql(work, state, dump):
         raise ValueError('Dump MariaDB gagal diimpor ke database sementara.') from None
     finally:
         settings.unlink(missing_ok=True)
-        sql(f'DROP USER IF EXISTS {account}')
-    return tables(stage)
+        sql(f'DROP USER IF EXISTS {account}', sock)
+    return tables(stage, sock)
 
 
 def swap(state, *, reverse=False):
@@ -116,7 +123,7 @@ def swap(state, *, reverse=False):
     else:
         pairs = moves(state['outgoing'], live, old) + moves(incoming, stage, live)
     # MariaDB executes the entire InnoDB rename as one atomic DDL statement.
-    sql('RENAME TABLE ' + ', '.join(pairs))
+    sql('RENAME TABLE ' + ', '.join(pairs), sock_of(state))
 
 
 def mounted_stage(work):
@@ -161,18 +168,18 @@ def mount_unit(site):
     return cmd('systemd-escape', '--path', '--suffix=mount', site['volume']).decode().strip()
 
 
-def lock_account(name):
-    sql(f"ALTER USER '{name}'@'localhost' ACCOUNT LOCK")
-    sql(f"KILL USER '{name}'")
+def lock_account(name, sock=endpoint):
+    sql(f"ALTER USER '{name}'@'localhost' ACCOUNT LOCK", sock)
+    sql(f"KILL USER '{name}'", sock)
 
 
-def unlock_account(name):
-    sql(f"ALTER USER '{name}'@'localhost' ACCOUNT UNLOCK")
+def unlock_account(name, sock=endpoint):
+    sql(f"ALTER USER '{name}'@'localhost' ACCOUNT UNLOCK", sock)
 
 
 def cleanup(work, state):
     stage, old = state['stage'], state['old']
-    sql(f"DROP USER IF EXISTS '{stage}'@'localhost'; DROP DATABASE IF EXISTS `{stage}`; DROP DATABASE IF EXISTS `{old}`;")
+    sql(f"DROP USER IF EXISTS '{stage}'@'localhost'; DROP DATABASE IF EXISTS `{stage}`; DROP DATABASE IF EXISTS `{old}`;", sock_of(state))
     mount = mounted_stage(work)
     if mount.is_mount():
         cmd('umount', mount)
@@ -189,10 +196,11 @@ def rollback(work, state, site, row, routes, stop, setup, probe):
     name = state['name']
     routes()
     stop(site)
-    lock_account(name)
+    sock = sock_of(state)
+    lock_account(name, sock)
     if state['phase'] == 'cutover':
         marker = state['marker']
-        if sql(f"SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}' AND TABLE_NAME='{marker}'"):
+        if sql(f"SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}' AND TABLE_NAME='{marker}'", sock):
             swap(state, reverse=True)
         unit = mount_unit(site)
         cmd('systemctl', 'stop', unit)
@@ -207,7 +215,7 @@ def rollback(work, state, site, row, routes, stop, setup, probe):
         cmd('systemctl', 'start', unit)
         pointer(name, '.release', state['release_before'])
         pointer(name, '.previous', state['previous_before'])
-    unlock_account(name)
+    unlock_account(name, sock)
     if not row['stopped']:
         setup(site, row)
         routes(site, state['token'])
@@ -218,7 +226,7 @@ def rollback(work, state, site, row, routes, stop, setup, probe):
 
 def finish(work, state):
     if state['phase'] == 'committed':
-        sql(f"DROP TABLE IF EXISTS `{state['name']}`.`{state['marker']}`")
+        sql(f"DROP TABLE IF EXISTS `{state['name']}`.`{state['marker']}`", sock_of(state))
     cleanup(work, state)
 
 
@@ -231,7 +239,7 @@ def restore(site, current, job, data, auth, routes, stop, setup, probe):
     require(not work.exists(), 'Ada pemulihan yang masih memerlukan pemulihan otomatis oleh agen.')
     token = secrets.token_hex(12)
     state = dict(name=name, token=token, stage='hera_stage_'+token, old='hera_old_'+token,
-                 marker='hera_restore_'+token, job=job['id'])
+                 marker='hera_restore_'+token, job=job['id'], sock=site.get('dbsock', endpoint))
     work.mkdir(mode=0o700)
     record(work, state, 'staging')
     try:
@@ -251,14 +259,14 @@ def restore(site, current, job, data, auth, routes, stop, setup, probe):
                     (metadata/'site.json', metadata/'database.sql')), 'Metadata atau dump snapshot tidak lengkap.')
         saved = json.loads((metadata/'site.json').read_text())
         version = saved.pop('release', '')
-        require(saved == site and isinstance(version, str) and
+        require(siteid.same(saved, site) and isinstance(version, str) and
                 (not version or re.fullmatch('[a-f0-9]{40}-[a-f0-9]{10}', version)),
                 'Identitas situs atau versi snapshot tidak cocok.')
         state['release'] = version
         stage_volume(work, site, state, target / volume.lstrip('/'), image.stat().st_size)
         state['incoming'] = stage_sql(work, state, metadata/'database.sql')
         shutil.rmtree(target)
-        sql(f"CREATE TABLE `{state['stage']}`.`{state['marker']}` (id INT) ENGINE=InnoDB")
+        sql(f"CREATE TABLE `{state['stage']}`.`{state['marker']}` (id INT) ENGINE=InnoDB", state['sock'])
         try:
             with volume_lock(name, exclusive=True):
                 activate(work, state, site, current, auth, routes, stop, setup, probe, image)
@@ -286,8 +294,8 @@ def activate(work, state, site, current, auth, routes, stop, setup, probe, image
     try:
         routes()
         stop(site)
-        lock_account(name)
-        state['outgoing'] = tables(name)
+        lock_account(name, state['sock'])
+        state['outgoing'] = tables(name, state['sock'])
         state['before'] = backup(site, copy_external=False, timeout=1800)['snapshot']
         os.link(image, work / 'original.ext4')
         row = auth()
@@ -300,7 +308,7 @@ def activate(work, state, site, current, auth, routes, stop, setup, probe, image
         swap(state)
         pointer(name, '.release', state['release'] or None)
         pointer(name, '.previous', None)
-        unlock_account(name)
+        unlock_account(name, state['sock'])
         setup(site, row)
         routes(site, state['token'])
         probe(site, state['token'])

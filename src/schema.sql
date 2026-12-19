@@ -43,6 +43,23 @@ CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,app
 WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
 BEGIN SELECT RAISE(ABORT,'deployed site'); END;
 
+-- A deployed site is never deleted at once: it stops, waits out `due`, then the agent cleans up and
+-- removes the rows. Only a waiting request can be cancelled.
+CREATE TABLE IF NOT EXISTS deletions(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE RESTRICT,
+ actor INTEGER NOT NULL,
+ requested INTEGER NOT NULL DEFAULT (unixepoch()),
+ due INTEGER NOT NULL,
+ phase TEXT NOT NULL DEFAULT 'waiting' CHECK(phase IN ('waiting','purging','failed')),
+ message TEXT NOT NULL DEFAULT ''
+);
+-- Automatic install retries: initial attempt plus up to three retries per deployment generation.
+CREATE TABLE IF NOT EXISTS retries(
+ site INTEGER PRIMARY KEY REFERENCES deployments(site) ON DELETE CASCADE,
+ generation INTEGER NOT NULL,
+ attempts INTEGER NOT NULL,
+ next INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS operations(
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  site INTEGER NOT NULL REFERENCES deployments(site),
@@ -67,3 +84,80 @@ END;
 CREATE TRIGGER IF NOT EXISTS deployment_busy BEFORE UPDATE OF generation ON deployments
 WHEN EXISTS(SELECT 1 FROM operations WHERE site=old.site AND state IN ('queued','running'))
 BEGIN SELECT RAISE(ABORT,'operation pending'); END;
+
+-- GitHub push webhooks (src/management/hooks.rs). The agent deploys `hook_pending` and records `hook_runs`.
+-- `secret` has to be kept as is because verifying an HMAC needs the key. The database is private to the panel user.
+CREATE TABLE IF NOT EXISTS hooks(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ secret TEXT NOT NULL,
+ repo TEXT NOT NULL,
+ branch TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS hook_deliveries(
+ delivery TEXT PRIMARY KEY,
+ site INTEGER NOT NULL,
+ received INTEGER NOT NULL DEFAULT (unixepoch())
+);
+-- At most one wanted deployment per site: a newer push replaces an older one that has not started.
+CREATE TABLE IF NOT EXISTS hook_pending(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ commit_id TEXT NOT NULL,
+ delivery TEXT NOT NULL,
+ received INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS hook_runs(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+ time INTEGER NOT NULL DEFAULT (unixepoch()),
+ commit_id TEXT NOT NULL DEFAULT '',
+ outcome TEXT NOT NULL,
+ message TEXT NOT NULL DEFAULT ''
+);
+
+-- A staging site is an ordinary site (own domain, database, volume and quota) linked to one production site.
+-- `password` is the HTTP Basic password until the agent hashes it into an htpasswd file and clears it.
+CREATE TABLE IF NOT EXISTS stagings(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ production INTEGER NOT NULL UNIQUE REFERENCES sites(id) ON DELETE RESTRICT,
+ password TEXT,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+-- Dedicated MariaDB per hosting account (src/management/dedicated.rs). An account without a row uses the shared
+-- instance. `wanted` is what the admin asked for, `actual` is what the agent has switched to: the agent moves the
+-- data between instances and changes `actual` in one transaction together with queueing the owner's sites.
+-- `leftover` names the instance that still holds the old copy until an admin discards it.
+CREATE TABLE IF NOT EXISTS dbmodes(
+ owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
+ wanted TEXT NOT NULL CHECK(wanted IN ('Shared','Dedicated')),
+ actual TEXT NOT NULL DEFAULT 'Shared' CHECK(actual IN ('Shared','Dedicated')),
+ ram INTEGER NOT NULL CHECK(ram BETWEEN 128 AND 2048),
+ state TEXT NOT NULL DEFAULT 'idle' CHECK(state IN ('idle','running','failed')),
+ message TEXT NOT NULL DEFAULT '',
+ leftover TEXT CHECK(leftover IN ('Shared','Dedicated') AND leftover<>actual),
+ discard INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+-- Module Manager (lab/modules.py). The agent writes `modules` (catalog entry plus installed, enabled and healthy) and
+-- answers `module_plans`; the panel only reads the first and queues the second. Applying a plan is a command run on
+-- the server, never something the panel does.
+CREATE TABLE IF NOT EXISTS modules(
+ id TEXT PRIMARY KEY,
+ info TEXT NOT NULL,
+ installed INTEGER NOT NULL DEFAULT 0,
+ enabled INTEGER NOT NULL DEFAULT 0,
+ healthy INTEGER NOT NULL DEFAULT 0,
+ detail TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS module_plans(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ request TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','done','error')),
+ result TEXT NOT NULL DEFAULT '{}',
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);

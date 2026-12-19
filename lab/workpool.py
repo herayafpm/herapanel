@@ -16,6 +16,7 @@ class Pool:
         self.executor = ThreadPoolExecutor(workers, thread_name_prefix='hera-task')
         self.lock = threading.Lock()
         self.busy = set()
+        self.tasks = 0
         self.running = {}
         self.local = threading.local()
 
@@ -28,21 +29,24 @@ class Pool:
     def site(self, name):
         self.local.site = name
 
-    def can(self, name, lane=None):
+    def can(self, name, lane=None, also=()):
+        """`also` names more sites the task needs exclusively (a move that touches every site of an account)."""
         with self.lock:
-            return (name not in self.busy and len(self.busy) < self.workers
+            return (not ({name, *also} & self.busy) and self.tasks < self.workers
                     and (lane is None or self.running.get(lane, 0) < self.lanes.get(lane, self.workers)))
 
     def active(self):
         with self.lock:
-            return len(self.busy)
+            return self.tasks
 
-    def submit(self, name, lane, task, *args, done=None):
+    def submit(self, name, lane, task, *args, done=None, also=()):
         """Start task(db, *args). The caller must have checked can() just before."""
+        names = {name, *also}
         with self.lock:
-            if name in self.busy:
+            if names & self.busy:
                 raise RuntimeError('Site already busy: ' + name)
-            self.busy.add(name)
+            self.busy |= names
+            self.tasks += 1
             if lane:
                 self.running[lane] = self.running.get(lane, 0) + 1
 
@@ -63,7 +67,8 @@ class Pool:
                     db.close()
                 self.site = None
                 with self.lock:
-                    self.busy.discard(name)
+                    self.busy -= names
+                    self.tasks -= 1
                     if lane:
                         self.running[lane] -= 1
 

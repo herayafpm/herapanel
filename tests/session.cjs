@@ -8,7 +8,7 @@ const cwd = fs.mkdtempSync(
 const exe = path.resolve(
   "target/debug/hera" + (process.platform === "win32" ? ".exe" : ""),
 );
-const url = "http://127.0.0.1:8787";
+const url = require("./bind.cjs").origin;
 async function test() {
   const demo = execFileSync(exe, ["init-demo"], { cwd, encoding: "utf8" });
   const passwords = Object.fromEntries(
@@ -36,6 +36,7 @@ async function test() {
     const me = (cookie) =>
       fetch(url + "/api/me?role=admin", { headers: { cookie } });
     assert.equal((await me("")).status, 401);
+    assert.equal((await fetch(url + "/api/monitor")).status, 401);
     assert.equal(
       (await post("login", { name: "admin", password: "wrong" })).status,
       401,
@@ -50,9 +51,20 @@ async function test() {
       assert.equal(login.status, 204);
       const cookie = login.headers.get("set-cookie").split(";")[0];
       const data = await (await me(cookie)).json();
+      assert.equal(data.webmail, process.env.HERA_WEBMAIL || "https://127.0.0.1:19443/");
       assert.deepEqual(
         data.sites.map((s) => s.owner),
         owners,
+      );
+      const watch = await fetch(url + "/api/monitor", { headers: { cookie } });
+      assert.equal(watch.status, 200);
+      const view = await watch.json();
+      assert.equal(view.collector.state, "missing", "no collector database yet: reported, not healthy");
+      assert.equal(view.server, null);
+      assert.equal(
+        (await fetch(url + "/api/monitor?scope=server", { headers: { cookie } })).status,
+        name === "admin" ? 200 : 403,
+        "server metrics are admin only",
       );
       assert.equal((await post("logout", null, cookie)).status, 204);
       assert.equal((await me(cookie)).status, 401);
@@ -75,7 +87,11 @@ async function test() {
     const planInput = { name: "Mini", slots: 1, disk: 5 };
     await change(customer, "Plan", planInput, 403);
     await change(studio, "Suspend", { id: 5, value: true }, 403);
-    await change(studio, "Delete", { kind: "site", id: 4 }, 403);
+    {
+      // Out of scope even with a correct confirmation, so the 403 is about scope and not the form.
+      const foreign = (await (await me(admin)).json()).sites.find((x) => x.id === 4);
+      await change(studio, "Delete", { kind: "site", id: 4, confirm: foreign.domain, password: passwords.studio }, 403);
+    }
     let d = await change(studio, "Plan", planInput);
     const plan = d.plans.find((p) => p.name === "Mini").id;
     const acct = {
@@ -123,7 +139,12 @@ async function test() {
       password: null,
     });
     assert.equal(d.sites.find((s) => s.id === sid).paused, 1);
-    await change(studio, "Delete", { kind: "site", id: sid });
+    const domain = d.sites.find((x) => x.id === sid).domain;
+    await change(studio, "Delete", { kind: "site", id: sid }, 403);
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: domain, password: "not the password" }, 403);
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: "other." + domain, password: passwords.studio }, 403);
+    assert.ok((await change(studio, "Suspend", { id, value: false })).sites.some((x) => x.id === sid), "unconfirmed deletes keep the site");
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: domain, password: passwords.studio });
     await change(studio, "Delete", { kind: "account", id });
     await change(studio, "Delete", { kind: "plan", id: plan });
     await change(admin, "Suspend", { id: 2, value: true });

@@ -1,0 +1,179 @@
+"""Collector checks on a fake /proc and cgroup tree and a fake clock. No root, no services."""
+import os
+import sqlite3
+import sys
+import tempfile
+from collections import namedtuple
+from pathlib import Path
+
+LAB = Path(__file__).parent.parent / 'lab'
+sys.path.insert(0, str(LAB))
+sys.dont_write_bytecode = True
+import monitor  # noqa: E402
+
+tmp = Path(tempfile.mkdtemp())
+proc, cg = tmp / 'proc', tmp / 'cg'
+(proc / 'net').mkdir(parents=True)
+(proc / 'pressure').mkdir()
+Stat = namedtuple('Stat', 'f_blocks f_bfree f_bavail f_files f_ffree')
+state = dict(busy=0, idle=0, rx=0, tx=0, disk=50, usec=0, fail=False)
+
+
+def write_proc():
+    (proc / 'stat').write_text(f"cpu {state['busy']} 0 0 {state['idle']} 0 0 0 0 0 0\n")
+    (proc / 'meminfo').write_text('MemTotal: 1000 kB\nMemAvailable: 250 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n')
+    (proc / 'net/dev').write_text("h1\nh2\n  lo: 999 0 0 0 0 0 0 0 999 0\neth0: %d 0 0 0 0 0 0 0 %d 0\n" % (state['rx'], state['tx']))
+    (proc / 'pressure/memory').write_text('some avg10=1.50 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n')
+    group = cg / 'hera_hp_panel_1.slice'
+    if group.exists() or True:
+        group.mkdir(parents=True, exist_ok=True)
+        (group / 'cpu.stat').write_text(f"usage_usec {state['usec']}\nuser_usec 0\n")
+        (group / 'memory.current').write_text(str(64 * 1048576) + '\n')
+        (group / 'pids.current').write_text('5\n')
+
+
+def statvfs(_):
+    return Stat(1000, 1000 - state['disk'] * 10, 1000 - state['disk'] * 10, 100, 90)
+
+
+# Panel database with three sites: ready, ready container (no cgroup on disk), paused.
+panel = tmp / 'hera.db'
+db = sqlite3.connect(panel, isolation_level=None)
+db.executescript((LAB.parent / 'src/schema.sql').read_text())
+db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'cust','customer','-');
+INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',10,100);
+INSERT INTO subscriptions(uid,plan) VALUES(2,1);
+INSERT INTO sites(id,domain,owner,app,mode) VALUES(1,'one.test',2,'PHP','Native'),(2,'two.test',2,'PHP','Container'),(3,'three.test',2,'PHP','Native'),(4,'bad host',2,'PHP','Native');
+INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,100,256,1,32,'ready'),(2,100,256,1,32,'ready'),(3,100,256,1,32,'ready'),(4,100,256,1,32,'ready');
+INSERT INTO paused(site) VALUES(3);""")
+assert [s['id'] for s in monitor.load_sites(panel)] == [1, 2, 3], 'invalid domain is skipped'
+
+checked, up = [], {'one.test': 200, 'two.test': 200}
+def check(domain):
+    checked.append(domain)
+    return up[domain], 12.0
+
+host = monitor.Host(str(proc), str(cg), '/', statvfs, uid_of=lambda name: 1234)
+store = monitor.connect(str(tmp / 'metrics.db'))
+mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check)
+
+
+def latest(scope, metric):
+    row = store.execute('SELECT value FROM latest WHERE scope=? AND metric=?', (scope, metric)).fetchone()
+    return row and row[0]
+
+
+def alerts(open_only=True):
+    return store.execute('SELECT scope,kind,detail FROM alerts' + (' WHERE resolved IS NULL' if open_only else '')).fetchall()
+
+
+def step(now, **changes):
+    state.update(changes)
+    write_proc()
+    mon.tick(now)
+
+
+T0 = 1_800_000_000 - 1_800_000_000 % 3600
+step(T0)
+assert latest('server', 'cpu_pct') is None, 'a first reading has no rate'
+assert latest('site:1', 'cpu_pct') is None
+assert latest('server', 'mem_avail_pct') == 25.0 and latest('server', 'mem_psi') == 1.5
+assert latest('server', 'swap_used_pct') is None, 'no swap configured, nothing invented'
+assert latest('site:1', 'mem_mib') == 64 and latest('site:1', 'pids') == 5
+assert latest('site:2', 'mem_mib') is None, 'missing cgroup is missing data, not zero'
+assert latest('site:3', 'http_up') is None and sorted(checked) == ['one.test', 'two.test'], 'paused site is not checked'
+
+step(T0 + 10, busy=30, idle=70, rx=125000, tx=250000, usec=5_000_000)
+assert latest('server', 'cpu_pct') == 30.0
+assert abs(latest('server', 'net_rx_kbps') - 100.0) < 1e-6 and abs(latest('server', 'net_tx_kbps') - 200.0) < 1e-6
+assert abs(latest('site:1', 'cpu_pct') - 50.0) < 1e-6, 'half a core over 10 s'
+
+step(T0 + 20, busy=10, idle=10, usec=100, rx=0)    # counters went backwards: restart or new cgroup
+assert latest('server', 'cpu_pct') == 30.0 and latest('site:1', 'cpu_pct') == 50.0, 'reset gives no new rate'
+assert latest('server', 'net_rx_kbps') == 100.0
+
+# Disk alert: needs 60 consecutive samples over the limit, then merges repeats, then clears.
+now = T0 + 20
+for _ in range(59):
+    now += 10
+    step(now, disk=90)
+assert alerts() == [], 'fewer than ten minutes over the limit'
+now += 10
+step(now, disk=40)
+for _ in range(59):
+    now += 10
+    step(now, disk=90)
+assert alerts() == [], 'a dip resets the count'
+now += 10
+step(now, disk=90)
+assert [a[:2] for a in alerts()] == [('server', 'disk')] and '90%' in alerts()[0][2]
+for _ in range(30):
+    now += 10
+    step(now, disk=95)
+assert len(alerts(False)) == 1, 'repeats stay in one alert'
+for _ in range(5):
+    now += 10
+    step(now, disk=10)
+assert len(alerts()) == 1, 'needs several normal samples before it clears'
+now += 10
+step(now, disk=10)
+assert alerts() == [] and 'Kembali normal' in alerts(False)[0][2]
+
+# HTTP alert: three failed checks in a row; a paused site releases its alert.
+up['one.test'] = 502
+for count in range(1, 4):
+    now = (now // 60 + 1) * 60 + 1
+    step(now)
+    assert latest('site:1', 'http_up') == 0.0
+    assert bool(alerts()) == (count >= 3), count
+assert alerts()[0][:2] == ('site:1', 'http') and '502' in alerts()[0][2]
+db.execute('INSERT INTO paused(site) VALUES(1)')
+now = (now // 60 + 1) * 60 + 1
+step(now)
+assert alerts() == [], 'stopped on purpose, nothing to alert about'
+db.execute('DELETE FROM paused WHERE site=1')
+up['one.test'] = 200
+
+# Checks cannot hang the loop: an exception counts as a failed check.
+def broken(domain):
+    raise RuntimeError('boom')
+mon.check = broken
+now = (now // 60 + 1) * 60 + 1
+step(now)
+assert latest('site:2', 'http_up') == 0.0
+mon.check = check
+
+# History: minute rows with average and peak, hourly rows merged from them.
+rows = store.execute("SELECT ts,avg,peak,n FROM series WHERE res='m' AND scope='server' AND metric='disk_used_pct' ORDER BY ts").fetchall()
+assert rows and all(r[0] % 60 == 0 and r[3] <= 6 for r in rows)
+assert any(r[2] == 95 and r[1] <= 95 for r in rows), 'peak is kept next to the average'
+hours = store.execute("SELECT ts,n FROM series WHERE res='h' AND scope='server' AND metric='disk_used_pct'").fetchall()
+assert hours and all(h[0] % 3600 == 0 for h in hours)
+assert sum(h[1] for h in hours) == sum(r[3] for r in rows)
+
+# Retention and budget.
+mon.bucket = {}
+mon.flush(now + 2 * 86400)
+assert store.execute("SELECT count(*) FROM series WHERE res='m'").fetchone()[0] == 0, 'minute rows older than 24 h are dropped'
+assert store.execute("SELECT count(*) FROM series WHERE res='h'").fetchone()[0] > 0
+before = store.execute('SELECT count(*) FROM series').fetchone()[0]
+mon.budget = 1
+mon.bucket = {('server', 'cpu_pct'): [1.0, 1, 1.0]}
+mon.minute = now // 60
+mon.flush(now + 60)
+assert store.execute("SELECT value FROM meta WHERE key='history_paused'").fetchone()[0] == '1'
+assert store.execute('SELECT count(*) FROM series').fetchone()[0] <= before, 'no history written past the budget'
+step(now + 70)
+assert latest('server', 'mem_avail_pct') == 25.0, 'live values and alerts keep working'
+mon.budget = monitor.BUDGET
+mon.flush(now + 120)
+assert store.execute("SELECT value FROM meta WHERE key='history_paused'").fetchone()[0] == '0'
+assert store.execute("SELECT value FROM meta WHERE key='heartbeat'").fetchone()[0] == str(now + 70)
+
+# A restart keeps open alerts instead of opening a duplicate.
+mon.alerts.observe(now, 'server', 'disk', True, 'x', 1, 1)
+count = len(alerts())
+again = monitor.Monitor(store, host, str(panel), check=check)
+again.alerts.observe(now, 'server', 'disk', True, 'x', 1, 1)
+assert len(alerts()) == count == 1
+print('monitor OK')

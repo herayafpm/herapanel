@@ -10,6 +10,7 @@ import subprocess
 import urllib.request
 import urllib.error
 import ssl
+import cfdns
 from sitefiles import require
 
 config = Path('/etc/hera')
@@ -24,7 +25,7 @@ def profile(site):
     path = config/(site['linux_user']+'.json')
     if not path.exists():
         return {}
-    require(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
+    require(path.is_file() and not path.is_symlink() and path.stat().st_uid == cfdns.OWNER
             and not path.stat().st_mode & 0o022, 'Profil DNS harus dilindungi oleh root.')
     settings = json.loads(path.read_text())
     provider = settings.setdefault('provider', 'cloudflare')
@@ -41,7 +42,8 @@ def profile(site):
 def status(site):
     path=certificate(site)/'fullchain.pem'
     settings = profile(site)
-    dns = dict(dns=bool(settings),provider=settings.get('provider'),ipv4=settings.get('ipv4'))
+    dns = dict(dns=bool(settings),provider=settings.get('provider'),ipv4=settings.get('ipv4'),
+               zone=settings.get('zone_id'),proxied=bool(settings.get('proxied')))
     if not path.exists():
         return dict(**dns,tls='Belum aktif')
     meta=ssl._ssl._test_decode_cert(str(path))
@@ -61,7 +63,7 @@ def powerdns(site, settings, auth):
     port = settings.get('port',8081)
     require(type(port) is int and 1024 <= port <= 65535, 'Port PowerDNS tidak valid.')
     key = config/(site['linux_user']+'.key')
-    require(not key.is_symlink() and key.is_file() and key.stat().st_uid == 0
+    require(not key.is_symlink() and key.is_file() and key.stat().st_uid == cfdns.OWNER
             and not key.stat().st_mode & 0o077, 'Kunci PowerDNS harus root 0600.')
     endpoint = f'http://127.0.0.1:{port}/api/v1/servers/localhost/zones/{zone}'
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -119,35 +121,29 @@ def apply(site,kind,reload,auth):
         require(answers[0].rstrip('.')==domain and set(answers[2])=={ip},'Record A di resolver host belum cocok.')
         return dict(message='Alamat IPv4 cocok di resolver host. Delegasi belum diperiksa.')
     zone=settings['zone_id']
+    proxied=bool(settings.get('proxied',False))
     require(domain==settings['domain'] and re.fullmatch('[0-9a-f]{32}',zone)
             and ipaddress.ip_address(ip).is_global and not domain.endswith(('.example','.test','.localhost','.invalid')),
             'Domain atau IP publik tidak cocok.')
     creds=config/(name+'.ini')
-    require(not creds.stat().st_mode & 0o077 and creds.stat().st_uid==0,'Kredensial harus root 0600.')
-    parser=configparser.ConfigParser(interpolation=None)
-    parser.read_string('[cf]\n'+creds.read_text())
-    token=parser['cf']['dns_cloudflare_api_token']
+    require(cfdns.secure(creds),'Kredensial harus root 0600.')
+    token=cfdns.token_of(site)
     def api(method,route,payload=None):
-        request=urllib.request.Request('https://api.cloudflare.com/client/v4/zones/'+zone+'/dns_records'+route,
-                data=json.dumps(payload).encode() if payload else None,method=method,
-                headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
-        with urllib.request.build_opener(NoRedirect()).open(request,timeout=20) as r:
-            result=json.load(r)
-        require(result['success'],'Cloudflare menolak permintaan.')
-        return result['result']
+        return cfdns.call(token,method,'/zones/'+zone+'/dns_records'+route,payload)['result']
+    def right(r):
+        return r['type']=='A' and r['content']==ip and bool(r['proxied'])==proxied
     records=api('GET','?name='+domain)
     web=[r for r in records if r['type'] in ('A','AAAA','CNAME')]
-    require(all(r['type']=='A' and r['content']==ip and not r['proxied'] for r in web),
-            'Record lain sudah ada. Tidak ditimpa.')
+    require(all(right(r) for r in web),'Record lain sudah ada. Tidak ditimpa.')
     if kind=='dns':
         if not web:
             auth()
-            api('POST','',dict(type='A',name=domain,content=ip,ttl=300,proxied=False))
+            api('POST','',dict(type='A',name=domain,content=ip,ttl=300,proxied=proxied,comment=cfdns.tag(site)))
             saved = api('GET','?name='+domain)
-            require(any(r['type']=='A' and r['content']==ip and not r['proxied'] for r in saved),
-                    'Record A belum terkonfirmasi di Cloudflare.')
+            require(any(right(r) for r in saved),'Record A belum terkonfirmasi di Cloudflare.')
         return dict(message='Record A Cloudflare tersimpan. Tunggu propagasi DNS.')
-    require(web and ip in socket.gethostbyname_ex(domain)[2],'Record A belum terverifikasi.')
+    # Behind the Cloudflare proxy the public answer is Cloudflare's address, so the record in the API is the check.
+    require(web and (proxied or ip in socket.gethostbyname_ex(domain)[2]),'Record A belum terverifikasi.')
     subprocess.run(['certbot','certonly','--non-interactive','--agree-tos','--email',settings['email'],
                     '--cert-name',name,'--dns-cloudflare','--dns-cloudflare-credentials',creds,
                     '--dns-cloudflare-propagation-seconds','60','-d',domain,'--keep-until-expiring'],

@@ -9,12 +9,20 @@ import traceback
 from http.client import HTTPConnection
 from pathlib import Path
 
+import siteid
 import siteops
+import stagingauth
+import webhook
 import apps
 import database
+import dbmove
 import downloads
 import isolation as linux
+import modules
 import siterestore
+import sitepurge
+import installretry
+import bootcheck
 import web
 from verify import as_user, output
 from workpool import Pool, RouteTable
@@ -23,9 +31,12 @@ dbpath = os.path.join(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data'), '
 state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
-query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked) AS stopped
+query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped,
+(stg.site IS NOT NULL) AS staging,
+s.owner AS owner,coalesce(dm.actual,'Shared') AS dbmode,dm.ram AS dbram,dm.leftover AS dbleft
 FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
-LEFT JOIN paused p ON p.site=s.id"""
+LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id LEFT JOIN stagings stg ON stg.site=s.id
+LEFT JOIN dbmodes dm ON dm.owner=s.owner"""
 run = linux.run
 
 
@@ -43,9 +54,17 @@ def descriptor(row):
         if type(row[key]) is not int or not low <= row[key] <= high:
             raise ValueError('Invalid quota')
     name = f'hp_panel_{sid}'
-    return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'],
+    owner, mode = row['owner'], row['dbmode']
+    leftover = database.sock_for(row['dbleft'], owner) if row['dbleft'] else None
+    return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'], staging=bool(row['staging']),
+                dbowner=owner, dbsock=database.sock_for(mode, owner), dbram=row['dbram'] if mode=='Dedicated' else None,
+                dbleft=leftover if row['dbleft']=='Shared' else None,
                 backend='systemd' if row['mode']=='Native' else 'podman-rootless',
                 socket=f'/run/hera/{name}/php.sock', volume=f'/srv/hera/sites/{name}')
+
+
+def marker_matches(marker, site):
+    return siteid.same(json.loads(marker.read_text()), site)
 
 
 def volume(site, size, uid, gid):
@@ -89,12 +108,14 @@ def setup(site,row):
     volume(site,row['disk'],uid,gid)
     web.sockets([site],name)
     marker = state/(name+'.json')
+    if site['dbram']:
+        database.ensure_dedicated(site['dbowner'],site['dbram'])
     if not marker.exists():
-        database.grant_sites([name])
+        database.grant_sites([name],site['dbsock'])
         if site['app']!='PHP':
-            apps.install(name,site['app'],site['domain'])
-        marker.write_text(json.dumps(site))
-    if json.loads(marker.read_text())!=site:
+            apps.install(name,site['app'],site['domain'],site['dbsock'])
+        marker.write_text(json.dumps(siteid.identity(site)))
+    if not marker_matches(marker,site):
         raise RuntimeError('Identity mismatch')
     version = state/(name+'.v1')
     if not version.exists():
@@ -161,6 +182,7 @@ def site_name(site_id):
 
 
 def routes(db,extra=None,token=None):
+    stagingauth.sync(db)
     def active():
         sites = [descriptor(r) for r in db.execute(query) if r['state']=='ready' and not r['stopped']]
         return [site for site in sites if not siterestore.maintenance(site['linux_user'])]
@@ -188,6 +210,8 @@ def probe(site,token=None):
             headers = {'Host':site['domain']+':18788'}
             if token:
                 headers['X-Hera-Restore'] = token
+            if site.get('staging'):
+                headers['X-Hera-Probe'] = stagingauth.probe_key()
             conn.request('GET','/',headers=headers)
             res = conn.getresponse()
             body = res.read(1)
@@ -224,9 +248,10 @@ def reconcile(db,row):
         routes(db,site)
         probe(site)
         update('ready','HTTP lokal · 127.0.0.1:18788')
+        installretry.clear(db,row['site'])
     except Exception:
         traceback.print_exc()
-        update('failed','Periksa jurnal hera-agent dan coba lagi.')
+        update('failed',installretry.record_failure(db,*key))
         routes(db)
         stop(site)
 
@@ -236,6 +261,34 @@ def reconcile_task(db,site_id):
     row = db.execute(query+' WHERE d.site=?',(site_id,)).fetchone()
     if row and needs_reconcile(row) and not siterestore.maintenance(site_name(site_id)):
         reconcile(db,row)
+
+
+def purge_task(db,site_id):
+    """Remove a site whose deletion is due. Resumes after an interruption; never undoes a cancelled request."""
+    claimed = db.execute("UPDATE deletions SET phase='purging',message='' WHERE site=? AND phase IN ('waiting','purging') AND due<=unixepoch()",
+                         (site_id,)).rowcount
+    row = db.execute(query+' WHERE d.site=?',(site_id,)).fetchone() if claimed else None
+    if row is None:
+        return
+    try:
+        site = descriptor(row)
+        routes(db)
+        snapshot = sitepurge.purge(site,stop)
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            for sql in ('DELETE FROM operations WHERE site=?1','DELETE FROM deletions WHERE site=?1',
+                        'DELETE FROM deployments WHERE site=?1','DELETE FROM sites WHERE id=?1'):
+                db.execute(sql,(site_id,))
+            db.execute('COMMIT')
+        except BaseException:
+            db.execute('ROLLBACK')
+            raise
+        print(f'site purged site={site_id} final_snapshot={snapshot}')
+    except Exception as error:
+        traceback.print_exc()
+        step = getattr(error,'step','data situs')
+        db.execute("UPDATE deletions SET phase='failed',message=? WHERE site=?",
+                   (f'Pembersihan gagal pada langkah: {step}. Backup akhir yang sudah dibuat tetap tersimpan. Admin dapat mengulang.',site_id))
 
 
 def needs_reconcile(row):
@@ -257,8 +310,25 @@ def operation_task(db,job):
     siteops.execute(db,job,query,descriptor,reload,restore)
 
 
+def dbmove_task(db,owner):
+    """Move the account's databases to the other instance, or discard the old copy. The loop already set 'running'."""
+    row = db.execute('SELECT * FROM dbmodes WHERE owner=?',(owner,)).fetchone()
+    if row['discard']:
+        dbmove.discard(db,owner,query,descriptor)
+    else:
+        dbmove.move(db,owner,query,descriptor,stop,lambda: routes(db))
+
+
 def backup_task(db,site):
     siteops.run_scheduled(site)
+
+
+def webhook_task(db,pending,site):
+    def reload(site):
+        routes(db)
+        time.sleep(.5)
+        probe(site)
+    webhook.run(db,pending,site,query,reload)
 
 
 def main():
@@ -285,7 +355,11 @@ def main():
     pool.site = None
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
+    webhook.interrupted(db)
+    dbmove.recover(db,query,descriptor)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
+    booted, probe_at, give_up = False, 0, time.time() + 180
+    catalog, refreshed = modules.load_catalog(), 0
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
     # restore or install for one customer no longer blocks the others.
     while True:
@@ -295,6 +369,20 @@ def main():
                 heavy = None if row['stopped'] else 'provision'
                 if pool.can(name,heavy):
                     pool.submit(name,heavy,reconcile_task,row['site'],done=release_routes)
+        installretry.requeue(db)
+        if db.execute("SELECT EXISTS(SELECT 1 FROM stagings WHERE password IS NOT NULL)").fetchone()[0]:
+            routes(db)    # a new or rotated staging password: write its htpasswd and reload the routes
+        if not booted and time.time() >= probe_at:
+            probe_at = time.time() + 5
+            if bootcheck.settled() or time.time() >= give_up:
+                booted = True
+                check = lambda site: bootcheck.drift(site, lambda name: as_user(name, linux.account(name)[0]))
+                for site_id, reason in bootcheck.recover(db, query, descriptor, check, siterestore.maintenance):
+                    print(f'boot recovery site={site_id} reason={reason}')
+        for gone in db.execute("SELECT site FROM deletions WHERE phase IN ('waiting','purging') AND due<=unixepoch()").fetchall():
+            name = site_name(gone['site'])
+            if not siterestore.maintenance(name) and pool.can(name,'heavy'):
+                pool.submit(name,'heavy',purge_task,gone['site'],done=release_routes)
         job = siteops.claim(db, lambda j: pool.can(site_name(j['site']),lane(j['kind'])))
         while job:
             pool.submit(site_name(job['site']),lane(job['kind']),operation_task,job,done=release_routes)
@@ -303,6 +391,23 @@ def main():
         site = siteops.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if site:
             pool.submit(site['linux_user'],'heavy',backup_task,site,done=release_routes)
+        for pending in db.execute("SELECT owner FROM dbmodes WHERE state='idle' AND (wanted<>actual OR discard=1)").fetchall():
+            names = [site_name(r['id']) for r in db.execute('SELECT id FROM sites WHERE owner=?',(pending['owner'],))]
+            key = f"dbmove_{pending['owner']}"
+            if (not any(siterestore.maintenance(n) for n in names) and pool.can(key,'heavy',also=names)
+                    and db.execute("UPDATE dbmodes SET state='running' WHERE owner=? AND state='idle'",(pending['owner'],)).rowcount):
+                pool.submit(key,'heavy',dbmove_task,pending['owner'],done=release_routes,also=names)
+        wanted = webhook.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
+        if wanted and webhook.claim(db,wanted[0]):
+            pool.submit(wanted[1]['linux_user'],'heavy',webhook_task,wanted[0],wanted[1],done=release_routes)
+        try:    # Module Manager: planning and status only, the server is never changed from here
+            module_state = modules.load_state()
+            modules.process(db,catalog,module_state,lambda: modules.usage_from_db(db))
+            if time.time()-refreshed >= 30:
+                refreshed = time.time()
+                modules.refresh(db,catalog,module_state)
+        except Exception:
+            traceback.print_exc()
         time.sleep(.2)
 
 

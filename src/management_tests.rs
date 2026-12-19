@@ -233,3 +233,230 @@ fn mail_domains_follow_customers() {
         .unwrap();
     assert_eq!(owner, 6);
 }
+
+fn collector(path: &std::path::Path, now: i64) {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE series(res TEXT,ts INTEGER,scope TEXT,metric TEXT,avg REAL,peak REAL,n INTEGER);
+         CREATE TABLE latest(scope TEXT,metric TEXT,ts INTEGER,value REAL);
+         CREATE TABLE alerts(id INTEGER PRIMARY KEY,scope TEXT,kind TEXT,opened INTEGER,updated INTEGER,resolved INTEGER,detail TEXT);
+         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);",
+    )
+    .unwrap();
+    db.execute("INSERT INTO meta VALUES('heartbeat',?)", [now.to_string()])
+        .unwrap();
+    for (scope, metric, ts, value) in [
+        ("server", "disk_used_pct", now, 70.0),
+        ("site:1", "cpu_pct", now, 20.0),
+        ("site:1", "mem_mib", now, 100.0),
+        ("site:1", "http_up", now - 100, 1.0),
+        ("site:2", "cpu_pct", now, 50.0),
+        ("site:2", "mem_mib", now - 600, 300.0),
+    ] {
+        db.execute(
+            "INSERT INTO latest VALUES(?,?,?,?)",
+            params![scope, metric, ts, value],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO series VALUES('m',?,?,?,?,?,1)",
+            params![now - 60, scope, metric, value, value + 5.0],
+        )
+        .unwrap();
+    }
+    for (scope, kind) in [("server", "disk"), ("site:1", "http"), ("site:2", "http")] {
+        db.execute(
+            "INSERT INTO alerts(scope,kind,opened,updated,detail) VALUES(?,?,?,?,'x')",
+            params![scope, kind, now - 5, now],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn monitoring_respects_roles_and_marks_stale_data() {
+    let now = 1_800_000_000;
+    let dir = std::env::temp_dir().join(format!("hera-monitor-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("metrics.db");
+    let _ = std::fs::remove_file(&path);
+    collector(&path, now);
+    let db = fixture();
+    let guard = db.lock().unwrap();
+    guard
+        .0
+        .execute_batch("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,100,256,1,32,'ready'),(2,100,256,1,32,'ready');")
+        .unwrap();
+    let view = |user, scope: Option<&str>, range: Option<&str>, at| {
+        monitor::snapshot_for_test(&guard.0, user, scope, range, &path, at)
+    };
+
+    let admin = view(1, None, None, now).unwrap();
+    assert_eq!(admin["collector"]["state"], "ok");
+    assert_eq!(admin["sites"].as_array().unwrap().len(), 2);
+    assert_eq!(admin["server"]["disk_used_pct"]["v"], 70.0);
+    assert_eq!(admin["alerts"].as_array().unwrap().len(), 3);
+    // A value older than three intervals is stale and is not counted in the totals.
+    assert_eq!(admin["sites"][0]["metrics"]["http_up"]["stale"], false);
+    assert_eq!(admin["sites"][1]["metrics"]["mem_mib"]["stale"], true);
+    assert_eq!(admin["totals"], json!({"cpu_pct": 70.0, "mem_mib": 100.0}));
+
+    // Resellers and customers see only their own site and never the server, even by asking for it.
+    for (user, own, other) in [(2, 1, 2), (4, 1, 2), (3, 2, 1), (5, 2, 1)] {
+        let mine = view(user, None, None, now).unwrap();
+        assert!(mine["server"].is_null());
+        assert_eq!(mine["sites"].as_array().unwrap().len(), 1);
+        assert_eq!(mine["sites"][0]["id"], own);
+        let alerts = mine["alerts"].as_array().unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["scope"], format!("site:{own}"));
+        assert_eq!(view(user, Some("server"), None, now).unwrap_err(), DENY);
+        assert_eq!(
+            view(user, Some(&format!("site:{other}")), None, now).unwrap_err(),
+            DENY
+        );
+        let own_scope = format!("site:{own}");
+        let history = view(user, Some(&own_scope), Some("day"), now).unwrap();
+        assert_eq!(
+            history["series"]["metrics"]["cpu_pct"][0][1],
+            if own == 1 { 20.0 } else { 50.0 }
+        );
+    }
+    assert_eq!(view(1, Some("site:999"), None, now).unwrap_err(), DENY);
+    assert_eq!(
+        view(1, Some("server"), Some("year"), now).unwrap_err(),
+        INVALID
+    );
+    assert!(
+        view(1, Some("server"), Some("month"), now).unwrap()["series"]["metrics"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // The collector stopped: the last time is kept and nothing is shown as current.
+    let later = view(1, None, None, now + 600).unwrap();
+    assert_eq!(later["collector"]["state"], "stale");
+    assert_eq!(later["collector"]["last"], now);
+    assert_eq!(later["server"]["disk_used_pct"]["stale"], true);
+    assert_eq!(later["totals"], json!({"cpu_pct": 0.0, "mem_mib": 0.0}));
+
+    // No collector database at all is reported as missing, not as healthy.
+    let gone = view(1, None, None, now).map(|_| ()).and_then(|_| {
+        monitor::snapshot_for_test(&guard.0, 1, None, None, &dir.join("absent.db"), now).map(|v| {
+            assert_eq!(v["collector"]["state"], "missing");
+        })
+    });
+    gone.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn delete_site(id: i64, domain: &str, password: &str, now: bool) -> Change {
+    Change::Delete {
+        kind: "site".into(),
+        id,
+        confirm: Some(domain.into()),
+        password: Some(password.into()),
+        now: Some(now),
+    }
+}
+
+fn deletion(db: &Db, site: i64) -> Option<(String, i64)> {
+    let guard = db.lock().unwrap();
+    guard
+        .0
+        .query_row(
+            "SELECT phase,due-unixepoch() FROM deletions WHERE site=?",
+            [site],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap()
+}
+
+#[test]
+fn deleting_a_site_waits_and_needs_confirmation() {
+    const PASSWORD: &str = "correct horse battery";
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let db = fixture();
+        {
+            let guard = db.lock().unwrap();
+            let digest = Argon2::default()
+                .hash_password(PASSWORD.as_bytes(), &SaltString::generate(&mut OsRng))
+                .unwrap()
+                .to_string();
+            guard.0.execute("UPDATE users SET digest=?", [digest]).unwrap();
+            guard
+                .0
+                .execute_batch("INSERT INTO sites VALUES (3,'spare.test',4,'PHP','Container');
+                    INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES (1,100,256,1,32,'ready'),(2,100,256,1,32,'ready');")
+                .unwrap();
+        }
+        let manage_as = |user: i64, change: Change| {
+            let db = db.clone();
+            async move { manage(State(db), session(user), Json(change)).await }
+        };
+        // A site that was never deployed has nothing to clean up, but still needs the same confirmation.
+        assert_eq!(
+            manage_as(4, delete_site(3, "spare.test", "wrong password!", false))
+                .await
+                .unwrap_err()
+                .0,
+            Code::FORBIDDEN
+        );
+        assert_eq!(
+            manage_as(4, delete_site(3, "other.test", PASSWORD, false))
+                .await
+                .unwrap_err()
+                .0,
+            Code::FORBIDDEN
+        );
+        let plain = Change::Delete { kind: "site".into(), id: 3, confirm: None, password: None, now: None };
+        assert_eq!(manage_as(4, plain).await.unwrap_err().0, Code::FORBIDDEN);
+        let _ = manage_as(4, delete_site(3, "spare.test", PASSWORD, false)).await.unwrap();
+        assert!(deletion(&db, 3).is_none());
+
+        // Another reseller's customer cannot touch the site; the owner can ask.
+        assert_eq!(manage_as(3, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err(), DENY);
+        assert_eq!(manage_as(5, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err(), DENY);
+        assert_eq!(
+            manage_as(4, delete_site(1, "one.test", "wrong password!", false)).await.unwrap_err().0,
+            Code::FORBIDDEN
+        );
+        assert!(deletion(&db, 1).is_none(), "nothing is scheduled without the confirmation");
+        let view = manage_as(4, delete_site(1, "one.test", PASSWORD, false)).await.unwrap();
+        let (phase, left) = deletion(&db, 1).unwrap();
+        assert_eq!(phase, "waiting");
+        assert!((7 * 86400 - 5..=7 * 86400).contains(&left), "{left}");
+        assert_eq!(view["sites"][0]["deletePhase"], "waiting");
+        assert!(view["sites"][0]["deleteDue"].as_i64().unwrap() > 0);
+        assert_eq!(
+            manage_as(4, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err().0,
+            Code::CONFLICT
+        );
+
+        // Skipping the wait is for admins only. Customers and resellers keep the safety net.
+        assert_eq!(manage_as(4, delete_site(1, "one.test", PASSWORD, true)).await.unwrap_err(), DENY);
+        assert_eq!(manage_as(2, delete_site(1, "one.test", PASSWORD, true)).await.unwrap_err(), DENY);
+        let _ = manage_as(1, delete_site(1, "one.test", PASSWORD, true)).await.unwrap();
+        assert!(deletion(&db, 1).unwrap().1 <= 0, "admin shortened the wait");
+
+        // Cancelling is possible only before cleanup starts, and only within one's own scope.
+        manage_as(2, delete_site(2, "two.test", PASSWORD, false)).await.unwrap_err();
+        let _ = manage_as(5, delete_site(2, "two.test", PASSWORD, false)).await.unwrap();
+        assert_eq!(manage_as(4, Change::CancelDelete { id: 2 }).await.unwrap_err(), DENY);
+        let _ = manage_as(5, Change::CancelDelete { id: 2 }).await.unwrap();
+        assert!(deletion(&db, 2).is_none());
+        assert_eq!(manage_as(5, Change::CancelDelete { id: 2 }).await.unwrap_err().0, Code::CONFLICT);
+        db.lock().unwrap().0.execute("UPDATE deletions SET phase='purging' WHERE site=1", []).unwrap();
+        assert_eq!(manage_as(4, Change::CancelDelete { id: 1 }).await.unwrap_err().0, Code::CONFLICT);
+        assert_eq!(deletion(&db, 1).unwrap().0, "purging", "cleanup in progress cannot be cancelled");
+
+        // A failed cleanup is retried by an admin only.
+        db.lock().unwrap().0.execute("UPDATE deletions SET phase='failed' WHERE site=1", []).unwrap();
+        assert_eq!(manage_as(4, Change::RetryDelete { id: 1 }).await.unwrap_err(), DENY);
+        let _ = manage_as(1, Change::RetryDelete { id: 1 }).await.unwrap();
+        assert_eq!(deletion(&db, 1).unwrap().0, "waiting");
+        assert_eq!(manage_as(1, Change::RetryDelete { id: 1 }).await.unwrap_err().0, Code::CONFLICT);
+    })
+}

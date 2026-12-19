@@ -6,6 +6,7 @@ Group=hera-panel
 Environment=HERA_PROVISION=1
 Environment=HERA_DATA=/var/lib/hera-panel/data
 Environment=HERA_BIND=127.0.0.1:8787
+Environment=HERA_METRICS=/var/lib/hera-monitor/metrics.db
 WorkingDirectory=/var/lib/hera-panel
 ExecStart=/opt/hera/hera serve
 NoNewPrivileges=yes

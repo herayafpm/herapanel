@@ -1,0 +1,38 @@
+export type Metric = { v: number; ts: number; stale: boolean };
+export type Metrics = Record<string, Metric>;
+export type SiteStatus = { id: number; domain: string; state: string; stopped: number; cpu: number; ram: number; tasks: number; metrics: Metrics };
+export type AlertRow = { scope: string; domain: string | null; kind: string; opened: number; updated: number; resolved: number | null; detail: string };
+export type Point = [number, number, number];
+export type MonitorReply = {
+  now: number;
+  collector: { state: "ok" | "stale" | "missing"; last: number | null; historyPaused?: boolean };
+  server: Metrics | null;
+  sites: SiteStatus[];
+  totals: { cpu_pct: number; mem_mib: number } | null;
+  alerts: AlertRow[];
+  series?: { range: "day" | "month"; since: number | null; metrics: Record<string, Point[]> };
+};
+
+
+/** Status in words and a symbol, never colour alone. */
+export function siteStatus(site: SiteStatus, alerts: AlertRow[], collector: MonitorReply["collector"]) {
+  if (site.stopped) return "⏸ Dihentikan";
+  if (site.state !== "ready") return "… Belum siap";
+  if (alerts.some((a) => a.scope === `site:${site.id}` && a.resolved === null)) return "⚠ Peringatan";
+  const live = Object.values(site.metrics);
+  if (collector.state !== "ok" || (live.length > 0 && live.some((m) => m.stale))) return "◌ Kedaluwarsa";
+  if (live.length === 0) return "? Belum tersedia";
+  return "✓ Sehat";
+}
+
+/** Break the line where samples are missing: a gap is not zero. */
+export function segments(points: Point[], gap: number): Point[][] {
+  const out: Point[][] = [];
+  for (const point of points) {
+    const last = out[out.length - 1];
+    if (last && point[0] - last[last.length - 1][0] <= gap) last.push(point);
+    else out.push([point]);
+  }
+  return out;
+}
+

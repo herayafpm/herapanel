@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 import pwd
 
+from hera_bind import HOST, PORT
+
 credentials = dict(line.split() for line in Path('/root/hera-panel-login').read_text().splitlines())
 
 
 def api(path, cookie='', body=None, status=200):
-    conn = HTTPConnection('127.0.0.1',8787, timeout=10)
+    conn = HTTPConnection(HOST, PORT, timeout=10)
     conn.request('POST' if body is not None else 'GET', '/api/'+path, json.dumps(body) if body is not None else None,
                  {'Content-Type':'application/json','X-Hera':'1','Cookie':cookie})
     res = conn.getresponse()

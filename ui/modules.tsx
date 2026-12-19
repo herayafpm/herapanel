@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState } from "react";
+import { t, stamp } from "./i18n";
+
+type Info = {
+  id: string; name: string; group: string; description: string; required: boolean; requires: string[]; available: boolean;
+  availability: string; disk_mb: number; manual: string; installed: boolean; enabled: boolean; healthy: boolean; detail: string;
+};
+type Step = { module: string; action: "install" | "enable" | "disable"; reason: string };
+type Plan = {
+  ok: boolean; blocked: { module: string; reason: string }[]; steps: Step[]; packages: string[]; manual: string[];
+  disk_mb: number; ports: number[]; command: string; error?: string;
+};
+type View = {
+  modules: Info[];
+  collector: { state: "ok" | "stale" | "missing"; updated: number };
+  plan: { id: number; state: "queued" | "done" | "error"; result: Plan } | null;
+};
+
+async function call(body: object): Promise<View> {
+  const r = await fetch("/api/modules", {
+    method: "POST",
+    headers: { "X-Hera": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw Error((await r.text()) || t("Sesi atau akses tidak tersedia."));
+  return r.json();
+}
+
+const profiles: [string, string][] = [["", "Tanpa profil"], ["minimal", "Minimal"], ["web", "Web Hosting"], ["full", "Full Hosting"]];
+const actions = { install: "Pasang", enable: "Aktifkan", disable: "Nonaktifkan" } as const;
+
+function status(m: Info) {
+  if (!m.installed) return t("Belum terpasang");
+  if (!m.enabled) return t("Terpasang, nonaktif");
+  return m.healthy ? t("Aktif dan sehat") : t("Aktif, tidak sehat");
+}
+
+/** Why a step is in the plan. The agent writes "profil X" or "dependensi X"; anything else is a fixed message. */
+function why(reason: string) {
+  const [, kind, name] = /^(profil|dependensi) (.+)$/.exec(reason) ?? [];
+  if (kind === "profil") return t("profil {name}", { name });
+  if (kind === "dependensi") return t("dependensi {name}", { name });
+  return t(reason);
+}
+
+/** Admin-only. Plans module changes; applying them is a command the admin runs on the server. */
+export function Modules({ close }: { close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [view, setView] = useState<View>();
+  const [profile, setProfile] = useState("");
+  const [add, setAdd] = useState<string[]>([]);
+  const [remove, setRemove] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  useEffect(() => {
+    const load = () => call({ action: "get" }).then((v) => { setView(v); setError(""); }, (e: Error) => setError(e.message));
+    void load();
+    const timer = setInterval(() => void load(), 3000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const toggle = (list: string[], set: (v: string[]) => void, id: string) =>
+    set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const waiting = view?.plan?.state === "queued";
+  const empty = !profile && !add.length && !remove.length;
+  const name = (id: string) => view?.modules.find((m) => m.id === id)?.name ?? id;
+
+  async function ask() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setView(await call({ action: "plan", profile: profile || undefined, add, remove }));
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const groups = [...new Set(view?.modules.map((m) => m.group))];
+  const plan = view?.plan?.state === "done" ? view.plan.result : undefined;
+  return (
+    <dialog ref={dialog} className="ops" onCancel={(event) => { event.preventDefault(); close(); }}>
+      <div className="row between">
+        <h2>{t("Module Manager")}</h2>
+        <button onClick={close}>{t("Tutup")}</button>
+      </div>
+      {error && <p role="alert">{t(error)}</p>}
+      {!view && !error && <p role="status">{t("Memuat…")}</p>}
+      {view?.collector.state === "missing" && <p role="status">{t("Agen belum melaporkan modul. Pastikan agen berjalan.")}</p>}
+      {view?.collector.state === "stale" && <p role="alert">{t("Laporan modul terakhir sudah lama: {time}.", { time: stamp(view.collector.updated * 1000) })}</p>}
+      {view && (
+        <>
+          <p>
+            <label>
+              {t("Profil")}{" "}
+              <select value={profile} onChange={(e) => setProfile(e.target.value)}>
+                {profiles.map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+              </select>
+            </label>
+          </p>
+          {groups.map((group) => (
+            <fieldset key={group}>
+              <legend>{t(group)}</legend>
+              {view.modules.filter((m) => m.group === group).map((m) => (
+                <div key={m.id} style={{ padding: "4px 0" }}>
+                  <b>{m.name}</b> · <span>{status(m)}</span>
+                  {m.installed && !m.healthy && m.detail && <small> ({m.detail})</small>}
+                  <br />
+                  <small>{t(m.description)}</small>
+                  {!m.available && <small> · {t(m.availability)}</small>}
+                  {m.manual && !m.installed && <small> · {t(m.manual)}</small>}
+                  <br />
+                  {!m.installed || !m.enabled ? (
+                    <label>
+                      <input type="checkbox" disabled={!m.available || waiting} checked={add.includes(m.id)} onChange={() => toggle(add, setAdd, m.id)} />{" "}
+                      {m.installed ? t("Aktifkan") : t("Pasang")}
+                    </label>
+                  ) : (
+                    <label>
+                      <input type="checkbox" disabled={m.required || waiting} checked={remove.includes(m.id)} onChange={() => toggle(remove, setRemove, m.id)} />{" "}
+                      {m.required ? t("Wajib") : t("Nonaktifkan")}
+                    </label>
+                  )}
+                </div>
+              ))}
+            </fieldset>
+          ))}
+          <p>
+            <button disabled={busy || waiting || empty} onClick={() => void ask()}>{t("Rencanakan")}</button>
+            {waiting && <> <span role="status">{t("Menunggu agen menyusun rencana…")}</span></>}
+          </p>
+          {view.plan?.state === "error" && <p role="alert">{t(view.plan.result.error ?? "Permintaan tidak valid.")}</p>}
+          {plan && (
+            <section aria-label={t("Rencana")}>
+              <h3>{t("Rencana")}</h3>
+              {plan.steps.length === 0 && plan.ok && <p>{t("Tidak ada perubahan.")}</p>}
+              <ol>
+                {plan.steps.map((s) => (
+                  <li key={s.module + s.action}>{t(actions[s.action])} <b>{name(s.module)}</b> <small>({why(s.reason)})</small></li>
+                ))}
+              </ol>
+              {plan.blocked.length > 0 && (
+                <div role="alert">
+                  <b>{t("Ditahan:")}</b>
+                  <ul>{plan.blocked.map((b, i) => <li key={i}>{name(b.module)}: {t(b.reason)}</li>)}</ul>
+                </div>
+              )}
+              {plan.manual.length > 0 && <p>{t("Perlu langkah manual lebih dulu:")} {plan.manual.map(name).join(", ")}</p>}
+              {plan.packages.length > 0 && <p>{t("Paket:")} {plan.packages.join(", ")}</p>}
+              {plan.disk_mb > 0 && <p>{t("Perkiraan disk:")} {plan.disk_mb} {t("MiB")}</p>}
+              {plan.ports.length > 0 && <p>{t("Port:")} {plan.ports.join(", ")}</p>}
+              {plan.ok && plan.command && (
+                <>
+                  <p>{t("Dashboard tidak mengubah server. Setelah meninjau, jalankan di server:")}</p>
+                  <pre style={{ whiteSpace: "pre-wrap" }}><code>{plan.command}</code></pre>
+                </>
+              )}
+            </section>
+          )}
+        </>
+      )}
+    </dialog>
+  );
+}

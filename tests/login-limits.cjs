@@ -1,11 +1,11 @@
-// Per-account login throttling, session renewal on actions. Needs port 8787 free and a built binary.
+// Per-account login throttling, session renewal on actions. Needs the HERA_BIND port (default 8787) free and a built binary.
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs"),
   path = require("node:path"),
   assert = require("node:assert/strict");
 const cwd = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "hera-limit-"));
 const exe = path.resolve("target/debug/hera" + (process.platform === "win32" ? ".exe" : ""));
-const url = "http://127.0.0.1:8787";
+const url = require("./bind.cjs").origin;
 (async () => {
   const demo = execFileSync(exe, ["init-demo"], { cwd, encoding: "utf8" });
   const pw = Object.fromEntries(demo.trim().split(/\r?\n/).map((l) => l.split(" ")));

@@ -1,3 +1,8 @@
+pub mod dedicated;
+pub mod hooks;
+pub mod modules;
+pub mod monitor;
+pub mod staging;
 use crate::web::{token, Db};
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
@@ -428,8 +433,8 @@ async fn mail_broker(request: Value) -> Result<Json<Value>> {
     Ok(Json(value))
 }
 fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
-    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk)
- FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id
+    let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'deleteDue',dl.due,'deletePhase',dl.phase,'deleteMessage',dl.message,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk,'stagingOf',st.production)
+ FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN stagings st ON st.site=s.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id LEFT JOIN deletions dl ON dl.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",a)?;
     let mail = linux_enabled()
         && (a.role == "admin"
@@ -441,12 +446,12 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
                         |r| r.get::<_, bool>(0),
                     )
                     .map_err(|_| ERR)?);
-    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked)
- FROM members m WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
+    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked,'dbMode',coalesce(dm.actual,'Shared'),'dbWanted',coalesce(dm.wanted,'Shared'),'dbState',coalesce(dm.state,'idle'),'dbMessage',coalesce(dm.message,''),'dbRam',dm.ram,'dbLeftover',dm.leftover)
+ FROM members m LEFT JOIN dbmodes dm ON dm.owner=m.id WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"mail":mail,"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"mail":mail,"webmail":crate::web::webmail_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
@@ -500,8 +505,23 @@ pub enum Change {
     Delete {
         kind: String,
         id: i64,
+        /// Sites only: the domain typed again.
+        confirm: Option<String>,
+        /// Sites only: checked against the actor's password before the request reaches `apply`.
+        password: Option<String>,
+        /// Sites only, admin: skip the waiting period (the final backup still runs).
+        now: Option<bool>,
+    },
+    CancelDelete {
+        id: i64,
+    },
+    RetryDelete {
+        id: i64,
     },
 }
+
+/// Days a deployed site waits, stopped, before the agent removes its data.
+const DELETE_WAIT_DAYS: i64 = 7;
 fn allowed(b: bool) -> Result<()> {
     if b {
         Ok(())
@@ -525,7 +545,13 @@ fn domain_ok(domain: &str) -> bool {
             .bytes()
             .any(|b| b.is_ascii_alphabetic())
 }
-fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Result<()> {
+fn apply(
+    db: &Connection,
+    a: &Actor,
+    c: Change,
+    digest: Option<String>,
+    reauthed: bool,
+) -> Result<()> {
     let admin = a.role == "admin";
     let staff = admin || a.role == "reseller";
     let check = |sql: &str, id: i64| -> Result<()> {
@@ -690,7 +716,7 @@ fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Resul
             tasks,
         } => {
             allowed(admin && linux_enabled())?;
-            check("SELECT 1 FROM sites s JOIN members m ON s.owner=m.id WHERE s.id=?1 AND m.blocked=0 AND ?3 AND ?2>0 AND NOT EXISTS (SELECT 1 FROM paused WHERE site=s.id)",id)?;
+            check("SELECT 1 FROM sites s JOIN members m ON s.owner=m.id WHERE s.id=?1 AND m.blocked=0 AND ?3 AND ?2>0 AND NOT EXISTS (SELECT 1 FROM paused WHERE site=s.id) AND NOT EXISTS (SELECT 1 FROM deletions WHERE site=s.id)",id)?;
             if !(10..=200).contains(&cpu)
                 || !(256..=2048).contains(&ram)
                 || !(1..=10).contains(&disk)
@@ -722,7 +748,13 @@ fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Resul
             )
             .map_err(conflict)?;
         }
-        Change::Delete { kind, id } => {
+        Change::Delete {
+            kind,
+            id,
+            confirm,
+            now,
+            ..
+        } => {
             let sql = match kind.as_str() {
                 "plan" => {
                     allowed(staff)?;
@@ -736,13 +768,87 @@ fn apply(db: &Connection, a: &Actor, c: Change, digest: Option<String>) -> Resul
                 }
                 "site" => {
                     site(id)?;
+                    let domain: String = db
+                        .query_row("SELECT domain FROM sites WHERE id=?", [id], |r| r.get(0))
+                        .map_err(|_| ERR)?;
+                    if !reauthed || confirm.as_deref() != Some(domain.as_str()) {
+                        return Err((
+                            Code::FORBIDDEN,
+                            "Ketik ulang domain dan kata sandi Anda untuk menghapus situs.",
+                        ));
+                    }
+                    let has_staging: bool = db
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM stagings WHERE production=?)",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|_| ERR)?;
+                    if has_staging {
+                        return Err((Code::CONFLICT, "Hapus situs staging terlebih dahulu."));
+                    }
+                    let deployed: bool = db
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM deployments WHERE site=?)",
+                            [id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|_| ERR)?;
+                    if deployed {
+                        let now = now == Some(true);
+                        allowed(admin || !now)?;
+                        let wait = if now { 0 } else { DELETE_WAIT_DAYS * 86400 };
+                        let queued = db
+                            .execute(
+                                "INSERT INTO deletions(site,actor,due) VALUES(?1,?2,unixepoch()+?3)
+                                 ON CONFLICT(site) DO UPDATE SET due=unixepoch()
+                                 WHERE ?4 AND phase='waiting' AND due>unixepoch()",
+                                params![id, a.id, wait, now],
+                            )
+                            .map_err(conflict)?;
+                        if queued == 0 {
+                            return Err((Code::CONFLICT, "Penghapusan situs sudah dijadwalkan."));
+                        }
+                        return finish_checks(db);
+                    }
                     "DELETE FROM sites WHERE id=?"
                 }
                 _ => return Err(INVALID),
             };
             db.execute(sql, [id]).map_err(conflict)?;
         }
+        Change::CancelDelete { id } => {
+            site(id)?;
+            let cancelled = db
+                .execute(
+                    "DELETE FROM deletions WHERE site=? AND phase='waiting'",
+                    [id],
+                )
+                .map_err(|_| ERR)?;
+            if cancelled == 0 {
+                return Err((
+                    Code::CONFLICT,
+                    "Penghapusan tidak dapat dibatalkan: tidak dijadwalkan atau pembersihan sudah dimulai.",
+                ));
+            }
+        }
+        Change::RetryDelete { id } => {
+            allowed(admin)?;
+            let retried = db
+                .execute(
+                    "UPDATE deletions SET phase='waiting',due=unixepoch(),message='' WHERE site=? AND phase='failed'",
+                    [id],
+                )
+                .map_err(|_| ERR)?;
+            if retried == 0 {
+                return Err((Code::CONFLICT, "Tidak ada pembersihan gagal untuk diulang."));
+            }
+        }
     }
+    finish_checks(db)
+}
+/// Quota rules that must hold after every change.
+fn finish_checks(db: &Connection) -> Result<()> {
     let exceeds:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(d.disk),0) FROM deployments d JOIN sites s ON d.site=s.id WHERE s.owner=m.id)) OR (SELECT coalesce(sum(ram),0) FROM deployments)>4096",[],|r|r.get(0)).map_err(|_|ERR)?;
     if exceeds || disk_exceeded(db)? {
         return Err((
@@ -782,10 +888,36 @@ pub async fn manage(
                     .to_string(),
             );
         }
+        // Argon2 is slow, so the password is checked before taking the database lock for the change.
+        let mut reauthed = false;
+        if let Change::Delete {
+            kind,
+            password: Some(password),
+            ..
+        } = &c
+        {
+            if kind == "site" && password.len() <= 128 {
+                let stored: String = {
+                    let guard = state.lock().map_err(|_| ERR)?;
+                    let user = actor(&guard.0, &key)?;
+                    guard
+                        .0
+                        .query_row("SELECT digest FROM actors WHERE id=?", [user.id], |r| {
+                            r.get(0)
+                        })
+                        .map_err(|_| ERR)?
+                };
+                reauthed = PasswordHash::new(&stored).is_ok_and(|h| {
+                    Argon2::default()
+                        .verify_password(password.as_bytes(), &h)
+                        .is_ok()
+                });
+            }
+        }
         let mut guard = state.lock().map_err(|_| ERR)?;
         let tx = guard.0.transaction().map_err(|_| ERR)?;
         let a = actor(&tx, &key)?;
-        apply(&tx, &a, c, digest)?;
+        apply(&tx, &a, c, digest, reauthed)?;
         let result = dashboard(&tx, &a)?;
         tx.commit().map_err(|_| ERR)?;
         Ok(result)
@@ -842,8 +974,8 @@ pub async fn operations(
             let (status,data):(String,String)=db.query_row("SELECT state,result FROM operations WHERE id=? AND site=? AND actor=? AND session=?",params![job,site,user.id,key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|ERR)?.ok_or(DENY)?;
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
-        let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https") || !input.payload.is_object() {return Err(INVALID);}
+        let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
+        if !matches!(input.kind.as_str(),"info"|"list"|"read"|"write"|"mkdir"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change") || !input.payload.is_object() {return Err(INVALID);}
         if input.kind=="restore_full" && !input.payload["snapshot"].as_str().is_some_and(|s|
             s.len()==64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
             return Err(INVALID);

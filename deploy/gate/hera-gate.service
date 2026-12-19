@@ -1,0 +1,16 @@
+[Unit]
+Description=Hera HTTPS gateway for the panel
+After=network.target hera-panel.service
+
+[Service]
+ExecStartPre=/usr/sbin/nginx -t -e stderr -c /etc/hera-gate/nginx.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/hera-gate/nginx.conf
+RuntimeDirectory=hera-gate
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
