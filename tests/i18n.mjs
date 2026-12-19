@@ -40,7 +40,7 @@ for (const f of ["src/management.rs", "src/management/monitor.rs", "src/manageme
   for (const m of source.matchAll(/message='([^']+\.)'/g)) serverMessages.add(m[1]); // inside SQL
 }
 // Planner messages the Module Manager shows (lab/modules.py also has command-line texts that never reach the dashboard).
-for (const m of ["Profil tidak dikenal.", "Satu modul tidak boleh ditambah dan dihapus sekaligus.", "Modul belum tersedia.",
+for (const m of ["Profil tidak dikenal.", "Satu modul tidak boleh ditambah dan dihapus sekaligus.", "Modul belum tersedia.", "Web server tidak dikenal.", "Pergantian web server pada instalasi berjalan memerlukan rencana migrasi tersendiri.",
   "Modul wajib tidak bisa dinonaktifkan.", "Modul belum terpasang.", "Dibutuhkan oleh modul yang diminta.", "Permintaan tidak valid."]) serverMessages.add(m);
 // The module catalog's own texts, shown by the Module Manager.
 const catalog = JSON.parse(fs.readFileSync(path.join(uiDir, "..", "lab/modules.json"), "utf8"));

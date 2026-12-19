@@ -18,7 +18,8 @@ modulnya tanpa mencopot modul lain yang sudah ada.
 ## Aturan rencana
 
 - Dependensi dipasang lebih dulu dan diberi alasan ("dependensi X").
-- Modul yang `available: false` (OpenLiteSpeed) ditahan beserta alasannya.
+- Modul yang `available: false` ditahan beserta alasannya; modul `experimental` (OpenLiteSpeed) boleh direncanakan tetapi membawa peringatan.
+- Web server dipilih dengan `--web-server nginx|openlitespeed` saat instalasi baru ([OPENLITESPEED.md](OPENLITESPEED.md)). Pilihan itu mengganti modul wajib dan dependensinya. Pergantian pada instalasi yang sudah berjalan ditolak.
 - Konflik (Nginx vs OpenLiteSpeed) menahan rencana.
 - Modul tidak bisa dinonaktifkan selama modul aktif lain membutuhkannya atau masih dipakai (situs WordPress, domain email, akun reseller, hook Git aktif, zona PowerDNS).
 - Menonaktifkan menghentikan layanan modul dan **mempertahankan semua data**. Penghapusan permanen tidak ada di alat ini.
@@ -50,4 +51,4 @@ kunci, mode berkas), sisi agen dengan skema nyata (`tests/modules.py`), API pane
 
 **Belum teruji di lab:** `apt-get`, `systemctl`, `deploy/install-mail-wsl.py` lewat Module Manager, pemeriksaan
 kesehatan pada layanan nyata. **Belum ada:** titik pulih yang diverifikasi sebelum perubahan berisiko, penggantian web
-server (OpenLiteSpeed), dan penerapan langsung dari dashboard.
+server pada instalasi berjalan, dan penerapan langsung dari dashboard.

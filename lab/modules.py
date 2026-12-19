@@ -9,6 +9,7 @@ data; permanent removal is outside this tool.
     python3 modules.py status | detect | plan | apply [--profile minimal|web|full] [--add ID]... [--remove ID]... [--dry-run]
 """
 import argparse
+import copy
 import fcntl
 import json
 import os
@@ -20,6 +21,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+import webserver
 
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get('HERA_MODULES_STATE', '/var/lib/hera-agent/modules.json'))
@@ -90,7 +93,7 @@ def info(catalog, mid):
     m = catalog['modules'][mid]
     return dict(id=mid, name=m['name'], group=m.get('group', ''), description=m.get('description', ''),
                 required=bool(m.get('required')), requires=m.get('requires', []), conflicts=m.get('conflicts', []),
-                available=m.get('available', True), availability=m.get('availability', ''),
+                available=m.get('available', True), availability=m.get('availability', ''), experimental=bool(m.get('experimental')),
                 disk_mb=m.get('disk_mb', 0), ports=m.get('ports', []), packages=(m.get('install') or {}).get('packages', []),
                 services=m.get('services', []), manual=m.get('manual', ''))
 
@@ -176,11 +179,42 @@ def closure(catalog, ids):
     return order
 
 
+WEB_SERVERS = {'nginx': 'webserver', 'openlitespeed': 'openlitespeed'}
+
+
+def current_web_server(catalog, state):
+    for choice, mid in WEB_SERVERS.items():
+        if state['modules'].get(mid, {}).get('enabled'):
+            return choice
+    return state.get('web_server')
+
+
+def with_web_server(catalog, choice):
+    """The catalog as it applies to one web-server choice: the chosen server becomes the required one and
+    everything that needed "a web server" needs it."""
+    if choice == 'nginx':
+        return catalog
+    view = copy.deepcopy(catalog)
+    chosen, other = WEB_SERVERS[choice], WEB_SERVERS['nginx']
+    view['modules'][other]['required'] = False
+    view['modules'][chosen]['required'] = True
+    for mid, m in view['modules'].items():
+        if mid != chosen and other in m.get('requires', []):
+            m['requires'] = [chosen if r == other else r for r in m['requires']]
+    return view
+
+
 def plan(catalog, state, request, usage=None):
     """Turn a request {profile, add, remove} into a reviewed plan. Never touches the system."""
-    modules, profiles = catalog['modules'], catalog['profiles']
     usage = usage or {}
     profile, add, remove = request.get('profile'), list(request.get('add', [])), list(request.get('remove', []))
+    asked = request.get('web_server')
+    if asked is not None and asked not in WEB_SERVERS:
+        raise PlanError('Web server tidak dikenal.')
+    running = current_web_server(catalog, state)
+    choice = asked or running or 'nginx'
+    catalog = with_web_server(catalog, choice)
+    modules, profiles = catalog['modules'], catalog['profiles']
     if profile is not None and profile not in profiles:
         raise PlanError('Profil tidak dikenal.')
     for mid in add + remove:
@@ -197,6 +231,8 @@ def plan(catalog, state, request, usage=None):
                 wanted.append(mid)
                 reasons[mid] = f'profil {profiles[profile]["name"]}'
     blocked = []
+    if running and choice != running:
+        blocked.append(dict(module=WEB_SERVERS[choice], reason='Pergantian web server pada instalasi berjalan memerlukan rencana migrasi tersendiri.'))
     for mid in wanted:
         if modules[mid].get('available', True) is False:
             blocked.append(dict(module=mid, reason=modules[mid].get('availability') or 'Modul belum tersedia.'))
@@ -245,7 +281,10 @@ def plan(catalog, state, request, usage=None):
                 disk_mb=sum(modules[m].get('disk_mb', 0) for m in adding if m not in installed),
                 ports=sorted({p for m in adding for p in modules[m].get('ports', [])}),
                 services=[s for m in adding for s in modules[m].get('services', [])],
-                profile=profile, summary=summarize(catalog, steps, blocked, manual))
+                profile=profile, web_server=choice,
+                warnings=sorted({modules[s['module']]['availability'] for s in steps
+                                 if modules[s['module']].get('experimental') and s['action'] != 'disable'}),
+                summary=summarize(catalog, steps, blocked, manual))
 
 
 def summarize(catalog, steps, blocked, manual):
@@ -267,6 +306,8 @@ def command_for(request):
     argv = ['sudo', 'python3', '/opt/hera/lab/modules.py', 'apply']
     if request.get('profile'):
         argv += ['--profile', request['profile']]
+    if request.get('web_server'):
+        argv += ['--web-server', request['web_server']]
     for mid in request.get('add', []):
         argv += ['--add', mid]
     for mid in request.get('remove', []):
@@ -440,13 +481,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='HeraPanel module planner and installer')
     parser.add_argument('command', choices=['status', 'detect', 'plan', 'apply'])
     parser.add_argument('--profile', choices=['minimal', 'web', 'full'])
+    parser.add_argument('--web-server', choices=sorted(WEB_SERVERS))
     parser.add_argument('--add', action='append', default=[])
     parser.add_argument('--remove', action='append', default=[])
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
     catalog = load_catalog()
-    request = dict(profile=args.profile, add=args.add, remove=args.remove)
+    request = dict(profile=args.profile, add=args.add, remove=args.remove, web_server=args.web_server)
     if args.command in ('detect', 'apply') and not args.dry_run and os.geteuid() != 0:
         print('Perintah ini harus dijalankan sebagai root.', file=sys.stderr)
         return 2
@@ -478,6 +520,10 @@ def main(argv=None):
             print(json.dumps(result, indent=1, ensure_ascii=False) if args.json else result['summary'])
             return 0 if result['ok'] else 1
         ok, message = apply(catalog, state, result, dry_run=args.dry_run)
+        if ok and not args.dry_run and args.web_server:
+            state['web_server'] = args.web_server
+            save_state(state)
+            webserver.write(args.web_server)    # the agent reads this and renders the matching frontend
         print(message)
         return 0 if ok else 1
     finally:

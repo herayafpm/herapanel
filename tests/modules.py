@@ -75,18 +75,48 @@ raises(lambda: modules.plan(catalog, fresh(), dict(add=['hantu'])), 'tidak diken
 raises(lambda: modules.plan(catalog, fresh(), dict(add=['git'], remove=['git'])), 'sekaligus')
 
 # An unavailable module is blocked, with its reason, and never planned.
-ols = modules.plan(catalog, fresh(), dict(add=['openlitespeed']))
-assert not ols['ok'] and ols['blocked'][0]['module'] == 'openlitespeed' and ols['blocked'][0]['reason'], ols
-assert 'openlitespeed' not in [s['module'] for s in ols['steps']]
+gone = copy.deepcopy(catalog)
+gone['modules']['git']['available'] = False
+gone['modules']['git']['availability'] = 'Belum tersedia di uji ini.'
+ols = modules.plan(gone, fresh(), dict(add=['git']))
+assert not ols['ok'] and ols['blocked'][0]['module'] == 'git' and ols['blocked'][0]['reason'], ols
+assert 'git' not in [s['module'] for s in ols['steps']]
 
-# Conflicts: OpenLiteSpeed would fight Nginx even if it were available.
+# OpenLiteSpeed is a choice made at installation: it replaces Nginx as the required web server.
+assert catalog['modules']['openlitespeed']['experimental'] and catalog['modules']['openlitespeed'].get('available', True)
+pick = modules.plan(catalog, fresh(), dict(profile='web', web_server='openlitespeed'))
+ids = [s['module'] for s in pick['steps']]
+assert 'openlitespeed' in ids and 'webserver' not in ids, ids
+assert ids.index('openlitespeed') < ids.index('php'), 'PHP now waits for OpenLiteSpeed, not Nginx'
+assert pick['web_server'] == 'openlitespeed' and 'openlitespeed' in pick['manual'], pick
+assert pick['warnings'] and 'Eksperimental' in pick['warnings'][0], 'experimental modules carry a warning'
+assert modules.plan(catalog, fresh(), dict(profile='web'))['warnings'] == [], 'Nginx plans carry none'
+default = modules.plan(catalog, fresh(), dict(profile='web'))
+assert default['web_server'] == 'nginx' and 'webserver' in [s['module'] for s in default['steps']] and 'openlitespeed' not in [s['module'] for s in default['steps']]
+raises(lambda: modules.plan(catalog, fresh(), dict(profile='web', web_server='apache')), 'Web server')
+assert 'web_server' not in json.dumps(catalog), 'the catalog itself is never rewritten by a choice'
+assert catalog['modules']['webserver']['required'] and 'webserver' in catalog['modules']['php']['requires']
+
+# Both at once are in conflict, and a running server is never swapped by a plan.
 state = fresh()
 for mid in ('core', 'webserver'):
     modules.record(state, mid, True)
-forced = copy.deepcopy(catalog)
-forced['modules']['openlitespeed']['available'] = True
-conflict = modules.plan(forced, state, dict(add=['openlitespeed']))
+conflict = modules.plan(catalog, state, dict(add=['openlitespeed']))
 assert not conflict['ok'] and any('Bertentangan' in b['reason'] for b in conflict['blocked']), conflict
+swap = modules.plan(catalog, state, dict(web_server='openlitespeed', profile='web'))
+assert not swap['ok'] and any('migrasi' in b['reason'] for b in swap['blocked']), swap
+assert not [s for s in swap['steps'] if s['module'] == 'openlitespeed'], 'nothing is planned for the swap'
+same = modules.plan(catalog, state, dict(web_server='nginx', add=['git']))
+assert same['ok'] and [s['module'] for s in same['steps']][-1] == 'git', same
+state = fresh()
+for mid in ('core', 'openlitespeed'):
+    modules.record(state, mid, True)
+assert modules.current_web_server(catalog, state) == 'openlitespeed'
+after = modules.plan(catalog, state, dict(add=['git']))
+assert after['web_server'] == 'openlitespeed' and 'webserver' not in [s['module'] for s in after['steps']], 'a running OpenLiteSpeed stays the choice'
+back = modules.plan(catalog, state, dict(web_server='nginx'))
+assert not back['ok'] and any('migrasi' in b['reason'] for b in back['blocked']), back
+assert '--web-server openlitespeed' in modules.command_for(dict(profile='web', web_server='openlitespeed'))
 
 # Installed state: nothing to do, enable versus install, and disabling rules.
 state = fresh()

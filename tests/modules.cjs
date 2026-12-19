@@ -53,13 +53,15 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     await call({ action: "plan", add: [""] }, 400);
     await call({ action: "plan", add: Array.from({ length: 17 }, (_, i) => "m" + i) }, 400);
     await call({ action: "plan", add: ["a".repeat(33)] }, 400);
+    await call({ action: "plan", web_server: "apache" }, 400);
+    await call({ action: "plan", web_server: "NGINX" }, 400);
     await call({ action: "plan", extra: 1 }, 422);
     assert.equal(sql("SELECT count(*) FROM module_plans"), "0");
 
     // A good request is queued as given; a second one waits for the agent.
-    const queued = await call({ action: "plan", profile: "web", add: ["mail"], remove: ["git"] });
+    const queued = await call({ action: "plan", profile: "web", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
     assert.equal(queued.plan.state, "queued");
-    assert.deepEqual(JSON.parse(sql("SELECT request FROM module_plans")), { profile: "web", add: ["mail"], remove: ["git"] });
+    assert.deepEqual(JSON.parse(sql("SELECT request FROM module_plans")), { profile: "web", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
     await call({ action: "plan", profile: "full" }, 409);
     assert.equal(sql("SELECT count(*) FROM module_plans"), "1");
 

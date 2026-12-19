@@ -120,6 +120,36 @@ def stagingauth_rules(site):
             '        add_header X-Robots-Tag "noindex, nofollow" always;')
 
 
+def panel_model(site, private=None):
+    """What a frontend needs to know about one panel site. Both Nginx and OpenLiteSpeed render from this, so the
+    two cannot disagree about entry points, certificates, restore guard or staging login."""
+    import siteops
+    import public_site
+    import stagingauth
+    entry = {'PHP':'/app/index.php', 'WordPress':'/data/www/index.php',
+             'Laravel':'/data/www/public/index.php'}[site['app']]
+    version = siteops.active(site['linux_user'])
+    if version:
+        script = 'public/index.php' if site['app']=='Laravel' else 'index.php'
+        entry = f'/data/.hera-releases/{version}/{script}'
+    cert = public_site.certificate(site)
+    htpasswd = stagingauth.htpasswd(site['linux_user'])
+    return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'], entry=entry,
+                cert=cert if (cert/'fullchain.pem').exists() else None,
+                restore=private[1] if private and site['linux_user'] == private[0] else None,
+                staging=bool(site.get('staging')), htpasswd=htpasswd if htpasswd.exists() else None,
+                wordpress=site['app'] == 'WordPress')
+
+
+def frontend_for(base, units, sites, panel=False, private=None):
+    """Write and load the configuration of the web server this installation chose."""
+    import webserver
+    if panel and webserver.name() == 'openlitespeed':
+        import ols
+        return ols.apply(base, units, sites, private)
+    return nginx(base, units, sites, panel=panel, private=private)
+
+
 def nginx(base, units, sites, panel=False, private=None):
     address = "127.0.0.1:18788" if panel else "127.0.0.1:18787"
     config = base / ('sites.conf' if panel else 'nginx.conf')
@@ -140,24 +170,18 @@ http {
 """ + f"    server {{ listen {address} default_server; return 404; }}\n"
     for site in sites:
         if panel:
-            entry = {'PHP':'/app/index.php', 'WordPress':'/data/www/index.php',
-                     'Laravel':'/data/www/public/index.php'}[site['app']]
-            import siteops
-            import public_site
-            version = siteops.active(site['linux_user'])
-            if version:
-                script = 'public/index.php' if site['app']=='Laravel' else 'index.php'
-                entry = f'/data/.hera-releases/{version}/{script}'
-            cert = public_site.certificate(site)
+            model = panel_model(site, private)
+            entry, cert = model['entry'], model['cert']
             https = ''
-            if (cert/'fullchain.pem').exists():
+            if cert:
                 https = f'''listen 127.0.0.1:18443 ssl;
         ssl_certificate {cert}/fullchain.pem;
         ssl_certificate_key {cert}/privkey.pem;
         ssl_protocols TLSv1.2 TLSv1.3;'''
             guard = ''
-            if private and site['linux_user'] == private[0]:
-                guard = f'if ($http_x_hera_restore != "{private[1]}") {{ return 503; }}'
+            if model['restore']:
+                secret = model['restore']
+                guard = f'if ($http_x_hera_restore != "{secret}") {{ return 503; }}'
             hide = ''
             if site.get('staging'):
                 guard += '\n        ' + stagingauth_rules(site)

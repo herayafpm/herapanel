@@ -11,6 +11,8 @@ pub struct Request {
     #[serde(default)]
     profile: Option<String>,
     #[serde(default)]
+    web_server: Option<String>,
+    #[serde(default)]
     add: Vec<String>,
     #[serde(default)]
     remove: Vec<String>,
@@ -103,12 +105,20 @@ pub async fn configure(
                     .profile
                     .as_deref()
                     .is_none_or(|p| matches!(p, "minimal" | "web" | "full"));
+                let server_ok = input
+                    .web_server
+                    .as_deref()
+                    .is_none_or(|s| matches!(s, "nginx" | "openlitespeed"));
                 let ids_ok = input.add.len() <= 16
                     && input.remove.len() <= 16
                     && input.add.iter().chain(&input.remove).all(|id| id_ok(id));
                 if !profile_ok
+                    || !server_ok
                     || !ids_ok
-                    || (input.profile.is_none() && input.add.is_empty() && input.remove.is_empty())
+                    || (input.profile.is_none()
+                        && input.web_server.is_none()
+                        && input.add.is_empty()
+                        && input.remove.is_empty())
                 {
                     return Err(INVALID);
                 }
@@ -122,7 +132,7 @@ pub async fn configure(
                 if waiting {
                     return Err((Code::CONFLICT, "Permintaan rencana sebelumnya belum dijawab agen."));
                 }
-                let request = json!({"profile": input.profile, "add": input.add, "remove": input.remove});
+                let request = json!({"profile": input.profile, "web_server": input.web_server, "add": input.add, "remove": input.remove});
                 db.execute(
                     "INSERT INTO module_plans(actor,request) VALUES(?,?)",
                     params![user.id, request.to_string()],

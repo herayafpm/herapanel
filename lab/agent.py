@@ -24,6 +24,7 @@ import sitepurge
 import installretry
 import bootcheck
 import web
+import webserver
 from verify import as_user, output
 from workpool import Pool, RouteTable
 
@@ -170,7 +171,7 @@ WORKERS = 4
 LANES = {'provision': 2, 'heavy': 2, 'restore_full': 1}
 HEAVY = ('backup', 'copy', 'restore', 'restore_file', 'resize')
 pool = Pool(WORKERS, LANES, connect)
-table = RouteTable(lambda active, private: web.nginx(base,units,active,panel=True,private=private))
+table = RouteTable(lambda active, private: web.frontend_for(base,units,active,panel=True,private=private))
 
 
 def lane(kind):
@@ -205,12 +206,13 @@ def release_routes(name):
 
 def probe(site,token=None):
     for _ in range(20):
-        conn = HTTPConnection('127.0.0.1',18788,timeout=6)
+        port = webserver.probe_port()
+        conn = HTTPConnection('127.0.0.1',port,timeout=6)
         try:
-            headers = {'Host':site['domain']+':18788'}
+            headers = {'Host':f"{site['domain']}:{port}"}
             if token:
                 headers['X-Hera-Restore'] = token
-            if site.get('staging'):
+            if site.get('staging') and webserver.probe_needs_secret():
                 headers['X-Hera-Probe'] = stagingauth.probe_key()
             conn.request('GET','/',headers=headers)
             res = conn.getresponse()

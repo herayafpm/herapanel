@@ -85,7 +85,7 @@ Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (men
 
 ## Module Manager
 
-Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan sehat, lalu menyusun rencana perubahan dari profil Minimal, Web Hosting atau Full Hosting. Dashboard hanya merencanakan: ia menunjukkan dependensi, konflik, paket dan perintah `sudo python3 /opt/hera/lab/modules.py apply …` yang dijalankan admin di server. Katalog ada di `lab/modules.json`. Cakupan dan hal yang belum teruji ada di [deploy/MODULES.md](deploy/MODULES.md). Uji tanpa server: `python3 -B tests/modules.py` dan `node tests/modules.cjs`.
+Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan sehat, lalu menyusun rencana perubahan dari profil Minimal, Web Hosting atau Full Hosting. Dashboard hanya merencanakan: ia menunjukkan dependensi, konflik, paket dan perintah `sudo python3 /opt/hera/lab/modules.py apply …` yang dijalankan admin di server. Katalog ada di `lab/modules.json`. Cakupan dan hal yang belum teruji ada di [deploy/MODULES.md](deploy/MODULES.md). Web server dipilih saat instalasi baru: Nginx (bawaan) atau OpenLiteSpeed eksperimental ([deploy/OPENLITESPEED.md](deploy/OPENLITESPEED.md)). Uji tanpa server: `python3 -B tests/modules.py` dan `node tests/modules.cjs`.
 
 ## Monitoring
 
