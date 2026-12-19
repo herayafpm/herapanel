@@ -30,6 +30,9 @@ type Item = {
   blocked?: number;
   suspended?: number;
   paused?: number;
+  deleteDue?: number | null;
+  deletePhase?: "waiting" | "purging" | "failed" | null;
+  deleteMessage?: string | null;
   by?: string;
 };
 type Session = {
@@ -43,7 +46,12 @@ type Session = {
   accounts: Item[];
   plans: Item[];
 };
-type Edit = { deploy?: boolean; kind: Kind; item?: Item; remove?: boolean };
+type Edit = { deploy?: boolean; kind: Kind; item?: Item; remove?: boolean; now?: boolean };
+const when = (ts: number) => new Date(ts * 1000).toLocaleString("id-ID");
+const deleteLabel = (x: Item) =>
+  x.deletePhase === "failed" ? "Pembersihan gagal"
+  : x.deletePhase === "purging" ? "Menghapus data…"
+  : `Dihapus ${when(x.deleteDue ?? 0)}`;
 const labels = {
   home: "Ringkasan",
   site: "Situs web",
@@ -285,13 +293,21 @@ function Dashboard({
         {rows.map((x) => {
           const paused = k === "account" ? x.suspended : x.paused;
           const off = x.blocked || paused;
+          const deleting = k === "site" && !!x.deletePhase;
           return (
             <article key={x.id}>
               <div>
                 <b>{x.domain || x.name}</b>
                 <small>{x.owner || x.role || x.by}</small>
                 {x.state && <small>CPU {x.cpu}% · {x.ram} MiB · {x.volume} GiB · {x.tasks} tugas</small>}
-                {x.detail && <small>{x.detail}</small>}
+                {x.detail && !deleting && <small>{x.detail}</small>}
+                {deleting && (
+                  <small role={x.deletePhase === "failed" ? "alert" : "status"}>
+                    {x.deletePhase === "waiting" && `Situs dihentikan. Data dihapus permanen pada ${when(x.deleteDue ?? 0)}. Backup akhir dibuat lebih dulu; domain email dan DNS tidak ikut dihapus. Masih bisa dibatalkan.`}
+                    {x.deletePhase === "purging" && "Pembersihan sedang berjalan dan tidak bisa dibatalkan."}
+                    {x.deletePhase === "failed" && (x.deleteMessage || "Pembersihan gagal.")}
+                  </small>
+                )}
               </div>
               {k === "plan" ? (
                 <>
@@ -303,9 +319,11 @@ function Dashboard({
                 <>
                   <span>{x.app || x.package}</span>
                   <span>{x.mode || x.used + " / " + x.slots}</span>
-                  <span className={"pill " + (off ? "warn" : "")}>
+                  <span className={"pill " + (off || deleting ? "warn" : "")}>
                     <span className="dot" />
-                    {off
+                    {deleting
+                      ? deleteLabel(x)
+                      : off
                       ? "Ditangguhkan"
                       : k === "site"
                         ? (x.state === "ready" ? "Berjalan" : x.state === "failed" ? "Gagal" : x.state === "stopped" ? "Berhenti" : x.state ? "Diproses" : "Terdaftar")
@@ -314,11 +332,20 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {admin && me.linux && k === "site" && x.state === "ready" && !off && <button onClick={()=>manageSite(x)}>Kelola</button>}
-                {admin && me.linux && k === "site" && <button disabled={busy || !!off || ["queued","running"].includes(x.state || "")}
+                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>Kelola</button>}
+                {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? "Kuota" : "Terapkan di WSL"}</button>}
                 {!x.state && <button onClick={() => form({ kind: k, item: x })}>Edit</button>}
-                {!customer && k !== "plan" && (
+                {deleting && x.deletePhase === "waiting" && (
+                  <button disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}>Batalkan penghapusan</button>
+                )}
+                {deleting && x.deletePhase === "waiting" && admin && (
+                  <button className="danger" disabled={busy} onClick={() => form({ kind: k, item: x, remove: true, now: true })}>Hapus sekarang</button>
+                )}
+                {deleting && x.deletePhase === "failed" && admin && (
+                  <button disabled={busy} onClick={() => request("manage", { action: "RetryDelete", id: x.id })}>Ulangi pembersihan</button>
+                )}
+                {!customer && k !== "plan" && !deleting && (
                   <button
                     disabled={busy}
                     onClick={() =>
@@ -332,7 +359,7 @@ function Dashboard({
                     {paused ? "Aktifkan" : "Tangguhkan"}
                   </button>
                 )}
-                {!x.state && <button
+                {!deleting && <button
                   className="danger"
                   aria-label={"Hapus " + (x.name || x.domain)}
                   onClick={() => form({ kind: k, item: x, remove: true })}
@@ -631,7 +658,12 @@ function Editor({
     const d = Object.fromEntries(new FormData(e.currentTarget));
     const id = x?.id;
     if (edit.deploy) return submit({action:"Deploy",id,cpu:Number(d.cpu),ram:Number(d.ram),disk:Number(d.disk),tasks:Number(d.tasks)});
-    if (remove) return submit({ action: "Delete", kind, id });
+    if (remove)
+      return submit(
+        kind === "site"
+          ? { action: "Delete", kind, id, confirm: d.confirm, password: d.password, now: !!edit.now }
+          : { action: "Delete", kind, id },
+      );
     if (kind === "account")
       submit({
         action: "Account",
@@ -679,6 +711,18 @@ function Editor({
           <label>Disk awal (GiB, perbesar di Kelola)<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
           <label>Batas tugas<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
           <p>Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain, aplikasi dan mode dikunci setelah penerapan.</p>
+        </>) : remove && kind === "site" ? (<>
+          <p>
+            Hapus <b>{x?.domain}</b>?{" "}
+            {!x?.state
+              ? "Situs belum dipasang, jadi langsung dihapus dari panel."
+              : edit.now
+                ? "Data situs, database, akun Linux dan volume dihapus permanen segera setelah backup akhir selesai."
+                : "Situs dihentikan sekarang. Data, database dan volume dihapus permanen setelah 7 hari. Dalam masa itu penghapusan bisa dibatalkan. Backup akhir dibuat lebih dulu."}{" "}
+            Domain email dan zona DNS tidak ikut dihapus. Backup lama tetap tersimpan.
+          </p>
+          <label>Ketik <b>{x?.domain}</b> untuk melanjutkan<input name="confirm" autoComplete="off" required /></label>
+          <label>Kata sandi Anda<input type="password" name="password" autoComplete="current-password" required /></label>
         </>) : remove ? (
           <p>
             Hapus <b>{x?.name || x?.domain}</b> dari panel lokal? Tindakan ini

@@ -15,6 +15,8 @@ import database
 import downloads
 import isolation as linux
 import siterestore
+import sitepurge
+import installretry
 import web
 from verify import as_user, output
 from workpool import Pool, RouteTable
@@ -23,9 +25,9 @@ dbpath = os.path.join(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data'), '
 state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
-query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked) AS stopped
+query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped
 FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
-LEFT JOIN paused p ON p.site=s.id"""
+LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id"""
 run = linux.run
 
 
@@ -224,9 +226,10 @@ def reconcile(db,row):
         routes(db,site)
         probe(site)
         update('ready','HTTP lokal · 127.0.0.1:18788')
+        installretry.clear(db,row['site'])
     except Exception:
         traceback.print_exc()
-        update('failed','Periksa jurnal hera-agent dan coba lagi.')
+        update('failed',installretry.record_failure(db,*key))
         routes(db)
         stop(site)
 
@@ -236,6 +239,34 @@ def reconcile_task(db,site_id):
     row = db.execute(query+' WHERE d.site=?',(site_id,)).fetchone()
     if row and needs_reconcile(row) and not siterestore.maintenance(site_name(site_id)):
         reconcile(db,row)
+
+
+def purge_task(db,site_id):
+    """Remove a site whose deletion is due. Resumes after an interruption; never undoes a cancelled request."""
+    claimed = db.execute("UPDATE deletions SET phase='purging',message='' WHERE site=? AND phase IN ('waiting','purging') AND due<=unixepoch()",
+                         (site_id,)).rowcount
+    row = db.execute(query+' WHERE d.site=?',(site_id,)).fetchone() if claimed else None
+    if row is None:
+        return
+    try:
+        site = descriptor(row)
+        routes(db)
+        snapshot = sitepurge.purge(site,stop)
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            for sql in ('DELETE FROM operations WHERE site=?1','DELETE FROM deletions WHERE site=?1',
+                        'DELETE FROM deployments WHERE site=?1','DELETE FROM sites WHERE id=?1'):
+                db.execute(sql,(site_id,))
+            db.execute('COMMIT')
+        except BaseException:
+            db.execute('ROLLBACK')
+            raise
+        print(f'site purged site={site_id} final_snapshot={snapshot}')
+    except Exception as error:
+        traceback.print_exc()
+        step = getattr(error,'step','data situs')
+        db.execute("UPDATE deletions SET phase='failed',message=? WHERE site=?",
+                   (f'Pembersihan gagal pada langkah: {step}. Backup akhir yang sudah dibuat tetap tersimpan. Admin dapat mengulang.',site_id))
 
 
 def needs_reconcile(row):
@@ -295,6 +326,11 @@ def main():
                 heavy = None if row['stopped'] else 'provision'
                 if pool.can(name,heavy):
                     pool.submit(name,heavy,reconcile_task,row['site'],done=release_routes)
+        installretry.requeue(db)
+        for gone in db.execute("SELECT site FROM deletions WHERE phase IN ('waiting','purging') AND due<=unixepoch()").fetchall():
+            name = site_name(gone['site'])
+            if not siterestore.maintenance(name) and pool.can(name,'heavy'):
+                pool.submit(name,'heavy',purge_task,gone['site'],done=release_routes)
         job = siteops.claim(db, lambda j: pool.can(site_name(j['site']),lane(j['kind'])))
         while job:
             pool.submit(site_name(job['site']),lane(job['kind']),operation_task,job,done=release_routes)

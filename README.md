@@ -70,6 +70,10 @@ Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau
 
 Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
 
+## Menghapus situs
+
+Situs yang sudah dipasang dihentikan dulu dan datanya dihapus permanen setelah 7 hari, dengan backup akhir. Selama menunggu, penghapusan bisa dibatalkan. Instalasi yang gagal diulang otomatis tiga kali. Rincian, hal yang tidak ikut dihapus, dan bagian yang belum diuji di lab ada di [deploy/PENGHAPUSAN.md](deploy/PENGHAPUSAN.md).
+
 ## Alur pengelolaan
 
 1. Admin membuat paket berisi jumlah slot situs dan alokasi disk dalam GB. Gunakan paket itu saat membuat akun pelanggan langsung atau reseller.

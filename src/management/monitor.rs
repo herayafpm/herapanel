@@ -81,8 +81,8 @@ fn snapshot(
 ) -> Result<Value> {
     let sites = rows(
         panel,
-        "SELECT json_object('id',s.id,'domain',s.domain,'state',d.state,'stopped',(p.site IS NOT NULL OR m.blocked),'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks)
- FROM sites s JOIN members m ON s.owner=m.id JOIN deployments d ON d.site=s.id LEFT JOIN paused p ON p.site=s.id
+        "SELECT json_object('id',s.id,'domain',s.domain,'state',d.state,'stopped',(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL),'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks)
+ FROM sites s JOIN members m ON s.owner=m.id JOIN deployments d ON d.site=s.id LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",
         a,
     )?;

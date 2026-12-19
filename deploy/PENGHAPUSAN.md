@@ -1,0 +1,29 @@
+# Menghapus situs permanen dan percobaan ulang instalasi
+
+## Menghapus situs
+
+Situs yang sudah dipasang di WSL tidak langsung dihapus. Pemiliknya, reseller atau admin meminta penghapusan di dashboard dengan mengetik ulang domain dan kata sandi sendiri (diperiksa ulang di server).
+
+| Tahap | Yang terjadi |
+| --- | --- |
+| Menunggu (7 hari) | Situs dihentikan dan rutenya dilepas. Data, database, akun Linux dan volume tetap ada. Pemilik, reseller yang berwenang atau admin dapat **Batalkan penghapusan**, lalu situs berjalan kembali. File Manager, Kelola, kuota, dan jeda/aktifkan dikunci selama menunggu. Slot paket tetap terpakai. |
+| Pembersihan | Setelah batas waktu, agen menghentikan situs, membuat **backup akhir**, lalu menghapus unit systemd/Podman, mount dan image volume, database dan penggunanya, root PHP, soket, aturan tmpfiles dan akun Linux. Tahap ini tidak bisa dibatalkan. Baris `sites` dan `deployments` dihapus paling akhir. |
+| Gagal | Bila satu langkah gagal, panel menampilkan langkahnya. Backup akhir yang sudah dibuat tidak diulang dan tidak ada yang dihapus tanpa backup. Admin menekan **Ulangi pembersihan**. Langkah yang sudah selesai dilewati dengan aman. |
+
+Admin dapat memilih **Hapus sekarang** untuk melewati masa tunggu. Backup akhir tetap dibuat. Reseller dan pelanggan tidak dapat melewati masa tunggu. Situs yang belum dipasang (tanpa penerapan di WSL) langsung dihapus dari panel setelah konfirmasi yang sama.
+
+Yang sengaja **tidak** dihapus: backup situs di `/var/backups/hera/<nama>` (termasuk backup akhir, dengan retensi biasa), pengaturan repositori eksternal di `/etc/hera`, domain email dan zona DNS. Pemulihan situs yang sudah dihapus tidak ada di dashboard. Pemulihan dilakukan manual dengan `restic` dari repositori itu.
+
+Pengaman agen (`lab/sitepurge.py`, berjalan sebagai root): nama dan jalur dihitung dari ID bilangan bulat dan dicocokkan ketat. Symlink tidak diikuti. Direktori volume hanya dihapus dengan `rmdir`, bukan rekursif. Volume yang masih terpasang tidak disentuh. Restore yang sedang berjalan menolak pembersihan. Akun Linux hanya dihapus bila UID dan direktori home cocok. Jurnal `/var/lib/hera-agent/<nama>.purge` menyimpan id snapshot akhir, sehingga agen yang mati di tengah jalan melanjutkan tanpa backup ulang.
+
+## Instalasi yang gagal
+
+Instalasi yang terputus karena agen mati atau WSL reboot dilanjutkan otomatis saat agen mulai (perilaku lama). Instalasi yang *gagal* kini diulang otomatis: percobaan pertama ditambah tiga percobaan ulang, berjarak 1, 5 dan 15 menit. Pesan di dashboard menyebut percobaan ke berapa dan kapan berikutnya. Setelah percobaan ulang ketiga gagal, status tetap Gagal dengan pesan untuk mencoba manual. Tombol manual (kuota/terapkan) memulai generasi baru dengan hitungan penuh. Situs yang dijeda, ditangguhkan, atau menunggu dihapus tidak diulang. Hitungan disimpan di tabel `retries`, jadi restart agen tidak mengulang hitungan.
+
+Kegagalan yang bersifat tetap (misalnya kuota tidak valid) ikut diulang tiga kali sebelum berhenti. Itu tidak berbahaya tetapi tidak berguna. Pembedaan jenis kegagalan belum dibuat.
+
+## Pengujian
+
+Tanpa root dan tanpa layanan: `python3 -B tests/site-purge.py`, `python3 -B tests/agent-delete.py` dan `cargo test` (aturan peran, konfirmasi dan batal ada di `management_tests.rs`).
+
+**Belum diuji di lab WSL:** pembersihan nyata (umount loop, `userdel`, `DROP DATABASE`, quadlet Podman rootless, linger), backup akhir ke restic asli, dan perilaku agen saat WSL di-reboot di tengah pembersihan. Langkah uji lab yang disarankan: terapkan situs Native dan Container, hapus dengan **Hapus sekarang**, lalu periksa tidak ada sisa (`systemctl list-units 'hera*'`, `losetup -a`, `getent passwd`, `mariadb -e 'SHOW DATABASES'`, isi `/var/lib/hera-agent` dan `/srv/hera/sites`) dan snapshot akhir ada di `restic snapshots`. Ulangi dengan agen dihentikan di tengah pembersihan.

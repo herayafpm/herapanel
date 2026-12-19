@@ -350,3 +350,113 @@ fn monitoring_respects_roles_and_marks_stale_data() {
     gone.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn delete_site(id: i64, domain: &str, password: &str, now: bool) -> Change {
+    Change::Delete {
+        kind: "site".into(),
+        id,
+        confirm: Some(domain.into()),
+        password: Some(password.into()),
+        now: Some(now),
+    }
+}
+
+fn deletion(db: &Db, site: i64) -> Option<(String, i64)> {
+    let guard = db.lock().unwrap();
+    guard
+        .0
+        .query_row(
+            "SELECT phase,due-unixepoch() FROM deletions WHERE site=?",
+            [site],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap()
+}
+
+#[test]
+fn deleting_a_site_waits_and_needs_confirmation() {
+    const PASSWORD: &str = "correct horse battery";
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let db = fixture();
+        {
+            let guard = db.lock().unwrap();
+            let digest = Argon2::default()
+                .hash_password(PASSWORD.as_bytes(), &SaltString::generate(&mut OsRng))
+                .unwrap()
+                .to_string();
+            guard.0.execute("UPDATE users SET digest=?", [digest]).unwrap();
+            guard
+                .0
+                .execute_batch("INSERT INTO sites VALUES (3,'spare.test',4,'PHP','Container');
+                    INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES (1,100,256,1,32,'ready'),(2,100,256,1,32,'ready');")
+                .unwrap();
+        }
+        let manage_as = |user: i64, change: Change| {
+            let db = db.clone();
+            async move { manage(State(db), session(user), Json(change)).await }
+        };
+        // A site that was never deployed has nothing to clean up, but still needs the same confirmation.
+        assert_eq!(
+            manage_as(4, delete_site(3, "spare.test", "wrong password!", false))
+                .await
+                .unwrap_err()
+                .0,
+            Code::FORBIDDEN
+        );
+        assert_eq!(
+            manage_as(4, delete_site(3, "other.test", PASSWORD, false))
+                .await
+                .unwrap_err()
+                .0,
+            Code::FORBIDDEN
+        );
+        let plain = Change::Delete { kind: "site".into(), id: 3, confirm: None, password: None, now: None };
+        assert_eq!(manage_as(4, plain).await.unwrap_err().0, Code::FORBIDDEN);
+        let _ = manage_as(4, delete_site(3, "spare.test", PASSWORD, false)).await.unwrap();
+        assert!(deletion(&db, 3).is_none());
+
+        // Another reseller's customer cannot touch the site; the owner can ask.
+        assert_eq!(manage_as(3, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err(), DENY);
+        assert_eq!(manage_as(5, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err(), DENY);
+        assert_eq!(
+            manage_as(4, delete_site(1, "one.test", "wrong password!", false)).await.unwrap_err().0,
+            Code::FORBIDDEN
+        );
+        assert!(deletion(&db, 1).is_none(), "nothing is scheduled without the confirmation");
+        let view = manage_as(4, delete_site(1, "one.test", PASSWORD, false)).await.unwrap();
+        let (phase, left) = deletion(&db, 1).unwrap();
+        assert_eq!(phase, "waiting");
+        assert!((7 * 86400 - 5..=7 * 86400).contains(&left), "{left}");
+        assert_eq!(view["sites"][0]["deletePhase"], "waiting");
+        assert!(view["sites"][0]["deleteDue"].as_i64().unwrap() > 0);
+        assert_eq!(
+            manage_as(4, delete_site(1, "one.test", PASSWORD, false)).await.unwrap_err().0,
+            Code::CONFLICT
+        );
+
+        // Skipping the wait is for admins only. Customers and resellers keep the safety net.
+        assert_eq!(manage_as(4, delete_site(1, "one.test", PASSWORD, true)).await.unwrap_err(), DENY);
+        assert_eq!(manage_as(2, delete_site(1, "one.test", PASSWORD, true)).await.unwrap_err(), DENY);
+        let _ = manage_as(1, delete_site(1, "one.test", PASSWORD, true)).await.unwrap();
+        assert!(deletion(&db, 1).unwrap().1 <= 0, "admin shortened the wait");
+
+        // Cancelling is possible only before cleanup starts, and only within one's own scope.
+        manage_as(2, delete_site(2, "two.test", PASSWORD, false)).await.unwrap_err();
+        let _ = manage_as(5, delete_site(2, "two.test", PASSWORD, false)).await.unwrap();
+        assert_eq!(manage_as(4, Change::CancelDelete { id: 2 }).await.unwrap_err(), DENY);
+        let _ = manage_as(5, Change::CancelDelete { id: 2 }).await.unwrap();
+        assert!(deletion(&db, 2).is_none());
+        assert_eq!(manage_as(5, Change::CancelDelete { id: 2 }).await.unwrap_err().0, Code::CONFLICT);
+        db.lock().unwrap().0.execute("UPDATE deletions SET phase='purging' WHERE site=1", []).unwrap();
+        assert_eq!(manage_as(4, Change::CancelDelete { id: 1 }).await.unwrap_err().0, Code::CONFLICT);
+        assert_eq!(deletion(&db, 1).unwrap().0, "purging", "cleanup in progress cannot be cancelled");
+
+        // A failed cleanup is retried by an admin only.
+        db.lock().unwrap().0.execute("UPDATE deletions SET phase='failed' WHERE site=1", []).unwrap();
+        assert_eq!(manage_as(4, Change::RetryDelete { id: 1 }).await.unwrap_err(), DENY);
+        let _ = manage_as(1, Change::RetryDelete { id: 1 }).await.unwrap();
+        assert_eq!(deletion(&db, 1).unwrap().0, "waiting");
+        assert_eq!(manage_as(1, Change::RetryDelete { id: 1 }).await.unwrap_err().0, Code::CONFLICT);
+    })
+}

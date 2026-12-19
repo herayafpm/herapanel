@@ -87,7 +87,11 @@ async function test() {
     const planInput = { name: "Mini", slots: 1, disk: 5 };
     await change(customer, "Plan", planInput, 403);
     await change(studio, "Suspend", { id: 5, value: true }, 403);
-    await change(studio, "Delete", { kind: "site", id: 4 }, 403);
+    {
+      // Out of scope even with a correct confirmation, so the 403 is about scope and not the form.
+      const foreign = (await (await me(admin)).json()).sites.find((x) => x.id === 4);
+      await change(studio, "Delete", { kind: "site", id: 4, confirm: foreign.domain, password: passwords.studio }, 403);
+    }
     let d = await change(studio, "Plan", planInput);
     const plan = d.plans.find((p) => p.name === "Mini").id;
     const acct = {
@@ -135,7 +139,12 @@ async function test() {
       password: null,
     });
     assert.equal(d.sites.find((s) => s.id === sid).paused, 1);
-    await change(studio, "Delete", { kind: "site", id: sid });
+    const domain = d.sites.find((x) => x.id === sid).domain;
+    await change(studio, "Delete", { kind: "site", id: sid }, 403);
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: domain, password: "not the password" }, 403);
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: "other." + domain, password: passwords.studio }, 403);
+    assert.ok((await change(studio, "Suspend", { id, value: false })).sites.some((x) => x.id === sid), "unconfirmed deletes keep the site");
+    await change(studio, "Delete", { kind: "site", id: sid, confirm: domain, password: passwords.studio });
     await change(studio, "Delete", { kind: "account", id });
     await change(studio, "Delete", { kind: "plan", id: plan });
     await change(admin, "Suspend", { id: 2, value: true });

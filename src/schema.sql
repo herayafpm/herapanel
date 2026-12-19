@@ -43,6 +43,23 @@ CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,app
 WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
 BEGIN SELECT RAISE(ABORT,'deployed site'); END;
 
+-- A deployed site is never deleted at once: it stops, waits out `due`, then the agent cleans up and
+-- removes the rows. Only a waiting request can be cancelled.
+CREATE TABLE IF NOT EXISTS deletions(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE RESTRICT,
+ actor INTEGER NOT NULL,
+ requested INTEGER NOT NULL DEFAULT (unixepoch()),
+ due INTEGER NOT NULL,
+ phase TEXT NOT NULL DEFAULT 'waiting' CHECK(phase IN ('waiting','purging','failed')),
+ message TEXT NOT NULL DEFAULT ''
+);
+-- Automatic install retries: initial attempt plus up to three retries per deployment generation.
+CREATE TABLE IF NOT EXISTS retries(
+ site INTEGER PRIMARY KEY REFERENCES deployments(site) ON DELETE CASCADE,
+ generation INTEGER NOT NULL,
+ attempts INTEGER NOT NULL,
+ next INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS operations(
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  site INTEGER NOT NULL REFERENCES deployments(site),
