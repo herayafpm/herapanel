@@ -1,5 +1,6 @@
 pub mod dedicated;
 pub mod hooks;
+pub mod modules;
 pub mod monitor;
 pub mod staging;
 use crate::web::{token, Db};

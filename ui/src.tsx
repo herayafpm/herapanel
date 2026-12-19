@@ -3,6 +3,7 @@ import { Preferences } from "./preferences";
 import { Operations } from "./operations";
 import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
+import { Modules } from "./modules";
 import { DedicatedDb } from "./dedicated";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -154,6 +155,7 @@ function Dashboard({
   const [dbAccount,openDb] = useState<Item|null>(null);
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
+  const [modulesOpen, showModules] = useState(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -411,6 +413,15 @@ function Dashboard({
             <Icon name="monitor" />
             <span>{t("Monitoring")}</span>
           </button>
+          {admin && me.linux && (
+            <button title={t("Module Manager")} onClick={() => {
+              document.body.classList.remove("open");
+              showModules(true);
+            }}>
+              <Icon name="box" />
+              <span>{t("Module Manager")}</span>
+            </button>
+          )}
           {me.mail && (
             <button title={t("Email internal")} onClick={() => {
               document.body.classList.remove("open");
@@ -611,6 +622,7 @@ function Dashboard({
       </main>
       {dbAccount && <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />}
       {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
+      {modulesOpen && <Modules close={() => showModules(false)} />}
       {monitoring && <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />}
       {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
       {edit && (

@@ -35,6 +35,7 @@ jobs:
           node tests/staging.cjs
           node tests/dedicated.cjs
           node tests/dns-ops.cjs
+          node tests/modules.cjs
       - name: Uji domain email broker
         run: python3 -B tests/mail-domains.py
       - name: Uji penjadwal agen
@@ -49,6 +50,7 @@ jobs:
           python3 -B tests/agent-staging.py
           python3 -B tests/agent-dedicated.py
           python3 -B tests/agent-cloudflare.py
+          python3 -B tests/modules.py
       - name: Uji pengumpul monitoring
         run: |
           python3 -B tests/monitor.py

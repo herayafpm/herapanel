@@ -19,7 +19,12 @@ install -d -o hera-panel -g hera-panel -m700 /var/lib/hera-panel/data
 install -d /opt/hera/lab
 install -m755 "$binary" /opt/hera/hera.new
 mv -T /opt/hera/hera.new /opt/hera/hera
-install -m644 lab/*.py lab/*.php /opt/hera/lab/
+install -m644 lab/*.py lab/*.php lab/*.json /opt/hera/lab/
+# The Module Manager runs the mail installer from here, so it needs its templates next to it.
+install -d /opt/hera/deploy
+rm -rf /opt/hera/deploy/mail
+cp -r deploy/mail /opt/hera/deploy/mail
+install -m755 deploy/install-mail-wsl.py /opt/hera/deploy/
 install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
 install -m644 deploy/hera-{panel,agent,monitor}.service /etc/systemd/system/
 install -d -m2750 -g hera-panel /var/lib/hera-monitor
@@ -32,3 +37,5 @@ systemctl enable hera-panel hera-agent hera-monitor
 systemctl restart hera-panel
 systemctl restart hera-agent
 systemctl restart hera-monitor
+# Record what is already installed and healthy, so the Module Manager starts from the truth. Read-only checks.
+python3 -B /opt/hera/lab/modules.py detect || true

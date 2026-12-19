@@ -32,13 +32,19 @@ const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang
   "Staging belum punya rilis dari Git.", "Commit tidak valid."]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
-for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/dedicated.rs", "src/web.rs", "lab/webhook.py", "lab/dbmove.py"]) {
+for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/dedicated.rs", "src/web.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs"]) {
   const file = path.join(uiDir, "..", f);
   const quote = f.endsWith(".py") ? /'([A-Z][^'{}]{8,}\.)'/g : /"([A-Z][^"]{8,}\.)"/g;
   const source = fs.readFileSync(file, "utf8");
   for (const m of source.matchAll(quote)) serverMessages.add(m[1]);
   for (const m of source.matchAll(/message='([^']+\.)'/g)) serverMessages.add(m[1]); // inside SQL
 }
+// Planner messages the Module Manager shows (lab/modules.py also has command-line texts that never reach the dashboard).
+for (const m of ["Profil tidak dikenal.", "Satu modul tidak boleh ditambah dan dihapus sekaligus.", "Modul belum tersedia.",
+  "Modul wajib tidak bisa dinonaktifkan.", "Modul belum terpasang.", "Dibutuhkan oleh modul yang diminta.", "Permintaan tidak valid."]) serverMessages.add(m);
+// The module catalog's own texts, shown by the Module Manager.
+const catalog = JSON.parse(fs.readFileSync(path.join(uiDir, "..", "lab/modules.json"), "utf8"));
+for (const m of Object.values(catalog.modules)) for (const k of ["group", "description", "availability", "manual"]) if (m[k]) serverMessages.add(m[k]);
 assert.ok(serverMessages.size >= 4, "server messages found in src/");
 for (const m of serverMessages) if (!/^HERA_/.test(m)) used.add(m);
 

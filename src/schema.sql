@@ -140,3 +140,24 @@ CREATE TABLE IF NOT EXISTS dbmodes(
  discard INTEGER NOT NULL DEFAULT 0,
  created INTEGER NOT NULL DEFAULT (unixepoch())
 );
+
+-- Module Manager (lab/modules.py). The agent writes `modules` (catalog entry plus installed, enabled and healthy) and
+-- answers `module_plans`; the panel only reads the first and queues the second. Applying a plan is a command run on
+-- the server, never something the panel does.
+CREATE TABLE IF NOT EXISTS modules(
+ id TEXT PRIMARY KEY,
+ info TEXT NOT NULL,
+ installed INTEGER NOT NULL DEFAULT 0,
+ enabled INTEGER NOT NULL DEFAULT 0,
+ healthy INTEGER NOT NULL DEFAULT 0,
+ detail TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS module_plans(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ request TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','done','error')),
+ result TEXT NOT NULL DEFAULT '{}',
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);

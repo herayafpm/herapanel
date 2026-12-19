@@ -18,6 +18,7 @@ import database
 import dbmove
 import downloads
 import isolation as linux
+import modules
 import siterestore
 import sitepurge
 import installretry
@@ -358,6 +359,7 @@ def main():
     dbmove.recover(db,query,descriptor)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
     booted, probe_at, give_up = False, 0, time.time() + 180
+    catalog, refreshed = modules.load_catalog(), 0
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
     # restore or install for one customer no longer blocks the others.
     while True:
@@ -398,6 +400,14 @@ def main():
         wanted = webhook.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if wanted and webhook.claim(db,wanted[0]):
             pool.submit(wanted[1]['linux_user'],'heavy',webhook_task,wanted[0],wanted[1],done=release_routes)
+        try:    # Module Manager: planning and status only, the server is never changed from here
+            module_state = modules.load_state()
+            modules.process(db,catalog,module_state,lambda: modules.usage_from_db(db))
+            if time.time()-refreshed >= 30:
+                refreshed = time.time()
+                modules.refresh(db,catalog,module_state)
+        except Exception:
+            traceback.print_exc()
         time.sleep(.2)
 
 
