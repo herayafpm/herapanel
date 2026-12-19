@@ -38,13 +38,31 @@ curl --resolve selaras.example:18443:127.0.0.1 --cacert /etc/hera/tls/hp_panel_3
 
 Untuk domain milik operator, buat situs baru dengan nama domain publik yang tepat. Konfigurasikan gerbang HTTPS agar meneruskan SNI dan trafik TLS ke 127.0.0.1:18443 di WSL. Jangan meneruskan port admin 8787. Port 443 yang sudah dipakai tidak diubah. Uji rute dari luar sebelum mengalihkan trafik pengguna.
 
-Konfigurasi operator root 0600 di `/etc/hera/hp_panel_ID.json` mengikuti format ini. Ganti seluruh nilai contoh. Gunakan IP publik yang dapat dirutekan.
+### Profil DNS per situs
+
+Buat profil hanya setelah memeriksa kepemilikan domain. Agen membaca `/etc/hera/hp_panel_ID.json` berdasarkan ID situs di database. Gunakan pemilik root dan izin 0600. Nama domain harus sama dengan nama situs. Tab **DNS & HTTPS** menampilkan penyedia dan tujuan A. Pemilik situs dan reseller tidak memiliki akses ke antrean operasi admin.
+
+**Manual** menampilkan record yang harus dipasang di penyedia. Tombol **Periksa record A** membandingkan hasil resolver host dengan alamat yang ditetapkan. Resolver host bisa memakai cache atau data lokal.
+
+```json
+{"provider":"manual","domain":"app.example","ipv4":"192.0.2.10"}
+```
+
+**PowerDNS** menggunakan API di 127.0.0.1. Sediakan zona terlebih dahulu. Simpan kunci API mentah di `/etc/hera/hp_panel_ID.key`, milik root dengan izin 0600. Jangan membuka API ke internet. Batasi kunci dan jalur akses di sisi penyedia. Agen hanya meminta perubahan record A untuk nama situs di dalam zona yang ditentukan. Record A, AAAA atau CNAME yang bertentangan menghentikan operasi. Penulisan diikuti pembacaan ulang. Hindari perubahan paralel dari alat lain karena API menggunakan penggantian RRset.
+
+```json
+{"provider":"powerdns","domain":"app.toko.test","zone":"toko.test","ipv4":"192.0.2.10","port":8081}
+```
+
+Nilai contoh manual dan PowerDNS hanya untuk lab. Profil tidak mengubah delegasi di registrar. Periksa jawaban otoritatif dan pertahankan MX, TXT, DKIM, serta DMARC sebelum memindahkan zona. Jika API tidak dapat dihubungi setelah penulisan, periksa status di penyedia sebelum mengulangi tindakan.
+
+**Cloudflare** tetap menjadi bawaan untuk konfigurasi lama tanpa `provider`. HTTPS otomatis tersedia pada profil ini. Ganti seluruh nilai contoh. Gunakan IP publik yang dapat dirutekan.
 
 ```json
 {"domain":"app.example","zone_id":"ID_ZONA_CLOUDFLARE","ipv4":"IP_PUBLIK","email":"admin@example.test"}
 ```
 
-Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris `dns_cloudflare_api_token = TOKEN` dengan izin DNS terbatas pada zona tersebut. Jangan memasukkan kredensial ke Git atau chat. Pilih Terbitkan record A. Agen menolak record A, AAAA atau CNAME yang bertentangan. Setelah propagasi, pilih Aktifkan HTTPS otomatis. Tindakan itu mengajukan sertifikat publik Let's Encrypt melalui DNS-01 dan menyetujui ketentuan ACME. Certbot timer memperbarui sertifikat dan menjalankan deploy hook untuk memuat ulang Nginx. Periksa dengan certbot renew --dry-run setelah penerbitan. Integrasi hanya mencakup A IPv4 Cloudflare tanpa proxy. Belum ada editor zona umum atau pengalihan HTTP publik.
+Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris `dns_cloudflare_api_token = TOKEN` dengan izin DNS terbatas pada zona tersebut. Jangan memasukkan kredensial ke Git atau chat. Pilih Terbitkan record A. Agen menolak record A, AAAA atau CNAME yang bertentangan. Setelah propagasi, pilih Aktifkan HTTPS otomatis. Tindakan itu mengajukan sertifikat publik Let's Encrypt melalui DNS-01 dan menyetujui ketentuan ACME. Certbot timer memperbarui sertifikat dan menjalankan deploy hook untuk memuat ulang Nginx. Periksa dengan certbot renew --dry-run setelah penerbitan. Integrasi Cloudflare hanya mencakup A IPv4 tanpa proxy. Belum ada editor zona umum atau pengalihan HTTP publik.
 
 ## Verifikasi
 

@@ -182,7 +182,43 @@ Jika audit berubah, timer sudah membersihkan catatan atau mailbox sibuk, buat pr
 
 #### Riwayat pembersihan audit
 
+Untuk pembersihan sekali pakai, isi batas jumlah dan umur lalu pilih **Pratinjau pembersihan riwayat**. Panel menghitung seluruh catatan yang tersimpan per mailbox di domain tersebut, termasuk yang tersembunyi oleh filter atau batas tampilan. Untuk setiap batas, sistem memakai aturan yang lebih ketat antara isian dan retensi tersimpan. Periksa jumlah awal, yang akan dihapus dan yang tersisa. Pilih **Bersihkan riwayat sekarang** dan konfirmasi penghapusan permanen. Jika data berubah, ulangi pratinjau. Tindakan ini mempertahankan retensi tersimpan, audit notifikasi dan antrean email serta tidak menambah catatan pembersihan baru.
+
+Bagian **Catatan riwayat yang akan dihapus** menampilkan hingga 20 catatan per halaman. Setiap catatan memuat mailbox, waktu lokal, sumber, pelaksana, hasil pembersihan audit saat itu, batas retensi saat itu, dan alasan catatan masuk daftar penghapusan. Sistem memeriksa umur terlebih dahulu, lalu jumlah per mailbox. Tombol **Bersihkan riwayat sekarang** berlaku untuk seluruh halaman. Jika data berubah saat berpindah halaman, buat pratinjau baru.
+
+Gunakan **Mailbox pratinjau** dan **Alasan penghapusan** secara terpisah atau bersamaan. Panel menghitung hasil di seluruh halaman dan kembali ke halaman pertama saat filter berubah. Saat filter aktif, **Bersihkan hasil filter** hanya menghapus catatan yang cocok di semua halaman. Tombol nonaktif jika hasil kosong. Periksa jumlah, domain, mailbox dan alasan dalam dialog sebelum mengonfirmasi. Untuk membersihkan semua calon penghapusan domain, pilih **Reset filter pratinjau** terlebih dahulu. Pembersihan manual tidak mengubah kebijakan retensi. Timer tetap dapat menghapus catatan lain yang mencapai batas umur tersimpan.
+
+**Balikkan pilihan di halaman ini** mengubah status centang setiap catatan pada halaman aktif saja. Pilihan di halaman lain tetap sama. Di tampilan khusus, hanya catatan yang tampil pada halaman tersebut saat tombol ditekan yang berubah. Catatan yang kemudian masuk ke halaman itu tidak ikut berubah.
+
+**Balikkan pilihan di semua halaman hasil filter** mencentang semua catatan yang belum dicentang dan membatalkan semua centang sebelumnya. Tombol ini berlaku untuk seluruh hasil filter, termasuk catatan yang tidak terlihat di tampilan khusus. Tanpa filter, pembalikan mencakup seluruh pratinjau. Tekan dua kali tanpa mengubah filter atau centang untuk mengembalikan pilihan awal.
+
+Gunakan **Pilih semua hasil filter di semua halaman** untuk mencentang seluruh hasil yang cocok. Tanpa filter, tombol ini memilih semua calon penghapusan. Anda dapat membatalkan centang tertentu sebelum mengekspor atau menghapus pilihan.
+
+Untuk memilih satu per satu, centang catatan pada halaman mana pun. Pilihan tetap tersimpan saat berpindah halaman. **Pilih semua di halaman ini** dan **Batalkan pilihan di halaman ini** hanya mengubah centang pada halaman aktif. **Bersihkan pilihan** menggantikan tombol pembersihan massal selama ada centang. Periksa jumlah pilihan seluruh halaman sebelum mengonfirmasi. Membatalkan dialog mempertahankan centang. **Kosongkan pilihan di semua halaman**, perubahan filter atau pratinjau baru menghapus centang tanpa menghapus catatan. Jika data berubah, buat pratinjau baru dan pilih ulang.
+
+**Tampilkan hanya catatan yang belum dicentang** menampilkan sisa hasil filter dari semua halaman dengan nomor asli. Catatan yang baru dicentang langsung keluar dari daftar. Jika semuanya dicentang, panel kembali ke semua hasil. Tampilan ini tidak mengubah cakupan ekspor CSV maupun pembersihan.
+
+**Tampilkan hanya catatan yang dicentang** menggabungkan pilihan dari semua halaman dalam urutan hasil filter. Nomor catatan tetap sama. Membatalkan centang langsung mengeluarkan catatan dari tampilan ini. **Kembali ke semua hasil** membuka halaman semula tanpa mengubah pilihan. Jika semua centang dibatalkan, panel kembali otomatis ke semua hasil.
+
+**Ekspor CSV belum dicentang di halaman ini** mengunduh hanya baris tanpa centang yang tampil pada halaman aktif, sesuai urutan tampilan. Angka pada tombol menunjukkan jumlah baris yang akan diunduh. Tombol nonaktif jika tidak ada baris tanpa centang pada halaman tersebut. Pilihan di semua halaman tetap tersimpan.
+
+**Ekspor CSV dicentang di halaman ini** mengunduh hanya catatan yang dicentang pada halaman aktif dalam urutan tampilan. Angka pada tombol menunjukkan jumlah centang di halaman tersebut. Jika semua centang berada di halaman lain, tombol ini nonaktif. Gunakan **Ekspor CSV pilihan** untuk menyertakan centang dari semua halaman.
+
+**Ekspor CSV halaman ini** mengunduh semua catatan pada halaman aktif sesuai urutan tampilan, termasuk baris yang perlu digulir untuk dibaca. Pada tampilan khusus, CSV hanya memuat catatan yang tampil di halaman tersebut. Angka pada tombol menunjukkan jumlah baris data. Nama file menyertakan nomor halaman. Ekspor mempertahankan pilihan di semua halaman.
+
+**Ekspor CSV belum dicentang** mengunduh semua catatan yang belum dicentang di seluruh halaman hasil filter, sesuai urutan pratinjau. Angka pada tombol menunjukkan jumlah catatan yang akan diunduh. Jika belum ada centang, CSV memuat seluruh hasil filter. Tombol nonaktif jika tidak ada catatan yang tersisa. Ekspor mempertahankan centang dan halaman aktif.
+
+Centang catatan di satu atau beberapa halaman lalu pilih **Ekspor CSV pilihan** untuk mengunduh hanya catatan yang dicentang dalam urutan pratinjau. Ekspor mempertahankan pilihan. Mengubah filter mengosongkan pilihan.
+
+Pilih **Ekspor CSV hasil filter** untuk mengunduh seluruh hasil yang cocok, termasuk catatan yang tidak dicentang. Jika hasil kosong, tombol ekspor nonaktif. Pilih **Reset filter pratinjau** lalu **Ekspor CSV seluruh pratinjau** untuk mengunduh semua calon penghapusan tanpa menghapus data. Kolom terakhir menjelaskan alasan penghapusan riwayat. Kolom **Dihapus** menunjukkan jumlah aktivitas audit yang dihapus pada pembersihan terdahulu. Waktu di CSV menggunakan UTC. Panel memeriksa ulang setiap halaman dan membatalkan unduhan jika pratinjau berubah atau tidak lengkap.
+
+Jalankan `node tests/mail-cleanup-preview.cjs` untuk menguji formulir di Chrome dengan data sementara di Ubuntu 24.04 WSL.
+
 Buka **Email internal → Retensi audit notifikasi email S3 → Riwayat pembersihan audit** untuk domain yang dipilih. Tekan **Perbarui riwayat pembersihan** setelah timer berjalan. Atur **Catatan pembersihan per mailbox** dari 1 hingga 100 (bawaan 25), lalu pilih **Simpan retensi pembersihan**. Pengaturan berlaku per domain. Penurunan batas memerlukan konfirmasi dan menghapus permanen catatan pembersihan terlama yang melebihi batas di setiap mailbox. Menaikkan batas tidak mengembalikan catatan yang terhapus. Pengaturan ini tidak mengubah retensi audit notifikasi atau antrean email.
+
+Atur **Umur riwayat pembersihan (hari)** secara terpisah dari umur audit notifikasi. Nilai 0 (bawaan untuk domain baru dan konfigurasi lama) menonaktifkan batas umur. Nilai 1–365 menghapus catatan saat umurnya mencapai jumlah hari tersebut, dihitung per 24 jam dalam UTC sejak pembersihan. Pengaktifan atau pengetatan batas memerlukan konfirmasi. Sistem menerapkan batas umur sebelum batas jumlah.
+
+Saat WSL aktif, timer backup memeriksa riwayat setiap menit. Riwayat yang dimuat ulang dan CSV langsung mengecualikan catatan kedaluwarsa, termasuk sebelum timer menghapusnya dari penyimpanan. Penghapusan catatan pembersihan tidak membuat catatan baru. Menonaktifkan batas umur tidak memulihkan catatan yang sudah kedaluwarsa.
 
 Daftar domain menggabungkan mailbox dan mengambil catatan terbaru sebanyak batas tersebut sebelum memfilter. Misalnya jika batasnya 25, setiap mailbox menyimpan hingga 25 catatan dan daftar domain menampilkan 25 catatan terbaru dari gabungan semua mailbox. Pilih 5, 10 (bawaan), 25 atau 50 baris per halaman. Perubahan filter atau ukuran halaman kembali ke halaman pertama. Total dan CSV mencakup semua hasil filter lintas halaman.
 

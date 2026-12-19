@@ -235,7 +235,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind in ('dns','https'):
-        return public_site.apply(site,kind,reload)
+        return public_site.apply(site,kind,reload,auth)
     raise ValueError('Operasi tidak tersedia.')
 
 
@@ -280,7 +280,9 @@ def process(db,query,descriptor,reload,restore_full):
     job=db.execute("SELECT * FROM operations WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
     if not job:
         return
-    db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=?",(job['id'],))
+    claimed = db.execute("UPDATE operations SET state='running',payload='{}' WHERE id=? AND state='queued'",(job['id'],))
+    if not claimed.rowcount:
+        return
     try:
         result=perform(db,job,query,descriptor,reload,restore_full)
         state='done'

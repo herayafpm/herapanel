@@ -355,11 +355,11 @@ m['write'](m['state_path'](key), json.dumps(state), 0o600)
       const cleanupPanel = logList.locator("..");
       const choose = (name,value) => cleanupPanel.locator('[name="'+name+'"]').selectOption(value);
       const downloadLogs = button(cleanupPanel,"Ekspor CSV pembersihan");
-      async function readCSV() {
+      async function readCSV(trigger=downloadLogs,prefix="pembersihan-audit-") {
         const pending = owner.waitForEvent("download");
-        await downloadLogs.click();
+        await trigger.click();
         const file = await pending;
-        assert.equal(file.suggestedFilename(),"pembersihan-audit-"+domain+".csv");
+        assert.equal(file.suggestedFilename(),prefix+domain+".csv");
         const contents = require("node:fs").readFileSync(await file.path(),"utf8");
         await file.delete();
         assert.equal(contents.charCodeAt(0),0xfeff);
@@ -429,10 +429,279 @@ m['write'](m['state_path'](key),json.dumps(state),0o600)
       assert.ok(await button(cleanupPanel,"Berikutnya").isDisabled());
       assert.deepEqual(await readCSV(),hundred.filter((line,i)=>!i || i%3===2));
       await button(cleanupPanel,"Reset filter pembersihan").click();
+      const ageField = cleanupForm.locator("[name=days]");
+      assert.equal(await ageField.inputValue(),"0");
+      await post(other,{...setting,days:1,confirm:true},403);
+      assert.ok((await post(owner,{...setting,days:1})).error);
+      await ageField.fill("1");
+      owner.once("dialog",d=>d.accept());
+      await saveCleanup(100);
+      assert.equal((await post(owner,logsRequest)).cleanupDays,1);
+      linux(["python3","-"],`
+import runpy,json
+from datetime import datetime,timezone,timedelta
+m = runpy.run_path('/opt/hera/mail-admin.py')
+key = '${box}'
+state = m['read_state'](key)
+for item in state['cleanup_history'][38:]:
+    item['time'] = (datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
+m['write'](m['state_path'](key),json.dumps(state),0o600)
+`);
+      const storedLogs = () => Number(linux(["python3","-c","import json; print(len(json.load(open('"+path+"'))['cleanup_history']))"]));
+      assert.equal(storedLogs(),100);
+      const previewLogs = button(cleanupForm,"Pratinjau pembersihan riwayat");
+      const exportPreview = button(cleanupForm,"Ekspor CSV seluruh pratinjau");
+      const previewFile = () => readCSV(exportPreview,"pratinjau-pembersihan-");
+      const detailList = cleanupForm.getByRole("list",{name:"Catatan yang akan dihapus"});
+      await previewLogs.click();
+      await button(cleanupForm,"Bersihkan riwayat sekarang (62)").waitFor();
+      assert.equal(await detailList.getByText(/Mencapai batas umur/).count(),20);
+      const aged = await previewFile();
+      assert.equal(aged.length,63);
+      assert.ok(aged.slice(1).every(line=>line.endsWith(',"Mencapai batas umur"')));
+      const extra = "preview-"+require("node:crypto").randomBytes(5).toString("hex")+"@"+domain;
+      const extraPath = "/etc/hera-mail/s3-last-"+extra+".json";
+      linux(["python3","-"],`
+import json,os
+rows = json.load(open('${path}'))['cleanup_history'][-2:]
+with os.fdopen(os.open('${extraPath}',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as f:
+    json.dump(dict(history=[],cleanup_history=rows),f)
+`);
+      try {
+        await limitField.fill("10");
+        await previewLogs.click();
+        const mailbox = cleanupForm.getByLabel("Mailbox pratinjau");
+        const reason = cleanupForm.getByLabel("Alasan penghapusan");
+        const filteredCSV = button(cleanupForm,"Ekspor CSV hasil filter");
+        const expectCount = (n,total=92)=>cleanupForm.getByText(new RegExp("^"+n+" dari "+total+" catatan cocok")).waitFor();
+        await expectCount(92);
+        assert.deepEqual(await mailbox.locator("option").allTextContents(),["Semua mailbox",...[box,extra].sort()]);
+        await reason.selectOption("age");
+        await expectCount(64);
+        await mailbox.selectOption(box);
+        await expectCount(62);
+        assert.deepEqual(await readCSV(filteredCSV,"pratinjau-pembersihan-"),aged);
+        await reason.selectOption("limit");
+        await expectCount(28);
+        await button(cleanupForm,"Rincian berikutnya").click();
+        await cleanupForm.getByText("Halaman 2 dari 2").waitFor();
+        assert.equal(await detailList.getByRole("listitem").count(),8);
+        assert.deepEqual(await readCSV(filteredCSV,"pratinjau-pembersihan-"),
+          [aged[0],...hundred.slice(11,39).map(line=>line+',"Melebihi batas jumlah"')]);
+        await mailbox.selectOption(extra);
+        await cleanupForm.getByText("Tidak ada catatan yang cocok.").waitFor();
+        assert.ok(await filteredCSV.isDisabled());
+        assert.ok(await button(cleanupForm,"Bersihkan hasil filter (0)").isDisabled());
+        assert.equal(await detailList.getByRole("listitem").count(),0);
+        await reason.selectOption("");
+        await expectCount(2);
+        assert.deepEqual(await readCSV(filteredCSV,"pratinjau-pembersihan-"),
+          [aged[0],...aged.slice(-2).map(line=>line.replace(box,extra))]);
+        const filteredRequest = {action:"preview_cleanup_history",domain,limit:10,days:1,mailbox:extra,reason:"age"};
+        await post(other,filteredRequest,403);
+        assert.ok((await post(other,{...filteredRequest,domain:"selaras.mail.test"})).error);
+        assert.ok((await post(owner,{...filteredRequest,mailbox:"budi@selaras.mail.test"})).error);
+        await button(cleanupForm,"Reset filter pratinjau").click();
+        await expectCount(92);
+        assert.deepEqual(await readCSV(exportPreview,"pratinjau-pembersihan-").then(lines=>lines.length),93);
+        console.log("PASS two mailbox filters, both reasons, pagination, empty, reset, exact CSV and tenant isolation");
+        const readState = file=>JSON.parse(linux(["cat",file]));
+        const original = readState(path);
+        const sample = {...readState(extraPath),cleanup_history:[
+          ...original.cleanup_history.slice(0,38),...original.cleanup_history.slice(-2)]};
+        linux(["python3","-c","import sys; open('"+extraPath+"','w').write(sys.stdin.read())"],JSON.stringify(sample));
+        await previewLogs.click();
+        await expectCount(120,120);
+        await mailbox.selectOption(extra);
+        await expectCount(30,120);
+        await reason.selectOption("limit");
+        await expectCount(28,120);
+        await button(cleanupForm,"Rincian berikutnya").click();
+        await cleanupForm.getByText("Halaman 2 dari 2").waitFor();
+        const selected = button(cleanupForm,"Bersihkan hasil filter (28)");
+        assert.equal(await button(cleanupForm,"Bersihkan riwayat sekarang (120)").count(),0);
+        let question;
+        owner.once("dialog",d=>{question=d.message(); return d.dismiss();});
+        await selected.click();
+        assert.ok(question.includes(extra) && question.includes("28 catatan") && question.includes("Melebihi batas jumlah"));
+        const q = {...filteredRequest,reason:"limit"};
+        const snapshot = (await post(owner,q)).preview;
+        const cmd = {...q,action:"clean_cleanup_history",filtered:true,confirm:true,token:snapshot.selectionToken};
+        await post(other,cmd,403);
+        for (const change of [{confirm:false},{reason:"age"},{mailbox:box},{token:snapshot.token},{filtered:false}])
+          assert.ok((await post(owner,{...cmd,...change})).error);
+        assert.deepEqual(readState(extraPath),sample);
+        owner.once("dialog",d=>d.accept());
+        await selected.click();
+        await cleanupForm.getByText(/28 catatan riwayat dihapus/).waitFor();
+        assert.deepEqual(readState(extraPath),{...sample,cleanup_history:[
+          ...sample.cleanup_history.slice(0,10),...sample.cleanup_history.slice(-2)]});
+        assert.deepEqual(readState(path),original);
+        assert.ok((await post(owner,cmd)).error);
+        assert.deepEqual(await post(other,{...logsRequest,domain:"selaras.mail.test"}),otherLogs);
+        console.log("PASS filtered deletion 28 of 120 across pages, cancel, confirm, tamper, replay and tenant isolation");
+        linux(["python3","-c","import sys; open('"+extraPath+"','w').write(sys.stdin.read())"],JSON.stringify(sample));
+        await limitField.fill("10");
+        await previewLogs.click();
+        await expectCount(120,120);
+        await mailbox.selectOption(extra);
+        await expectCount(30,120);
+        const mark = n=>detailList.getByRole("checkbox",{name:"Pilih catatan "+n+" "+extra,exact:true});
+        await mark(1).check();
+        await reason.selectOption("limit");
+        await expectCount(28,120);
+        assert.ok(!await mark(1).isChecked());
+        await mark(2).check();
+        await button(cleanupForm,"Kosongkan pilihan di semua halaman").click();
+        assert.ok(!await mark(2).isChecked());
+        await mark(1).check();
+        await mark(20).check();
+        await button(cleanupForm,"Rincian berikutnya").click();
+        await mark(21).check();
+        await mark(28).check();
+        await mark(21).uncheck();
+        await button(cleanupForm,"Rincian sebelumnya").click();
+        assert.ok(await mark(1).isChecked() && await mark(20).isChecked());
+        assert.equal(await detailList.locator("input:checked").count(),2);
+        const picked = button(cleanupForm,"Bersihkan pilihan (3)");
+        assert.equal(await selected.count(),0);
+        owner.once("dialog",d=>{question=d.message(); return d.dismiss();});
+        await picked.click();
+        assert.ok(question.includes("3 catatan") && question.includes(extra) && question.includes("dicentang"));
+        assert.deepEqual(readState(extraPath),sample);
+        await button(cleanupForm,"Rincian berikutnya").click();
+        assert.ok(await mark(28).isChecked() && !await mark(21).isChecked());
+        const individual = {...q,action:"clean_cleanup_history",confirm:true,picks:[1,20,28],
+          token:(await post(owner,q)).preview.pickToken};
+        await post(other,individual,403);
+        for (const change of [{confirm:false},{mailbox:box},{reason:"age"},{filtered:true},
+          {picks:[]},{picks:[1,1]},{picks:[1,29]},{token:snapshot.selectionToken}])
+          assert.ok((await post(owner,{...individual,...change})).error);
+        assert.deepEqual(readState(extraPath),sample);
+        owner.once("dialog",d=>d.accept());
+        await picked.click();
+        await cleanupForm.getByText("3 catatan riwayat dihapus. Retensi tersimpan tidak berubah.",{exact:true}).waitFor();
+        assert.deepEqual(readState(extraPath),{...sample,cleanup_history:
+          sample.cleanup_history.filter((_,i)=>![10,29,37].includes(i))});
+        assert.deepEqual(readState(path),original);
+        assert.ok((await post(owner,individual)).error);
+        assert.deepEqual(await post(other,{...logsRequest,domain:"selaras.mail.test"}),otherLogs);
+        console.log("PASS individual positions 1,20,28 across pages, reset, cancel, confirm, replay, tenant isolation");
+      } finally {
+        linux(["unlink",extraPath]);
+      }
+      await limitField.fill("100");
+      assert.equal(storedLogs(),100);
+      assert.deepEqual(await readCSV(),hundred.slice(0,39));
+      await choose("source","manual");
+      assert.deepEqual(await readCSV(),hundred.slice(0,39).filter((line,i)=>!i || i%3===2));
+      await button(cleanupPanel,"Reset filter pembersihan").click();
+      linux(["systemctl","start","hera-mail-backup.service"]);
+      assert.equal(storedLogs(),38);
+      assert.deepEqual(await readCSV(),hundred.slice(0,39));
+      assert.deepEqual(await audit(),oldAudit);
+      console.log("PASS cleanup age, fresh CSV, 100 to 38 by timer, audit unchanged");
+      const historyQuery = {action:"preview_cleanup_history",domain,limit:10,days:1};
+      await post(other,historyQuery,403);
+      const historyPreview = (await post(owner,historyQuery)).preview;
+      assert.deepEqual(historyPreview.rows,[{address:box,total:38,remove:28,keep:10}]);
+      const historyCmd = {...historyQuery,action:"clean_cleanup_history",confirm:true,token:historyPreview.token};
+      await post(other,historyCmd,403);
+      assert.ok((await post(owner,{...historyCmd,confirm:false})).error);
+      assert.equal(storedLogs(),38);
+      const candidates = (await logs()).slice(10);
+      const nextQuery = {...historyQuery,page:2,token:historyPreview.token};
+      await post(other,nextQuery,403);
+      assert.ok((await post(other,{...nextQuery,domain:"selaras.mail.test"})).error);
+      const nextPreview = (await post(owner,nextQuery)).preview;
+      assert.deepEqual([...historyPreview.details,...nextPreview.details],
+        candidates.map(r=>({...r,reason:"limit"})));
+      const cleanLogs = button(cleanupForm,"Bersihkan riwayat sekarang (28)");
+      await previewLogs.click();
+      assert.ok(await button(cleanupForm,"Bersihkan riwayat sekarang (0)").isDisabled());
+      assert.ok(await exportPreview.isDisabled());
+      await limitField.fill("10");
+      await previewLogs.click();
+      await cleanupForm.getByText(box+" · 38 catatan · 28 akan dihapus · 10 tersisa",{exact:true}).waitFor();
+      const checkDetails = async expected => {
+        const items = detailList.getByRole("listitem");
+        assert.deepEqual(await items.locator("time").evaluateAll(nodes=>nodes.map(n=>n.dateTime)),
+          expected.map(r=>r.time));
+        const sources = {manual:"Manual",timer:"Otomatis · Timer",policy:"Perubahan retensi"};
+        (await items.allInnerTexts()).forEach((text,i)=>{
+          const r = expected[i];
+          assert.ok(text.includes(box+" · Melebihi batas jumlah"));
+          assert.ok(text.includes(sources[r.source]+" · "+(r.actor == null ? "Sistem" : "Akun #"+r.actor)));
+          assert.ok(text.includes(r.before+" awal · "+r.removed+" dihapus · "+r.remaining+" tersisa"));
+          assert.ok(!text.includes("selaras.mail.test"));
+        });
+      };
+      await checkDetails(candidates.slice(0,20));
+      await button(cleanupForm,"Rincian berikutnya").click();
+      await cleanupForm.getByText("Halaman 2 dari 2").waitFor();
+      await checkDetails(candidates.slice(20));
+      const exported = await previewFile();
+      assert.deepEqual(exported,[hundred[0]+',"Alasan penghapusan riwayat"',
+        ...hundred.slice(11,39).map(line=>line+',"Melebihi batas jumlah"')]);
+      assert.ok(!exported.join("").includes(historyPreview.token));
+      assert.equal(storedLogs(),38);
+      await button(cleanupForm,"Rincian sebelumnya").click();
+      await cleanupForm.getByText("Halaman 1 dari 2").waitFor();
+      await checkDetails(candidates.slice(0,20));
+      console.log("PASS exact history details, age and count reasons, 20+8 rows and cross-tenant denial");
+      assert.deepEqual(await readCSV(),hundred.slice(0,39));
+      let prompt;
+      owner.once("dialog",d=>{prompt=d.message(); return d.dismiss();});
+      await cleanLogs.click();
+      assert.ok(prompt.includes("28 catatan") && prompt.includes(domain));
+      assert.equal(storedLogs(),38);
+      linux(["python3","-"],`
+import runpy,json
+m = runpy.run_path('/opt/hera/mail-admin.py')
+key = '${box}'
+state = m['read_state'](key)
+state['cleanup_history'][-1]['actor'] = 999
+m['write'](m['state_path'](key),json.dumps(state),0o600)
+`);
+      assert.ok((await post(owner,nextQuery)).error);
+      const unexpected = [];
+      const capture = file=>unexpected.push(file);
+      owner.on("download",capture);
+      await exportPreview.click();
+      await cleanupForm.getByText(/CSV tidak diunduh/).waitFor();
+      assert.equal(await cleanLogs.count(),0);
+      await previewLogs.click();
+      await cleanLogs.waitFor();
+      owner.off("download",capture);
+      assert.equal(unexpected.length,0);
+      console.log("PASS preview CSV across pages, age and count, stale export blocked, tenant isolation");
+      linux(["python3","-"],`
+import runpy,json
+m = runpy.run_path('/opt/hera/mail-admin.py')
+key = '${box}'
+state = m['read_state'](key)
+state['cleanup_history'][-1]['actor'] = 998
+m['write'](m['state_path'](key),json.dumps(state),0o600)
+`);
+      owner.once("dialog",d=>d.accept());
+      await cleanLogs.click();
+      await cleanupForm.getByText(/Buat pratinjau baru/).waitFor();
+      assert.equal(storedLogs(),38);
+      await previewLogs.click();
+      owner.once("dialog",d=>d.accept());
+      await cleanLogs.click();
+      await cleanupForm.getByText(/28 catatan riwayat dihapus/).waitFor();
+      assert.equal(storedLogs(),10);
+      assert.equal(await limitField.inputValue(),"100");
+      assert.equal(await ageField.inputValue(),"1");
+      assert.deepEqual(await readCSV(),hundred.slice(0,11));
+      assert.deepEqual(await audit(),oldAudit);
+      assert.deepEqual(await post(other,{...logsRequest,domain:"selaras.mail.test"}),otherLogs);
+      console.log("PASS dashboard history preview, cancel, stale data rejection, confirm 38 to 10, CSV, retention and tenant isolation");
       await limitField.fill("1");
       owner.once("dialog",d=>d.dismiss());
       await button(cleanupForm,"Simpan retensi pembersihan").click();
-      assert.equal((await logs()).length,100);
+      assert.equal((await logs()).length,10);
       owner.once("dialog",d=>d.accept());
       await saveCleanup(1);
       assert.deepEqual(await readCSV(),hundred.slice(0,2));

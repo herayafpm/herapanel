@@ -1,4 +1,5 @@
 import {cleanupCSV, cleanupSources, emptyCleanup, filterCleanups, type CleanupRecord, auditActions, auditResults, auditCSV, emptyFilters, filterAudit, type NoticeAudit} from "./noticeAudit";
+import {cleanupReasons, previewCSV, type CleanupDetail} from "./noticeAudit";
 import React, { useEffect, useRef, useState } from "react";
 
 type Mailbox = { address: string; quota: number; usedKiB: number | null };
@@ -14,10 +15,14 @@ type Notice = {
   status:"sent"|"pending"|"failed"|"paused"|"cancelled";
 };
 type CleanupPreview = {
+  review?: {unchecked:boolean; page:number; records:Map<number,CleanupDetail>};
+  details?:CleanupDetail[]; page?:number; pages?:number;
+  matched?:number; mailbox?:string; reason?:keyof typeof cleanupReasons; selectionToken?:string|null;
+  first?:number; pickToken?:string|null; picks?:number[];
   rows:{address:string;total:number;remove:number;keep:number}[];
   remove:number; token:string; limit:number; days:number;
 };
-type MailData = { cleanupLimit?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[] };
+type MailData = { cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[] };
 type MailReply = MailData | { error: string } | null;
 
 function downloadCSV(name:string,csv:string) {
@@ -194,6 +199,7 @@ function CleanupHistory({domain,request,version}: {
   const [refresh,reload] = useState(0);
   const [rows,setRows] = useState<CleanupRecord[]>();
   const [limit,setLimit] = useState(25);
+  const [days,setDays] = useState(0);
   const [saving,setSaving] = useState(false);
   const [message,setMessage] = useState("");
   const [page,setPage] = useState(1);
@@ -210,18 +216,109 @@ function CleanupHistory({domain,request,version}: {
     onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLSelectElement>) =>
       {setPage(1); setFilters({...filters,[key]:e.currentTarget.value});}
   });
+  const [preview,setPreview] = useState<CleanupPreview>();
+  function resetPreview() { setPreview(undefined); setMessage(""); }
+  async function readPreview(form:HTMLFormElement, mode:"all"|"page"|"pageSelected"|"pageUnselected"|"selected"|"unselected"|"review"|"unchecked") {
+    if (!preview?.matched || !preview.pages || !form.reportValidity()) return;
+    const reviewing = mode === "review" || mode === "unchecked";
+    const included = mode === "pageSelected" ? selectedOnPage :
+      mode === "pageUnselected" ? unselectedOnPage :
+      mode === "page" ? new Set(pagePositions) : mode === "selected" ? picked : undefined;
+    const expected = included ? included.size :
+      mode === "unselected" ? preview.matched - picked.size : preview.matched;
+    if (expected <= 0 || (mode !== "all" && !preview.pickToken)) return;
+    const fields = new FormData(form);
+    const query = {action:"preview_cleanup_history",domain,token:preview.token,
+      mailbox:preview.mailbox,reason:preview.reason,
+      limit:Number(fields.get("limit")),days:Number(fields.get("days"))};
+    setExporting(true);
+    try {
+      const rows = new Map<number,CleanupDetail>();
+      let seen = 0;
+      for (let page=1;page<=preview.pages;page++) {
+        const reply = await request({...query,page});
+        if (!reply || "error" in reply) throw Error();
+        const part = reply.preview;
+        if (!part?.details || part.token !== preview.token || part.page !== page ||
+            part.pages !== preview.pages || part.remove !== preview.remove ||
+            part.mailbox !== preview.mailbox || part.reason !== preview.reason || part.matched !== preview.matched) throw Error();
+        if (part.first !== seen+1 || (mode !== "all" && part.pickToken !== preview.pickToken)) throw Error();
+        for (const detail of part.details) {
+          seen++;
+          if (included && !included.has(seen)) continue;
+          if (mode === "unselected" && picked.has(seen)) continue;
+          rows.set(seen,detail);
+        }
+      }
+      if (seen !== preview.matched || rows.size !== expected) throw Error();
+      if (reviewing) {
+        setPreview(current=>current === preview ? {...preview,review:{unchecked:mode === "unchecked",page:1,records:rows}} : current);
+        return;
+      }
+      const scope = mode === "pageSelected" ? "pilihan-halaman-"+currentPage+"-" :
+        mode === "pageUnselected" ? "belum-dicentang-halaman-"+currentPage+"-" :
+        mode === "page" ? "halaman-"+currentPage+"-" :
+        mode === "selected" ? "pilihan-" : mode === "unselected" ? "belum-dicentang-" : "";
+      downloadCSV("pratinjau-pembersihan-"+scope+domain,previewCSV([...rows.values()]));
+    } catch {
+      setPreview(undefined);
+      setMessage(reviewing ? "Rincian tidak dapat ditampilkan. Buat pratinjau baru." : "CSV tidak diunduh. Buat pratinjau baru untuk memeriksa data terkini.");
+    } finally { setExporting(false); }
+  }
+  async function cleanHistory(form:HTMLFormElement, execute:boolean, page?:number,
+    mailbox=preview?.mailbox, reason:string|undefined=preview?.reason) {
+    if (!form.reportValidity()) return;
+    const fields = new FormData(form);
+    const picks = execute ? preview?.picks : undefined;
+    const filtered = execute && !picks?.length && !!(preview?.mailbox || preview?.reason);
+    const count = picks?.length || (filtered ? preview?.matched : preview?.remove);
+    if (execute) {
+      if (!count || (filtered && !preview?.selectionToken) || (picks?.length && !preview?.pickToken)) return;
+      const scope = picks?.length ? "Hanya catatan yang dicentang di semua halaman: " +
+        (preview?.mailbox || "Semua mailbox") + " · " + (preview?.reason ? cleanupReasons[preview.reason] : "Semua alasan") + ". " :
+        filtered ? "Hanya hasil filter di semua halaman (" + (preview?.mailbox || "Semua mailbox") +
+        " · " + (preview?.reason ? cleanupReasons[preview.reason] : "Semua alasan") + "). " : "";
+      if (!window.confirm("Hapus permanen " + count + " catatan riwayat pembersihan di " +
+          domain + "? " + scope + "Audit notifikasi dan retensi tersimpan tidak berubah.")) return;
+    }
+    if (!page) resetPreview();
+    setSaving(true);
+    try {
+      const reply = await request({action:execute ? "clean_cleanup_history" : "preview_cleanup_history",
+        domain,limit:Number(fields.get("limit")),days:Number(fields.get("days")),
+        ...(picks?.length ? {picks,mailbox,reason} : filtered ? {filtered:true,mailbox,reason} : page ? {mailbox,reason} : {}),
+        confirm:execute,page,token:picks?.length ? preview?.pickToken : filtered ? preview?.selectionToken : execute || page ? preview?.token : undefined});
+      if (!reply || "error" in reply) throw Error();
+      if (!execute && reply.preview?.details && reply.preview.page === (page ?? 1) &&
+          (!page || reply.preview.token === preview?.token)) {
+        const same = page && reply.preview.pickToken === preview?.pickToken;
+        setPreview({...reply.preview,picks:same ? preview?.picks : []});
+      }
+      else if (execute && reply.removed && reply.removed === count) {
+        setMessage(reply.removed + " catatan riwayat dihapus. Retensi tersimpan tidak berubah.");
+        form.reset();
+        setPage(1);
+        reload(n => n+1);
+      } else throw Error();
+    } catch {
+      setPreview(undefined);
+      setMessage("Permintaan belum terkonfirmasi. Buat pratinjau baru untuk memeriksa data terkini.");
+    } finally { setSaving(false); }
+  }
   async function saveLimit(event:React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = Number(new FormData(event.currentTarget).get("limit"));
-    const reduce = value < limit;
+    const age = Number(new FormData(event.currentTarget).get("days"));
+    const reduce = value < limit || (age > 0 && (!days || age < days));
     if (reduce && !window.confirm("Hapus permanen riwayat pembersihan di luar " + value +
-      " catatan terbaru per mailbox di " + domain + "? Audit notifikasi tetap tersimpan.")) return;
+      " catatan terbaru per mailbox di " + domain + (age ? " atau berumur minimal " + age + " hari" : "") + "? Audit notifikasi tetap tersimpan.")) return;
     setSaving(true);
-    setMessage("");
+    resetPreview();
     try {
-      const reply = await request({action:"cleanup_retention",domain,limit:value,confirm:reduce});
-      if (!reply || "error" in reply || !reply.cleanups || reply.cleanupLimit !== value) throw Error();
+      const reply = await request({action:"cleanup_retention",domain,limit:value,days:age,confirm:reduce});
+      if (!reply || "error" in reply || !reply.cleanups || reply.cleanupLimit !== value || reply.cleanupDays !== age) throw Error();
       setLimit(value);
+      setDays(age);
       setRows(reply.cleanups);
       setPage(1);
       setMessage("Retensi riwayat pembersihan tersimpan.");
@@ -232,12 +329,13 @@ function CleanupHistory({domain,request,version}: {
   async function load() {
     const reply = await request({action:"audit_cleanup_history",domain});
     if (!reply || "error" in reply || !reply.cleanups || !reply.cleanupLimit) throw Error();
-    return {items:reply.cleanups,limit:reply.cleanupLimit};
+    return {items:reply.cleanups,limit:reply.cleanupLimit,days:reply.cleanupDays ?? 0};
   }
   async function download() {
     setExporting(true);
     try {
-      const {items:fresh,limit} = await load();
+      const {items:fresh,limit,days} = await load();
+      setDays(days);
       setLimit(limit);
       setRows(fresh);
       const matches = filterCleanups(fresh,filters);
@@ -253,19 +351,160 @@ function CleanupHistory({domain,request,version}: {
     let active = true;
     setError(false);
     setRows(undefined);
-    load().then(({items,limit}) => {
-      if (active) {setRows(items); setLimit(limit); }
+    setPreview(undefined);
+    load().then(({items,limit,days}) => {
+      if (active) {setRows(items); setLimit(limit); setDays(days); }
     }).catch(() => { if (active) setError(true); });
     return () => {active = false;};
   }, [domain,open,refresh,version]);
+  const review = preview?.review;
+  const reviewSize = 20;
+  const picked = new Set(preview?.picks);
+  const positions = review ? [...review.records.keys()].filter(n=>picked.has(n) !== review.unchecked) : [];
+  const detailPages = review ? Math.ceil(positions.length/reviewSize) : preview?.pages ?? 1;
+  const currentPage = review ? Math.min(review.page,detailPages) : preview?.page ?? 1;
+  const visible = review
+    ? positions.slice((currentPage-1)*reviewSize,currentPage*reviewSize).map(position=>({position,r:review.records.get(position)!}))
+    : preview?.details?.map((r,i)=>({position:(preview.first ?? 1)+i,r})) ?? [];
+  const pagePositions = visible.map(item=>item.position);
+  function updatePicks(picks:number[]) {
+    if (!preview) return;
+    const remaining = review?.unchecked ? (preview.matched ?? 0)-picks.length : picks.length;
+    setPreview({...preview,picks,review:remaining ? review : undefined});
+  }
+  function invertPicks() {
+    if (!preview?.matched || !preview.pickToken) return;
+    const next:number[] = [];
+    for (let position=1;position<=preview.matched;position++) {
+      if (!picked.has(position)) next.push(position);
+    }
+    updatePicks(next);
+  }
+  function changePage(form:HTMLFormElement,page:number) {
+    if (preview && review) setPreview({...preview,review:{...review,page}});
+    else cleanHistory(form,false,page);
+  }
+  const otherPicks = preview?.picks?.filter(n=>!pagePositions.includes(n)) ?? [];
+  const selectedOnPage = new Set(pagePositions.filter(n=>picked.has(n)));
+  const unselectedOnPage = new Set(pagePositions.filter(n=>!picked.has(n)));
+  const pickedHere = selectedOnPage.size;
   return <details onToggle={e => toggle(e.currentTarget.open)}>
     <summary style={{cursor:"pointer"}}>Riwayat pembersihan audit · {domain}</summary>
     <button type="button" disabled={exporting || saving} onClick={() => reload(n => n+1)}>Perbarui riwayat pembersihan</button>
-    {rows && !error && <form aria-label={"Retensi pembersihan " + domain} onSubmit={saveLimit}>
+    {rows && !error && <form aria-label={"Retensi pembersihan " + domain} onChange={resetPreview} onSubmit={saveLimit}>
       <label>Catatan pembersihan per mailbox
         <input key={limit} name="limit" type="number" required min={1} max={100} defaultValue={limit} disabled={saving || exporting}/>
       </label>
+      <label>Umur riwayat pembersihan (hari)
+        <input key={days} name="days" type="number" required min={0} max={365} defaultValue={days} disabled={saving || exporting}/>
+      </label>
+      <p>Isi 0 untuk menonaktifkan batas umur. Timer memeriksa riwayat setiap menit saat WSL aktif. Satu hari dihitung 24 jam.</p>
       <button disabled={saving || exporting}>Simpan retensi pembersihan</button>
+      <button type="button" disabled={saving || exporting} onClick={e => cleanHistory(e.currentTarget.form!,false)}>Pratinjau pembersihan riwayat</button>
+      {preview && <div>
+        <p>{domain} · Maksimal {preview.limit} catatan per mailbox · {preview.days ? preview.days + " hari" : "Tanpa batas umur"}. Ringkasan sebelum filter.</p>
+        <ul style={{maxHeight:180,overflowY:"auto"}}>{preview.rows.map(item =>
+          <li key={item.address}>{item.address} · {item.total} catatan · {item.remove} akan dihapus · {item.keep} tersisa</li>)}</ul>
+        {!!preview.remove && preview.details && <div role="region" aria-label="Rincian penghapusan" onChange={e=>e.stopPropagation()}>
+          <label>Mailbox pratinjau<select disabled={saving || exporting} value={preview.mailbox}
+            onChange={e=>cleanHistory(e.currentTarget.form!,false,1,e.currentTarget.value,preview.reason)}>
+            <option value="">Semua mailbox</option>
+            {preview.rows.filter(r=>r.remove).map(r=><option key={r.address} value={r.address}>{r.address}</option>)}
+          </select></label>
+          <label>Alasan penghapusan<select disabled={saving || exporting} value={preview.reason}
+            onChange={e=>cleanHistory(e.currentTarget.form!,false,1,preview.mailbox,e.currentTarget.value)}>
+            <option value="">Semua alasan</option>
+            {Object.entries(cleanupReasons).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+          </select></label>
+          <button type="button" disabled={saving || exporting || (!preview.mailbox && !preview.reason)}
+            onClick={e=>cleanHistory(e.currentTarget.form!,false,1,"","")}>Reset filter pratinjau</button>
+          <p aria-live="polite">{preview.matched} dari {preview.remove} catatan cocok. {preview.picks?.length || 0} dipilih di semua halaman.</p>
+          <p>Centang catatan di satu atau beberapa halaman untuk mengekspor atau menghapus pilihan Anda. Mengubah filter akan mengosongkan pilihan.</p>
+          <button type="button" disabled={saving || exporting || (!review && !preview.picks?.length)}
+            onClick={e=>review ? setPreview({...preview,review:undefined}) : readPreview(e.currentTarget.form!,"review")}>
+            {review ? "Kembali ke semua hasil" : "Tampilkan hanya catatan yang dicentang"}
+          </button>
+          {!review && <button type="button" disabled={saving || exporting || !preview.pickToken || !preview.matched || picked.size === preview.matched}
+            onClick={e=>readPreview(e.currentTarget.form!,"unchecked")}>
+            Tampilkan hanya catatan yang belum dicentang
+          </button>}
+          {review?.unchecked && <p aria-live="polite">{positions.length} catatan belum dicentang. Catatan yang Anda centang langsung keluar dari tampilan ini. Ekspor CSV pilihan tetap memuat catatan yang dicentang.</p>}
+          {review && !review.unchecked && <p>Hanya catatan yang dicentang. Nomor mengikuti urutan hasil filter. Gunakan Ekspor CSV pilihan untuk mengunduh semua centang.</p>}
+          {!review && <button type="button" disabled={saving || exporting || !preview.pickToken || !preview.matched || preview.picks?.length === preview.matched}
+            onClick={()=>setPreview({...preview,picks:Array.from({length:preview.matched ?? 0},(_,i)=>i+1)})}>
+            Pilih semua hasil filter di semua halaman ({preview.matched})
+          </button>}
+          <button type="button" disabled={saving || exporting || !preview.pickToken || !preview.matched}
+            onClick={invertPicks}>Balikkan pilihan di semua halaman hasil filter</button>
+          {!!pagePositions.length && <>
+            <button type="button" disabled={saving || exporting || !preview.pickToken || pickedHere === pagePositions.length}
+              onClick={()=>updatePicks([...otherPicks,...pagePositions])}>Pilih semua di halaman ini</button>
+            <button type="button" disabled={saving || exporting || !preview.pickToken}
+              onClick={()=>updatePicks([...otherPicks,...unselectedOnPage])}>
+              Balikkan pilihan di halaman ini
+            </button>
+            <button type="button" disabled={saving || exporting || !preview.pickToken || !pickedHere}
+              onClick={()=>updatePicks(otherPicks)}>Batalkan pilihan di halaman ini</button>
+          </>}
+          {!!preview.picks?.length && <button type="button" disabled={saving || exporting}
+            onClick={()=>updatePicks([])}>Kosongkan pilihan di semua halaman</button>}
+          {!preview.matched && <p>Tidak ada catatan yang cocok.</p>}
+          <ol start={preview.first} aria-label="Catatan yang akan dihapus" style={{maxHeight:260,overflowY:"auto"}} key={JSON.stringify([!!review,currentPage,preview.mailbox,preview.reason])}>
+            {visible.map(({r,position}) => {
+              const picks = preview.picks ?? [];
+              return <li key={position} value={position}>
+              <label><input type="checkbox" disabled={saving || exporting || !preview.pickToken}
+                aria-label={"Pilih catatan "+position+" "+r.address}
+                checked={picks.includes(position)} onChange={e=>updatePicks(
+                  e.currentTarget.checked ? [...picks,position] : picks.filter(n=>n!==position))}/>
+              <strong>{r.address} · {cleanupReasons[r.reason]}</strong></label><br/>
+              <time dateTime={r.time}>{new Date(r.time).toLocaleString("id-ID")}</time> · {cleanupSources[r.source]} · {r.actor != null ? "Akun #" + r.actor : "Sistem"}<br/>
+              Audit saat itu · {r.before} awal · {r.removed} dihapus · {r.remaining} tersisa · Batas {r.limit} aktivitas · {r.days ? r.days + " hari" : "Tanpa batas umur"}
+            </li>})}
+          </ol>
+          {detailPages > 1 && <div>
+            <button type="button" disabled={saving || exporting || currentPage === 1}
+              onClick={e => changePage(e.currentTarget.form!,currentPage-1)}>Rincian sebelumnya</button>
+            <span aria-live="polite"> Halaman {currentPage} dari {detailPages} </span>
+            <button type="button" disabled={saving || exporting || currentPage === detailPages}
+              onClick={e => changePage(e.currentTarget.form!,currentPage+1)}>Rincian berikutnya</button>
+          </div>}
+        </div>}
+        <button type="button" disabled={saving || exporting || !preview.pickToken || !pagePositions.length}
+          onClick={e => readPreview(e.currentTarget.form!,"page")}>
+          Ekspor CSV halaman ini ({pagePositions.length})
+        </button>
+        <button type="button" disabled={saving || exporting || !preview.pickToken || !pickedHere}
+          onClick={e => readPreview(e.currentTarget.form!,"pageSelected")}>
+          Ekspor CSV dicentang di halaman ini ({pickedHere})
+        </button>
+        <button type="button" disabled={saving || exporting || !preview.pickToken || !unselectedOnPage.size}
+          onClick={e => readPreview(e.currentTarget.form!,"pageUnselected")}>
+          Ekspor CSV belum dicentang di halaman ini ({unselectedOnPage.size})
+        </button>
+        <button type="button" disabled={saving || exporting || !preview.matched} onClick={e => readPreview(e.currentTarget.form!,"all")}>
+          {preview.mailbox || preview.reason ? "Ekspor CSV hasil filter" : "Ekspor CSV seluruh pratinjau"}
+        </button>
+        {!!preview.picks?.length && <button type="button" disabled={saving || exporting || !preview.pickToken}
+          onClick={e => readPreview(e.currentTarget.form!,"selected")}>
+          Ekspor CSV pilihan ({preview.picks.length})
+        </button>}
+        <button type="button" disabled={saving || exporting || !preview.pickToken || !preview.matched || picked.size >= preview.matched}
+          onClick={e => readPreview(e.currentTarget.form!,"unselected")}>
+          Ekspor CSV belum dicentang ({(preview.matched ?? 0)-picked.size})
+        </button>
+        {preview.picks?.length ?
+        <button type="button" disabled={saving || exporting || !preview.pickToken} onClick={e => cleanHistory(e.currentTarget.form!,true)}>
+          Bersihkan pilihan ({preview.picks.length})
+        </button> : preview.mailbox || preview.reason ?
+        <button type="button" disabled={saving || exporting || !preview.matched || !preview.selectionToken} onClick={e => cleanHistory(e.currentTarget.form!,true)}>
+          Bersihkan hasil filter ({preview.matched})
+        </button> :
+        <button type="button" disabled={saving || exporting || !preview.remove} onClick={e => cleanHistory(e.currentTarget.form!,true)}>
+          Bersihkan riwayat sekarang ({preview.remove})
+        </button>}
+        {!preview.remove && <p>Tidak ada catatan riwayat yang perlu dihapus.</p>}
+      </div>}
       <p>Daftar domain memuat maksimal {limit} catatan terbaru. Ekspor mencakup semua halaman hasil filter.</p>
       {message && <p role="status">{message}</p>}
     </form>}

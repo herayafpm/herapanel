@@ -1,5 +1,7 @@
 # HeraPanel
 
+[Hasil pengujian enam tahap dan batas pilot](./deploy/PILOT.md) · [Operasi situs dan konfigurasi DNS](./deploy/OPERASI.md)
+
 [Rancangan](./RANCANGAN.md) · [Demo dashboard](./dashboard.html) · [Contoh dua akun dan tiga situs](./examples/sites.json)
 
 [Pilot email internal Tahap 3](./deploy/EMAIL-INTERNAL.md) mencakup Postfix, Dovecot, Roundcube, pengelolaan per pelanggan, indikator kuota, serta backup manual, jadwal harian, retensi per pelanggan, backup offsite S3-compatible, uji koneksi, riwayat, batas dan jeda retry, kontrol retry manual, email batas retry dan pemulihan dengan penerima per domain serta email uji, peringatan kegagalan dan restore mailbox dari dashboard.

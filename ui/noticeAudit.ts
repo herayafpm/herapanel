@@ -67,12 +67,17 @@ export function filterCleanups(rows:CleanupRecord[], filters:typeof emptyCleanup
   });
 }
 
+export const cleanupReasons = {age:"Mencapai batas umur",limit:"Melebihi batas jumlah"};
+export type CleanupDetail = CleanupRecord & {reason:keyof typeof cleanupReasons};
+const cleanupHeader = ["Waktu UTC","Mailbox","Sumber","ID akun","Sebelum","Dihapus","Tersisa","Batas aktivitas","Umur maksimum (hari)"];
+function cleanupCells(r:CleanupRecord) {
+  return [new Date(r.time).toISOString(), r.address, cleanupSources[r.source], r.actor ?? "Sistem",
+    r.before, r.removed, r.remaining, r.limit, r.days];
+}
 export function cleanupCSV(rows:CleanupRecord[]) {
-  return csvRows([
-    ["Waktu UTC","Mailbox","Sumber","ID akun","Sebelum","Dihapus","Tersisa","Batas aktivitas","Umur maksimum (hari)"],
-    ...rows.map(r => [
-      new Date(r.time).toISOString(), r.address, cleanupSources[r.source], r.actor ?? "Sistem",
-      r.before, r.removed, r.remaining, r.limit, r.days
-    ])
-  ]);
+  return csvRows([cleanupHeader,...rows.map(cleanupCells)]);
+}
+export function previewCSV(rows:CleanupDetail[]) {
+  return csvRows([[...cleanupHeader,"Alasan penghapusan riwayat"],
+    ...rows.map(r => [...cleanupCells(r),cleanupReasons[r.reason]])]);
 }

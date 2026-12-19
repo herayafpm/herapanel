@@ -1,0 +1,49 @@
+# Hasil pilot HeraPanel di Ubuntu 24.04 WSL
+
+Panel lab menggunakan Nginx. Rincian di bawah mengikuti [urutan penerimaan](../RANCANGAN.md#urutan-pengerjaan-dan-uji-penerimaan). Kelayakan untuk menerima kode pelanggan publik masih memerlukan audit independen.
+
+| Tahap | Hasil yang sudah diuji | Batas hasil |
+| --- | --- | --- |
+| 1. Isolasi | Tiga situs hibrida lulus pemeriksaan runtime, cgroup, volume, soket dan database. SFTP lokal dan cron lulus di ketiganya. Worker dan Composer lulus di Laravel. | [Pengukuran tiga mode](../lab/BENCHMARK.md) berasal dari putaran terdahulu. Uji kali ini memakai mode hibrida. |
+| 2. Panel Nginx | Tiga situs merespons, batas CPU, RAM, tugas dan volume sesuai. Uji File Manager mencakup konflik versi dan penolakan akses lintas situs. Chrome membuka Git, Backup, Volume dan DNS. | Verifikasi terkontrol setelah reboot WSL ditunda. Membuka tab Git dan Backup tidak menguji seluruh siklus rilis atau pemulihan server. |
+| 3. Email internal | SMTP dua arah, IMAP, Roundcube, alias, filter, balasan otomatis, kuota, pembatasan kirim, penolakan relay, isolasi, pemulihan satu mailbox, pilihan pratinjau dan CSV lulus. Pengiriman, pembacaan dan balasan tetap berjalan saat panel dihentikan dan satu situs sintetis ditangguhkan. | Pengujian menggunakan domain lab dan pengiriman lokal. |
+| 4. Hybrid DNS | API admin menerbitkan A di PowerDNS sementara. Reseller dan pelanggan ditolak. Jawaban UDP dan TCP sama setelah pemulihan zona dan rotasi kunci. Uji konflik, penghentian primer, pelestarian MX dan TXT lulus. | Cloudflare dan jawaban resolver manual disimulasikan. Belum ada uji delegasi publik, secondary di host terpisah, migrasi email publik atau pemulihan penuh server. |
+| 5. OpenLiteSpeed | Dua kontainer Docker terisolasi menjalankan PHP dengan UID berbeda. Uji memeriksa soket, batas proses dan memori, rute lama ketika konfigurasi salah serta pemulihan setelah restart kontainer. | Pemeriksaan alamat listener dilakukan oleh skrip uji. Validasi bawaan saja tidak mendeteksi contoh kesalahan itu. Integrasi Native, reverse proxy ke PHP-FPM, webmail dan perbandingan beban setara masih diperlukan sebelum opsi installer dibuka. |
+| 6. Persiapan komersial | Dua reseller terpisah pada handler API. Akses ke antrean admin dan unduhan ditolak. Hanya satu dari dua permintaan bersamaan mendapat slot terakhir. Pencabutan sesi membatalkan pekerjaan tertunda milik sesi itu dan melepas reservasi disk. | Uji memakai SQLite sementara. Audit independen dan pengujian produksi belum dilakukan. |
+
+## Menjalankan kembali pengujian
+
+Gunakan root repositori untuk semua perintah. Jalankan uji panel pada lab sintetis dengan situs, akun dan layanan yang disiapkan sesuai [README](../README.md). Uji email membuat pesan dan mailbox uji. Uji operasi menulis berkas contoh. Uji kontinuitas menghentikan panel dan menangguhkan satu situs pemulihan Native selama pengujian, lalu mengaktifkan keduanya kembali.
+
+```sh
+HERA_PROVISION=1 cargo test --locked
+sudo python3 -B lab/isolation.py /opt/hera/hera hybrid --verify
+sudo python3 -B lab/jobs.py /opt/hera/hera hybrid sftp worker composer cron
+sudo python3 -B tests/wsl-panel.py
+sudo python3 -B tests/wsl-ops.py
+sudo python3 -B tests/wsl-mail.py
+sudo python3 -B tests/wsl-mail-tenants.py
+sudo python3 -B tests/wsl-mail-controls.py
+sudo python3 -B tests/wsl-mail-continuity.py
+sudo python3 -B tests/wsl-mail-notice-backoff.py
+```
+
+Uji DNS menggunakan paket Ubuntu yang diekstrak di direktori sementara. PowerDNS hanya mendengarkan di loopback. Opsi `--panel` memerlukan situs lab 3 bernama `selaras.example` tanpa profil DNS. Uji ini membuat profil dan kunci sementara dengan pembuatan eksklusif lalu membersihkannya. Hilangkan opsi tersebut untuk menguji agen tanpa dashboard. Uji OpenLiteSpeed memerlukan Docker dan menarik image berdasarkan digest jika belum tersedia.
+
+```sh
+work=$(mktemp -d)
+(cd "$work" && apt download pdns-server pdns-backend-sqlite3 libluajit-5.1-2 python3-dnspython &&
+  for package in *.deb; do dpkg-deb -x "$package" root; done)
+sudo python3 -B tests/wsl-dns.py "$work/root" --panel
+sudo python3 -B tests/wsl-openlitespeed.py
+```
+
+Jalankan pemeriksaan antarmuka dengan Node di Windows, Chrome, dependensi `ui` dan Playwright Core di `.tools`.
+
+```powershell
+npm --prefix ui run check
+npm --prefix ui run build
+node tests/mail-audit-csv.mjs
+node tests/mail-cleanup-preview.cjs
+node tests/ops-browser.cjs
+```

@@ -369,17 +369,27 @@ def audit_policy(domain):
     return rules['limit'], rules.get('days', 0)
 
 
-def retained_audit(entries, rules, now):
+def retained_audit(entries, rules, now, discarded=None):
     limit, days = rules
-    if days:
-        cutoff = now - timedelta(days=days)
-        entries = [e for e in entries if datetime.fromisoformat(e['time']) > cutoff]
-    return entries[:limit]
+    cutoff = now - timedelta(days=days) if days else None
+    kept = []
+    for entry in entries:
+        if cutoff and datetime.fromisoformat(entry['time']) <= cutoff:
+            reason = 'age'
+        elif len(kept) >= limit:
+            reason = 'limit'
+        else:
+            kept.append(entry)
+            continue
+        if discarded is not None:
+            discarded.append((entry, reason))
+    return kept
 
 
-def cleanup_limit(domain):
+def cleanup_policy(domain):
     path = CONFIG / ('cleanup-retention-' + domain + '.json')
-    return json.loads(path.read_text())['limit'] if path.exists() else 25
+    rules = json.loads(path.read_text()) if path.exists() else dict(limit=25)
+    return rules['limit'], rules.get('days', 0)
 
 
 def cleanup_keys(domain):
@@ -389,31 +399,44 @@ def cleanup_keys(domain):
         yield key
 
 
-def save_cleanup_limit(data, domains):
+def cleanup_limits(data, domains):
     domain, limit = data.get('domain'), data.get('limit')
     require(domain in domains, 'Akses tidak diizinkan.')
     require(type(limit) is int and 1 <= limit <= 100, 'Retensi pembersihan harus 1–100 catatan.')
-    previous = cleanup_limit(domain)
-    require(limit >= previous or data.get('confirm') is True,
-            'Konfirmasi penghapusan riwayat pembersihan diperlukan.')
+    previous = cleanup_policy(domain)
+    days = data.get('days', previous[1])
+    require(type(days) is int and 0 <= days <= 365, 'Umur riwayat harus 0–365 hari.')
+    return domain, previous, (limit, days)
+
+
+def save_cleanup_limit(data, domains):
+    domain, previous, (limit, days) = cleanup_limits(data, domains)
+    strict = strict_limits(previous, (limit, days))
     path = CONFIG / ('cleanup-retention-' + domain + '.json')
-    # Enforce reductions on new writes before trimming existing files. Finish any
-    # interrupted trim at the old limit before allowing a higher limit.
-    if limit < previous:
-        write(path, json.dumps(dict(limit=limit)), 0o600)
-    keep = min(previous, limit)
+    if strict != previous:
+        require(data.get('confirm') is True, 'Konfirmasi penghapusan riwayat pembersihan diperlukan.')
+        write(path, json.dumps(dict(limit=strict[0], days=strict[1])), 0o600)
+    prune_cleanup_history(domain, datetime.now(timezone.utc))
+    if strict != (limit, days):
+        write(path, json.dumps(dict(limit=limit, days=days)), 0o600)
+    return cleanup_history(domain, domains)
+
+
+def prune_cleanup_history(domain, now):
+    # Expiring cleanup logs must never generate another cleanup log.
+    rules = cleanup_policy(domain)
     for key in cleanup_keys(domain):
-        if len(read_state(key).get('cleanup_history', [])) <= keep:
+        entries = read_state(key).get('cleanup_history', [])
+        if retained_audit(entries, rules, now) == entries:
             continue
         with (CONFIG / ('s3-lock-' + key)).open('ab') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = read_state(key)
-            if len(state.get('cleanup_history', [])) > keep:
-                state['cleanup_history'] = state['cleanup_history'][:keep]
+            entries = state.get('cleanup_history', [])
+            kept = retained_audit(entries, cleanup_policy(domain), now)
+            if kept != entries:
+                state['cleanup_history'] = kept
                 write(state_path(key), json.dumps(state), 0o600)
-    if limit > previous:
-        write(path, json.dumps(dict(limit=limit)), 0o600)
-    return cleanup_history(domain, domains)
 
 
 def commit_audit(key, state, kept, rules, source, actor=None):
@@ -423,8 +446,9 @@ def commit_audit(key, state, kept, rules, source, actor=None):
     if removed > 0:
         record = dict(time=datetime.now(timezone.utc).isoformat(), source=source, actor=actor,
                       before=before, removed=removed, remaining=len(kept), limit=rules[0], days=rules[1])
-        limit = cleanup_limit(key.split('@')[1])
-        state['cleanup_history'] = ([record] + state.get('cleanup_history', []))[:limit]
+        history = [record] + state.get('cleanup_history', [])
+        state['cleanup_history'] = retained_audit(history, cleanup_policy(key.split('@')[1]),
+                                                  datetime.now(timezone.utc))
     state['notice_audit'] = kept
     write(state_path(key), json.dumps(state), 0o600)
 
@@ -432,11 +456,12 @@ def commit_audit(key, state, kept, rules, source, actor=None):
 def cleanup_history(domain, domains):
     require(domain in domains, 'Akses tidak diizinkan.')
     rows = []
-    limit = cleanup_limit(domain)
+    limit, days = cleanup_policy(domain)
     for key in cleanup_keys(domain):
         rows.extend(dict(entry, address=key) for entry in read_state(key).get('cleanup_history', []))
     rows.sort(key=lambda row: datetime.fromisoformat(row['time']), reverse=True)
-    return dict(cleanups=rows[:limit], cleanupLimit=limit)
+    kept = retained_audit(rows, (limit, days), datetime.now(timezone.utc))
+    return dict(cleanups=kept, cleanupLimit=limit, cleanupDays=days)
 
 
 def clean_audit(domain, now, source='timer', actor=None):
@@ -474,18 +499,44 @@ CLEANUP_SECRET = secrets.token_bytes(32)
 
 
 def manual_audit_cleanup(data, actor, domains):
-    domain, old, requested = audit_limits(data, domains)
+    history = data['action'] in ('preview_cleanup_history', 'clean_cleanup_history')
+    field = 'cleanup_history' if history else 'notice_audit'
+    limits = cleanup_limits if history else audit_limits
+    domain, old, requested = limits(data, domains)
     rules = strict_limits(old, requested)
-    execute = data['action'] == 'clean_audit'
+    execute = data['action'] in ('clean_audit', 'clean_cleanup_history')
+    show_details = history and not execute
+    page = data.get('page', 1) if show_details else 1
+    require(type(page) is int and page >= 1, 'Halaman tidak valid.')
+    page_size = 20
+    offset = (page - 1) * page_size
+    details = []
+    matched = 0
+    mailbox = data.get('mailbox', '')
+    reason_filter = data.get('reason', '')
+    filtered = history and execute and data.get('filtered') is True
+    picking = 'picks' in data
+    if picking:
+        picks = data['picks']
+        require(history and execute and 'filtered' not in data and isinstance(picks, list) and picks
+                and all(type(n) is int and n > 0 for n in picks) and len(set(picks)) == len(picks),
+                'Pilihan catatan tidak valid.')
+        picks = set(picks)
+    elif history and execute:
+        require(filtered or (data.get('filtered', False) is False and 'mailbox' not in data and 'reason' not in data),
+                'Cakupan pembersihan tidak valid.')
+        require(not filtered or mailbox or reason_filter, 'Pilih filter pembersihan.')
+    if history:
+        require(isinstance(mailbox, str) and (not mailbox or address(mailbox).split('@')[1] == domain),
+                'Mailbox tidak valid.')
+        require(reason_filter in ('', 'age', 'limit'), 'Alasan tidak valid.')
     if execute:
         require(data.get('confirm') is True, 'Konfirmasi penghapusan diperlukan.')
     rows, changes = [], []
-    signature = hmac.new(CLEANUP_SECRET, json.dumps([actor, domain, old, requested]).encode(), 'sha256')
+    signature = hmac.new(CLEANUP_SECRET, json.dumps([field, actor, domain, old, requested]).encode(), 'sha256')
     with ExitStack() as locks:
         now = datetime.now(timezone.utc)
-        for file in sorted(CONFIG.glob('s3-last-*@' + domain + '.json')):
-            key = address(file.stem[len('s3-last-'):])
-            require(key.split('@')[1] == domain, 'Akses tidak diizinkan.')
+        for key in cleanup_keys(domain):
             if execute:
                 lock = locks.enter_context((CONFIG / ('s3-lock-' + key)).open('ab'))
                 try:
@@ -493,27 +544,76 @@ def manual_audit_cleanup(data, actor, domains):
                 except BlockingIOError:
                     raise ValueError('Mailbox sedang diproses. Ulangi pratinjau.')
             state = read_state(key)
-            entries = state.get('notice_audit', [])
+            entries = state.get(field, [])
             if not entries:
                 continue
-            kept = retained_audit(entries, rules, now)
+            discarded = [] if history else None
+            kept = retained_audit(entries, rules, now, discarded)
             count = len(entries) - len(kept)
+            if history:
+                # A count-based candidate can expire without changing the retained list.
+                signature.update(json.dumps([r for _, r in discarded]).encode())
+            first = matched + 1
+            if (show_details or filtered or picking) and (not mailbox or key == mailbox):
+                matches = [(e, r) for e, r in discarded if not reason_filter or reason_filter == r]
+                matched += len(matches)
+            else:
+                matches = []
+            if show_details:
+                for entry, reason in matches[offset:offset + page_size - len(details)]:
+                    record = {name: entry.get(name) for name in
+                              ('time', 'source', 'actor', 'before', 'removed', 'remaining', 'limit', 'days')}
+                    details.append(dict(record, address=key, reason=reason))
+                offset = max(0, offset - len(matches))
             rows.append(dict(address=key, total=len(entries), remove=count, keep=len(kept)))
             signature.update(json.dumps([key, entries, kept], sort_keys=True).encode())
-            if count:
+            if filtered or picking:
+                # Preserve order and identical records outside the selected occurrences.
+                selected = {id(entry) for n, (entry, _) in enumerate(matches, first)
+                            if not picking or n in picks}
+                if selected:
+                    changes.append((key, state, [e for e in entries if id(e) not in selected]))
+            elif count and execute:
                 changes.append((key, state, kept))
         token = signature.hexdigest()
         remove = sum(row['remove'] for row in rows)
-        if execute:
+        selection_token = None
+        pick_token = None
+        if history and matched:
+            # Positions refer to the entire filtered snapshot, independent of page.
+            pick_signature = signature.copy()
+            pick_signature.update(json.dumps(['picks', mailbox, reason_filter, matched]).encode())
+            pick_token = pick_signature.hexdigest()
+        if history and matched and (mailbox or reason_filter):
+            signature.update(json.dumps(['filtered', mailbox, reason_filter, matched]).encode())
+            selection_token = signature.hexdigest()
+        if picking:
+            require(max(picks) <= matched, 'Pilihan di luar pratinjau.')
+            remove, token = len(picks), pick_token
+        elif filtered:
+            remove, token = matched, selection_token
+        if execute or (show_details and (page > 1 or 'token' in data)):
             supplied = data.get('token')
             require(remove and isinstance(supplied, str) and supplied.isascii()
                     and hmac.compare_digest(supplied, token),
                     'Pratinjau berubah atau tidak valid. Buat pratinjau baru.')
+        if execute:
             for key, state, kept in changes:
-                commit_audit(key, state, kept, rules, 'manual', actor)
-            print(f'Mail actor={actor} clean_audit={domain} removed={remove}', flush=True)
+                if history:
+                    state[field] = kept
+                    write(state_path(key), json.dumps(state), 0o600)
+                else:
+                    commit_audit(key, state, kept, rules, 'manual', actor)
+            print(f'Mail actor={actor} {data["action"]}={domain} removed={remove}', flush=True)
             return dict(removed=remove)
-        return dict(preview=dict(rows=rows, remove=remove, token=token, limit=rules[0], days=rules[1]))
+        preview = dict(rows=rows, remove=remove, token=token, limit=rules[0], days=rules[1])
+        if show_details:
+            pages = max(1, (matched + page_size - 1) // page_size)
+            require(page <= pages, 'Halaman tidak valid.')
+            preview.update(details=details, page=page, pages=pages, matched=matched,
+                           first=(page - 1) * page_size + 1, pickToken=pick_token,
+                           mailbox=mailbox, reason=reason_filter, selectionToken=selection_token)
+        return dict(preview=preview)
 
 
 def save_audit_retention(data, domains, actor=None):
@@ -691,6 +791,8 @@ def scheduled():
     day = now.date().isoformat()
     for domain in DOMAINS:
         clean_audit(domain, now)
+        if cleanup_policy(domain)[1]:
+            prune_cleanup_history(domain, now)
         settings = policy(domain)
         last = status(domain)
         enabled = offsite(domain)['enabled']
@@ -815,7 +917,7 @@ def apply(data, actor, scope):
             if action == 'cleanup_retention':
                 return save_cleanup_limit(data, domains)
             return cleanup_history(data.get('domain'), domains)
-    if action in ('preview_audit_cleanup', 'clean_audit'):
+    if action in ('preview_audit_cleanup', 'clean_audit', 'preview_cleanup_history', 'clean_cleanup_history'):
         with CONFIG_LOCK:
             return manual_audit_cleanup(data, actor, domains)
     if action in ('notice_recipient', 'test_notice'):

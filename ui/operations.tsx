@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 
 type Site = { id: number; domain?: string; app?: string; volume?: number };
 type Info = {
-  public: { dns: boolean; tls: string; expires?: string };
+  public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; tls: string; expires?: string };
   git: boolean;
   release: string;
   rollback: boolean;
@@ -582,24 +582,33 @@ export function Operations({
             </p>
             {!info?.public.dns ? (
               <p>
-                Hubungkan domain publik, IP dan token Cloudflare di WSL. Domain
-                contoh hanya untuk pengujian lokal.
+                Admin perlu menyiapkan profil DNS manual, PowerDNS atau Cloudflare
+                untuk situs ini di WSL.
               </p>
             ) : (
               <>
+                <p>
+                  {info.public.provider === "powerdns" ? "PowerDNS" : info.public.provider === "manual" ? "Manual" : "Cloudflare"}
+                  {" · "}{site.domain} A {info.public.ipv4}
+                </p>
+                {info.public.provider === "manual" ? <>
+                  <p>Pasang record A di penyedia DNS, lalu periksa alamat melalui resolver host.</p>
+                  <button onClick={() => op("dns")}>Periksa record A</button>
+                </> : <>
                 <button
                   onClick={() => {
                     if (
-                      confirm("Terbitkan record A untuk " + site.domain + "?")
+                      confirm("Terbitkan record A untuk " + site.domain + " ke " + info.public.ipv4 + "?")
                     )
                       op("dns");
                   }}
                 >
                   Terbitkan record A
                 </button>
-                <button onClick={() => op("https")}>
+                {info.public.provider === "cloudflare" && <button onClick={() => op("https")}>
                   Aktifkan HTTPS otomatis
-                </button>
+                </button>}
+                </>}
               </>
             )}
             <p>

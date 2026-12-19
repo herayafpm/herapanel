@@ -152,7 +152,7 @@ pub async fn mail_change(
 ) -> Result<Json<Value>> {
     if !matches!(
         request["action"].as_str(),
-        Some("mailbox" | "alias" | "remove_alias" | "snapshots" | "backup" | "restore" | "schedule" | "offsite" | "test_s3" | "mail_status" | "backup_history" | "resend_notice" | "pause_notice" | "resume_notice" | "cancel_notice" | "cleanup_retention" | "audit_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "retry_now" | "cancel_retry" | "notice_recipient" | "test_notice")
+        Some("mailbox" | "alias" | "remove_alias" | "snapshots" | "backup" | "restore" | "schedule" | "offsite" | "test_s3" | "mail_status" | "backup_history" | "resend_notice" | "pause_notice" | "resume_notice" | "cancel_notice" | "cleanup_retention" | "audit_cleanup_history" | "preview_cleanup_history" | "clean_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "retry_now" | "cancel_retry" | "notice_recipient" | "test_notice")
     ) {
         return Err(INVALID);
     }
@@ -173,7 +173,7 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
         };
         if scope != "*" {
             allowed(request["action"] != "offsite" && request["action"] != "test_s3")?;
-            if matches!(request["action"].as_str(), Some("schedule" | "cleanup_retention" | "audit_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "notice_recipient" | "test_notice")) {
+            if matches!(request["action"].as_str(), Some("schedule" | "cleanup_retention" | "audit_cleanup_history" | "preview_cleanup_history" | "clean_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "notice_recipient" | "test_notice")) {
                 allowed(request["domain"] == scope)?;
             }
             if matches!(request["action"].as_str(), Some("notice_recipient" | "test_notice")) {
@@ -650,3 +650,6 @@ pub async fn operations(
 fn disk_exceeded(db: &Connection) -> Result<bool> {
     db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(max(d.disk,coalesce(o.requested_disk,0))),0) FROM deployments d JOIN sites s ON d.site=s.id LEFT JOIN operations o ON o.site=d.site AND o.state IN ('queued','running') WHERE s.owner=m.id))",[],|r|r.get(0)).map_err(|_|ERR)
 }
+#[cfg(test)]
+#[path = "management_tests.rs"]
+mod management_tests;

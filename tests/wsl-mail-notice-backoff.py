@@ -213,7 +213,7 @@ with TemporaryDirectory() as directory:
     setting = dict(action='cleanup_retention',domain=a,limit=100)
     check(lambda: m['apply'](setting,8,b))
     m['apply'](setting,7,a)
-    assert m['cleanup_limit'](b)==25
+    assert m['cleanup_policy'](b)==(25,0)
     foreign = m['read_state']('budi@'+b)
     foreign['cleanup_history'] = rows[:4]
     m['write'](m['state_path']('budi@'+b),json.dumps(foreign),0o600)
@@ -235,3 +235,110 @@ with TemporaryDirectory() as directory:
     assert m['read_state'](key)['notice_audit']==records[:1]
     assert (Path(directory)/('cleanup-retention-'+a+'.json')).stat().st_mode & 0o777 == 0o600
     print('PASS cleanup history rolling retention, multi-mailbox trim, permissions, audit and tenant isolation')
+
+    cutoff = Clock.now(timezone.utc) - timedelta(days=1)
+    original = {k:m['read_state'](k) for k in (key,second)}
+    before = {}
+    for k, offsets in ((key,(3,2,1,0)), (second,(1,0,-1))):
+        before[k] = dict(original[k],cleanup_history=[entry_at(i) for i in offsets])
+        m['write'](m['state_path'](k),json.dumps(before[k]),0o600)
+    query = dict(action='preview_cleanup_history',domain=a,limit=2,days=1)
+    check(lambda: m['apply'](query,8,b))
+    preview = m['apply'](query,7,a)['preview']
+    assert preview['remove']==4 and preview['rows']==[
+        dict(address=key,total=4,remove=2,keep=2),dict(address=second,total=3,remove=2,keep=1)]
+    assert [(r['address'],r['time'],r['reason']) for r in preview['details']] == [
+        (k,entry_at(i)['time'],reason) for k,i,reason in
+        [(key,1,'limit'),(key,0,'age'),(second,0,'age'),(second,-1,'age')]]
+    for page in (True,0,-1,2,'1'):
+        check(lambda: m['apply'](dict(query,page=page,token=preview['token']),7,a))
+    for mailbox in ('',key,second):
+        for reason in ('','age','limit'):
+            filtered = dict(query,mailbox=mailbox,reason=reason,token=preview['token'])
+            result = m['apply'](filtered,7,a)['preview']
+            expected = [r for r in preview['details'] if (not mailbox or r['address']==mailbox)
+                        and (not reason or r['reason']==reason)]
+            assert result['details']==expected and result['matched']==len(expected)
+            assert result['remove']==4 and result['token']==preview['token']
+            check(lambda: m['apply'](filtered,8,b))
+            selection = dict(filtered,action='clean_cleanup_history',filtered=True,
+                             token=result['selectionToken'],confirm=True)
+            check(lambda: m['apply'](selection,8,b))
+            check(lambda: m['apply'](selection,8,a))
+            check(lambda: m['apply'](dict(selection,confirm=1),7,a))
+            if not expected or not (mailbox or reason):
+                check(lambda: m['apply'](selection,7,a))
+                continue
+            assert m['apply'](selection,7,a)==dict(removed=len(expected))
+            check(lambda: m['apply'](selection,7,a))
+            for k,state in before.items():
+                deleted = {r['time'] for r in expected if r['address']==k}
+                remaining = [r for r in state['cleanup_history'] if r['time'] not in deleted]
+                assert m['read_state'](k)==dict(state,cleanup_history=remaining)
+                m['write'](m['state_path'](k),json.dumps(state),0o600)
+            assert m['read_state']('budi@'+b)==foreign
+    print('PASS filtered cleanup mailbox, reason, combination, empty, actor, replay and foreign state')
+    individual = dict(query,action='clean_cleanup_history',picks=[4,1],confirm=True,token=preview['pickToken'])
+    for bad in ([],[True],[0],[-1],[1,1],[1,5],['1'],None,1):
+        check(lambda: m['apply'](dict(individual,picks=bad),7,a))
+    for change in (dict(confirm=1),dict(token=preview['token']),dict(reason='age'),dict(filtered=True)):
+        check(lambda: m['apply'](dict(individual,**change),7,a))
+    check(lambda: m['apply'](individual,8,a))
+    check(lambda: m['apply'](individual,8,b))
+    assert all(m['read_state'](k)==v for k,v in before.items())
+    assert m['apply'](individual,7,a)==dict(removed=2)
+    check(lambda: m['apply'](individual,7,a))
+    for k,index in ((key,2),(second,2)):
+        rows = before[k]['cleanup_history']
+        assert m['read_state'](k)==dict(before[k],cleanup_history=rows[:index]+rows[index+1:])
+        m['write'](m['state_path'](k),json.dumps(before[k]),0o600)
+    assert m['read_state']('budi@'+b)==foreign
+    print('PASS manual picks across mailboxes, exact remaining state, invalid picks and tenant isolation')
+    check(lambda: m['apply'](dict(query,mailbox='budi@'+b),7,a))
+    check(lambda: m['apply'](dict(query,reason='unknown'),7,a))
+    check(lambda: m['apply'](dict(query,token=preview['token']),8,b))
+    cmd = dict(query,action='clean_cleanup_history',token=preview['token'],confirm=True)
+    for invalid in (dict(cmd,confirm=False),dict(cmd,confirm=1),dict(cmd,limit=3),
+                    dict(cmd,token=''),dict(cmd,action='clean_audit')):
+        check(lambda: m['apply'](invalid,7,a))
+    check(lambda: m['apply'](cmd,8,a))
+    check(lambda: m['apply'](cmd,8,b))
+    assert all(m['read_state'](k)==v for k,v in before.items())
+    before[second]['cleanup_history'][-1]['actor'] = 999
+    m['write'](m['state_path'](second),json.dumps(before[second]),0o600)
+    check(lambda: m['apply'](individual,7,a))
+    check(lambda: m['apply'](cmd,7,a))
+    assert m['read_state'](key)==before[key]
+    cmd['token'] = m['apply'](query,7,a)['preview']['token']
+    assert m['apply'](cmd,7,a)==dict(removed=4)
+    check(lambda: m['apply'](cmd,7,a))
+    empty = m['apply'](query,7,a)['preview']
+    assert empty['remove']==0 and empty['details']==[]
+    assert m['cleanup_policy'](a)==(100,0) and m['read_state']('budi@'+b)==foreign
+    for k,n in ((key,2),(second,1)):
+        assert m['read_state'](k)==dict(before[k],cleanup_history=before[k]['cleanup_history'][:n])
+        m['write'](m['state_path'](k),json.dumps(original[k]),0o600)
+    print('PASS history preview, confirmation, stale token, audit and tenant isolation')
+
+    age = dict(setting, days=1, confirm=True)
+    for bad in (-1,366,None,False,1.5,'7'):
+        check(lambda: m['apply'](dict(age,days=bad),7,a))
+    check(lambda: m['apply'](age,8,b))
+    check(lambda: m['apply'](dict(age,confirm=False),7,a))
+    m['apply'](age,7,a)
+    now = Clock.now(timezone.utc)
+    cutoff = now - timedelta(days=1)
+    state = m['read_state'](key)
+    state['cleanup_history'] = [entry_at(i) for i in (1,0,-1)]
+    m['write'](m['state_path'](key),json.dumps(state),0o600)
+    assert len(m['apply'](history,7,a)['cleanups']) == 2
+    m['prune_cleanup_history'](a, now)
+    assert m['read_state'](key) == dict(state,cleanup_history=[entry_at(1)])
+    minute += 1
+    m['apply'](dict(age,days=0),7,a)
+    assert not m['read_state'](key)['cleanup_history']
+    m['apply'](dict(age,days=365),7,a)
+    m['apply'](setting,7,a)
+    assert m['cleanup_policy'](a)==(100,365)
+    assert m['read_state']('budi@'+b)==foreign
+    print('PASS cleanup age UTC +/-1 microsecond, disable, 365 days, no resurrection, tenant isolation')

@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS operations(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_operation ON operations(site)
  WHERE state IN ('queued','running');
+CREATE TRIGGER IF NOT EXISTS revoke_queued_operations AFTER DELETE ON sessions
+BEGIN
+ UPDATE operations SET state='error',payload='{}',requested_disk=0,created=unixepoch(),
+   result='{"error":"Sesi dicabut sebelum pekerjaan dimulai."}'
+ WHERE state='queued' AND actor=old.user_id AND session=old.digest;
+END;
 CREATE TRIGGER IF NOT EXISTS deployment_busy BEFORE UPDATE OF generation ON deployments
 WHEN EXISTS(SELECT 1 FROM operations WHERE site=old.site AND state IN ('queued','running'))
 BEGIN SELECT RAISE(ABORT,'operation pending'); END;
