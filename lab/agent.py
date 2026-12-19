@@ -9,11 +9,13 @@ import traceback
 from http.client import HTTPConnection
 from pathlib import Path
 
+import siteid
 import siteops
 import stagingauth
 import webhook
 import apps
 import database
+import dbmove
 import downloads
 import isolation as linux
 import siterestore
@@ -29,9 +31,11 @@ state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
 query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped,
-(stg.site IS NOT NULL) AS staging
+(stg.site IS NOT NULL) AS staging,
+s.owner AS owner,coalesce(dm.actual,'Shared') AS dbmode,dm.ram AS dbram,dm.leftover AS dbleft
 FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
-LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id LEFT JOIN stagings stg ON stg.site=s.id"""
+LEFT JOIN paused p ON p.site=s.id LEFT JOIN deletions dl ON dl.site=s.id LEFT JOIN stagings stg ON stg.site=s.id
+LEFT JOIN dbmodes dm ON dm.owner=s.owner"""
 run = linux.run
 
 
@@ -49,23 +53,17 @@ def descriptor(row):
         if type(row[key]) is not int or not low <= row[key] <= high:
             raise ValueError('Invalid quota')
     name = f'hp_panel_{sid}'
+    owner, mode = row['owner'], row['dbmode']
+    leftover = database.sock_for(row['dbleft'], owner) if row['dbleft'] else None
     return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'], staging=bool(row['staging']),
+                dbowner=owner, dbsock=database.sock_for(mode, owner), dbram=row['dbram'] if mode=='Dedicated' else None,
+                dbleft=leftover if row['dbleft']=='Shared' else None,
                 backend='systemd' if row['mode']=='Native' else 'podman-rootless',
                 socket=f'/run/hera/{name}/php.sock', volume=f'/srv/hera/sites/{name}')
 
 
-# Keys that cannot change for a site once it was provisioned. Runtime-only flags (such as `staging`)
-# stay out of the marker, so an older marker never blocks a site after the agent is upgraded.
-IDENTITY = ('linux_user','site','domain','database','app','backend','socket','volume')
-
-
-def identity(site):
-    return {key: site[key] for key in IDENTITY}
-
-
 def marker_matches(marker, site):
-    stored = json.loads(marker.read_text())
-    return all(key in stored for key in IDENTITY) and identity(stored) == identity(site)
+    return siteid.same(json.loads(marker.read_text()), site)
 
 
 def volume(site, size, uid, gid):
@@ -109,11 +107,13 @@ def setup(site,row):
     volume(site,row['disk'],uid,gid)
     web.sockets([site],name)
     marker = state/(name+'.json')
+    if site['dbram']:
+        database.ensure_dedicated(site['dbowner'],site['dbram'])
     if not marker.exists():
-        database.grant_sites([name])
+        database.grant_sites([name],site['dbsock'])
         if site['app']!='PHP':
-            apps.install(name,site['app'],site['domain'])
-        marker.write_text(json.dumps(identity(site)))
+            apps.install(name,site['app'],site['domain'],site['dbsock'])
+        marker.write_text(json.dumps(siteid.identity(site)))
     if not marker_matches(marker,site):
         raise RuntimeError('Identity mismatch')
     version = state/(name+'.v1')
@@ -309,6 +309,15 @@ def operation_task(db,job):
     siteops.execute(db,job,query,descriptor,reload,restore)
 
 
+def dbmove_task(db,owner):
+    """Move the account's databases to the other instance, or discard the old copy. The loop already set 'running'."""
+    row = db.execute('SELECT * FROM dbmodes WHERE owner=?',(owner,)).fetchone()
+    if row['discard']:
+        dbmove.discard(db,owner,query,descriptor)
+    else:
+        dbmove.move(db,owner,query,descriptor,stop,lambda: routes(db))
+
+
 def backup_task(db,site):
     siteops.run_scheduled(site)
 
@@ -346,6 +355,7 @@ def main():
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
     webhook.interrupted(db)
+    dbmove.recover(db,query,descriptor)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
     booted, probe_at, give_up = False, 0, time.time() + 180
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
@@ -379,6 +389,12 @@ def main():
         site = siteops.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if site:
             pool.submit(site['linux_user'],'heavy',backup_task,site,done=release_routes)
+        for pending in db.execute("SELECT owner FROM dbmodes WHERE state='idle' AND (wanted<>actual OR discard=1)").fetchall():
+            names = [site_name(r['id']) for r in db.execute('SELECT id FROM sites WHERE owner=?',(pending['owner'],))]
+            key = f"dbmove_{pending['owner']}"
+            if (not any(siterestore.maintenance(n) for n in names) and pool.can(key,'heavy',also=names)
+                    and db.execute("UPDATE dbmodes SET state='running' WHERE owner=? AND state='idle'",(pending['owner'],)).rowcount):
+                pool.submit(key,'heavy',dbmove_task,pending['owner'],done=release_routes,also=names)
         wanted = webhook.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if wanted and webhook.claim(db,wanted[0]):
             pool.submit(wanted[1]['linux_user'],'heavy',webhook_task,wanted[0],wanted[1],done=release_routes)

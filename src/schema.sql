@@ -124,3 +124,19 @@ CREATE TABLE IF NOT EXISTS stagings(
  password TEXT,
  created INTEGER NOT NULL DEFAULT (unixepoch())
 );
+
+-- Dedicated MariaDB per hosting account (src/management/dedicated.rs). An account without a row uses the shared
+-- instance. `wanted` is what the admin asked for, `actual` is what the agent has switched to: the agent moves the
+-- data between instances and changes `actual` in one transaction together with queueing the owner's sites.
+-- `leftover` names the instance that still holds the old copy until an admin discards it.
+CREATE TABLE IF NOT EXISTS dbmodes(
+ owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
+ wanted TEXT NOT NULL CHECK(wanted IN ('Shared','Dedicated')),
+ actual TEXT NOT NULL DEFAULT 'Shared' CHECK(actual IN ('Shared','Dedicated')),
+ ram INTEGER NOT NULL CHECK(ram BETWEEN 128 AND 2048),
+ state TEXT NOT NULL DEFAULT 'idle' CHECK(state IN ('idle','running','failed')),
+ message TEXT NOT NULL DEFAULT '',
+ leftover TEXT CHECK(leftover IN ('Shared','Dedicated') AND leftover<>actual),
+ discard INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);

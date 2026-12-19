@@ -1,5 +1,5 @@
 """Run only in a dedicated Ubuntu 24.04 lab as root."""
-from database import provision
+from database import endpoint, provision
 import json
 import os
 import pwd
@@ -51,7 +51,7 @@ RootDirectory={root}
 MountAPIVFS=yes
 BindPaths={site['volume']}:/data
 BindPaths={Path(site['socket']).parent}:/run/fpm
-BindReadOnlyPaths=/run/hera-db:/run/db
+BindReadOnlyPaths={Path(site.get('dbsock', endpoint)).parent}:/run/db
 ReadWritePaths=/data /run/fpm
 ProtectSystem=strict
 ProtectHome=yes
@@ -98,7 +98,7 @@ DropCapability=all
 NoNewPrivileges=true
 Volume={site['volume']}:/data:rw
 Volume={Path(site['socket']).parent}:/run/fpm:rw
-Volume=/run/hera-db:/run/db:ro
+Volume={Path(site.get('dbsock', endpoint)).parent}:/run/db:ro
 PodmanArgs=--pull=never
 Exec=/usr/sbin/php-fpm8.3 -c /etc/php.ini -F -y /etc/fpm.conf
 [Service]

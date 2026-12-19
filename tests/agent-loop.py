@@ -13,6 +13,7 @@ import agent  # noqa: E402
 import siteops  # noqa: E402
 import siterestore  # noqa: E402
 import downloads  # noqa: E402
+import dbmove  # noqa: E402
 
 tmp = Path(tempfile.mkdtemp())
 agent.dbpath = str(tmp / 'hera.db')
@@ -57,6 +58,17 @@ siteops.perform = perform
 db.execute("INSERT INTO operations(site,actor,session,generation,kind,payload) VALUES(5,1,'s',1,'backup','{}')")
 db.execute("INSERT INTO operations(site,actor,session,generation,kind,payload) VALUES(6,1,'s',1,'backup','{}')")
 
+# An account wants a dedicated database: the loop claims the request once and the move holds every site of the account.
+db.execute("INSERT INTO dbmodes(owner,wanted,actual,ram) VALUES(2,'Dedicated','Shared',256)")
+moves = []
+def fake_move(db, owner, *a, **k):
+    with lock:
+        moves.append((owner, sorted(agent.pool.busy), db.execute('SELECT state FROM dbmodes').fetchone()[0]))
+    time.sleep(.5)
+    db.execute("UPDATE dbmodes SET state='idle',actual=wanted,leftover='Shared' WHERE owner=?", (owner,))
+dbmove.move = fake_move
+dbmove.recover = lambda *a: None
+
 class Clock:
     def sleep(self, seconds):
         if stop.is_set():
@@ -80,7 +92,8 @@ deadline = time.time() + 20
 while time.time() < deadline:
     states = [r[0] for r in db.execute('SELECT state FROM deployments')]
     ops = [r[0] for r in db.execute('SELECT state FROM operations')]
-    if all(s == 'ready' for s in states) and all(s == 'done' for s in ops):
+    moved = db.execute('SELECT actual FROM dbmodes').fetchone()[0] == 'Dedicated'
+    if all(s == 'ready' for s in states) and all(s == 'done' for s in ops) and moved:
         break
     time.sleep(.1)
 stop.set()
@@ -99,4 +112,9 @@ messages = dict(db.execute('SELECT site,message FROM deployments'))
 check(messages[5] and not messages[6], 'only the ready site that did not come back after boot is provisioned again')
 check(not agent.pool.busy and not agent.table.extras, 'nothing left busy or registered')
 check(log and log[-1] == ['hp_panel_1', 'hp_panel_2', 'hp_panel_3', 'hp_panel_4', 'hp_panel_5', 'hp_panel_6'], log[-1:])
+check(len(moves) == 1, f'the request is claimed exactly once: {moves}')
+owner, busy, state = moves[0]
+check(owner == 2 and state == 'running', f'the loop marks it running before the task starts: {moves}')
+check({f'hp_panel_{n}' for n in range(1, 7)} <= set(busy) and 'dbmove_2' in busy, f'the move holds every site of the account: {busy}')
+check(db.execute('SELECT state,actual FROM dbmodes').fetchone()[:] == ('idle', 'Dedicated'), 'and is not started again afterwards')
 print('agent loop OK')

@@ -106,7 +106,11 @@ def state_files(site):
 
 def database(site):
     name = site['linux_user']
-    siterestore.sql(f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';")
+    drop = f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';"
+    siterestore.sql(drop, site.get('dbsock', siterestore.endpoint))
+    # An old copy that an admin has not discarded yet sits in the shared instance (dedicated ones are removed whole).
+    if site.get('dbleft'):
+        siterestore.sql(drop, site['dbleft'])
 
 
 def filesystem(site):

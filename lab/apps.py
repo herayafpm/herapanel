@@ -11,7 +11,7 @@ from isolation import names
 cache = Path('/var/cache/hera-apps')
 
 
-def install(name, app=None, domain=None):
+def install(name, app=None, domain=None, sock=endpoint):
     user = pwd.getpwnam(name)
     site = name.split('_')[-1]
     url = f'http://{site}.hera.test:18787'
@@ -64,7 +64,7 @@ Route::get('/', function () {
 define('DB_NAME', '{name}');
 define('DB_USER', '{name}');
 define('DB_PASSWORD', '');
-define('DB_HOST', PHP_SAPI === 'cli' ? 'localhost:{endpoint}' : 'localhost:/run/db/mariadb.sock');
+define('DB_HOST', PHP_SAPI === 'cli' ? 'localhost:{sock}' : 'localhost:/run/db/mariadb.sock');
 define('DB_CHARSET', 'utf8mb4');
 $heraUrl = '{url}';
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {{
@@ -82,12 +82,12 @@ require __DIR__ . '/wp-settings.php';
 """)
     grant = name.replace('_', r'\_')
     def sql(action, direction):
-        subprocess.run(['mariadb', '--no-defaults', '-S', endpoint, '-e',
+        subprocess.run(['mariadb', '--no-defaults', '-S', sock, '-e',
                         f"{action} CREATE, ALTER, INDEX, DROP ON `{grant}`.* {direction} '{name}'@'localhost'"], check=True)
     sql('GRANT', 'TO')
     try:
         if laravel:
-            execute('env', 'DB_SOCKET=' + endpoint, 'php', 'artisan', 'migrate', '--force')
+            execute('env', 'DB_SOCKET=' + sock, 'php', 'artisan', 'migrate', '--force')
         else:
             execute('php', input="""<?php
 define('WP_INSTALLING', true);

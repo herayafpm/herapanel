@@ -57,6 +57,25 @@ def boom(db): raise ValueError('boom')
 def bad_done(name): raise RuntimeError('done failed')
 pool.submit('f', 'heavy', boom, done=bad_done).result(timeout=5)
 check(pool.can('f', 'heavy'), 'site and lane free after failures')
+# A task that needs several sites at once (moving an account's databases) reserves all of them,
+# while sites it does not touch keep running and the reservation does not eat worker slots.
+pool = Pool(workers=2, lanes={'heavy': 2})
+gate, started = threading.Event(), threading.Event()
+pool.submit('move', 'heavy', lambda db: (started.set(), gate.wait(5)), also=('s1', 's2', 's3'))
+started.wait(5)
+check(not pool.can('s2'), 'a site reserved by a multi-site task is busy')
+check(not pool.can('x', also=('s3',)), 'so is a task that would need it too')
+check(pool.can('other', 'heavy'), 'other sites still run: reserved names do not use workers')
+check(pool.active() == 1, 'one task, however many sites it reserves')
+try:
+    pool.submit('s1', None, lambda db: None)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError('a reserved site cannot be started')
+gate.set()
+pool.wait()
+check(pool.can('s1') and pool.can('x', also=('s1', 's2', 's3')) and pool.active() == 0, 'reservations are released afterwards')
 # Each worker gets its own connection and the thread-local site name.
 opened = []
 pool = Pool(workers=2, connect=lambda: opened.append(threading.get_ident()) or sqlite3.connect(':memory:'))

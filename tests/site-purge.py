@@ -49,7 +49,15 @@ purge.run = run
 purge.pwd = types.SimpleNamespace(getpwnam=getpwnam)
 purge.mounted = lambda path: mount['on'] and Path(path) == purge.SITES / 'hp_panel_7'
 siteops.backup = backup
-siterestore.sql = sql.append
+sockets = []
+
+
+def record_sql(query, sock=None):
+    sql.append(query)
+    sockets.append(sock)
+
+
+siterestore.sql = record_sql
 siterestore.mount_unit = lambda site: 'srv-hera-sites-' + site['linux_user'] + '.mount'
 siterestore.maintenance = lambda name: False
 

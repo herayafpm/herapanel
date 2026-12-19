@@ -1,3 +1,4 @@
+pub mod dedicated;
 pub mod hooks;
 pub mod monitor;
 pub mod staging;
@@ -444,8 +445,8 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
                         |r| r.get::<_, bool>(0),
                     )
                     .map_err(|_| ERR)?);
-    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked)
- FROM members m WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
+    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked,'dbMode',coalesce(dm.actual,'Shared'),'dbWanted',coalesce(dm.wanted,'Shared'),'dbState',coalesce(dm.state,'idle'),'dbMessage',coalesce(dm.message,''),'dbRam',dm.ram,'dbLeftover',dm.leftover)
+ FROM members m LEFT JOIN dbmodes dm ON dm.owner=m.id WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(

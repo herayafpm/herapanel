@@ -428,6 +428,10 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/hook", post(crate::management::hooks::configure))
                 .route("/api/staging", post(crate::management::staging::configure))
                 .route(
+                    "/api/database",
+                    post(crate::management::dedicated::configure),
+                )
+                .route(
                     "/hook/{site}",
                     post(crate::management::hooks::receive)
                         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),

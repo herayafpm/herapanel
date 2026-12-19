@@ -10,6 +10,7 @@ import tempfile
 import traceback
 import time
 
+import siteid
 from sitefiles import require, safe
 from database import endpoint
 import public_site
@@ -68,10 +69,10 @@ def backup(site, *, copy_external=True, timeout=300):
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         dump=Path(tmp)/'database.sql'
         with dump.open('wb') as out:
-            subprocess.run(['mariadb-dump','--no-defaults','--socket='+endpoint,
+            subprocess.run(['mariadb-dump','--no-defaults','--socket='+site.get('dbsock',endpoint),
                             '--single-transaction','--quick','--skip-lock-tables',name],
                            stdout=out,check=True,timeout=timeout)
-        (Path(tmp)/'site.json').write_text(json.dumps(dict(site,release=active(name))))
+        (Path(tmp)/'site.json').write_text(json.dumps(dict(siteid.identity(site),release=active(name))))
         result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*',
                       '--tag',name,site['volume'],tmp,init=True,timeout=timeout)
         snap=json.loads(result.splitlines()[-1])['snapshot_id']

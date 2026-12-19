@@ -3,6 +3,7 @@ import { Preferences } from "./preferences";
 import { Operations } from "./operations";
 import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
+import { DedicatedDb } from "./dedicated";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -33,6 +34,7 @@ type Item = {
   suspended?: number;
   paused?: number;
   stagingOf?: number | null;
+  dbMode?: "Shared" | "Dedicated";
   deleteDue?: number | null;
   deletePhase?: "waiting" | "purging" | "failed" | null;
   deleteMessage?: string | null;
@@ -149,6 +151,7 @@ function Dashboard({
   set: (v: Session | null) => void;
 }) {
   const [tools,manageSite] = useState<Item|null>(null);
+  const [dbAccount,openDb] = useState<Item|null>(null);
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
@@ -338,6 +341,7 @@ function Dashboard({
               )}
               <div className="tools">
                 {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>{t("Kelola")}</button>}
+                {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openDb(x)}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di WSL")}</button>}
                 {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
@@ -605,6 +609,7 @@ function Dashboard({
           </p>
         </div>
       </main>
+      {dbAccount && <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />}
       {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
       {monitoring && <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />}
       {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
