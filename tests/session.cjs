@@ -36,6 +36,7 @@ async function test() {
     const me = (cookie) =>
       fetch(url + "/api/me?role=admin", { headers: { cookie } });
     assert.equal((await me("")).status, 401);
+    assert.equal((await fetch(url + "/api/monitor")).status, 401);
     assert.equal(
       (await post("login", { name: "admin", password: "wrong" })).status,
       401,
@@ -54,6 +55,16 @@ async function test() {
       assert.deepEqual(
         data.sites.map((s) => s.owner),
         owners,
+      );
+      const watch = await fetch(url + "/api/monitor", { headers: { cookie } });
+      assert.equal(watch.status, 200);
+      const view = await watch.json();
+      assert.equal(view.collector.state, "missing", "no collector database yet: reported, not healthy");
+      assert.equal(view.server, null);
+      assert.equal(
+        (await fetch(url + "/api/monitor?scope=server", { headers: { cookie } })).status,
+        name === "admin" ? 200 : 403,
+        "server metrics are admin only",
       );
       assert.equal((await post("logout", null, cookie)).status, 204);
       assert.equal((await me(cookie)).status, 401);

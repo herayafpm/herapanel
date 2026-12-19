@@ -34,3 +34,7 @@ jobs:
         run: |
           python3 -B tests/agent-pool.py
           python3 -B tests/agent-loop.py
+      - name: Uji pengumpul monitoring
+        run: |
+          python3 -B tests/monitor.py
+          node tests/monitoring-ui.mjs

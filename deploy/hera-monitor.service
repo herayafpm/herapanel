@@ -1,0 +1,19 @@
+[Unit]
+Description=HeraPanel local monitoring collector
+After=hera-panel.service
+[Service]
+Environment=HERA_DATA=/var/lib/hera-panel/data
+Environment=HERA_METRICS=/var/lib/hera-monitor/metrics.db
+ExecStart=/usr/bin/python3 -uB /opt/hera/lab/monitor.py
+Restart=always
+RestartSec=5
+# Reads /proc, cgroups and the panel database; writes only its own directory. No restart or service control.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hera-monitor
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+[Install]
+WantedBy=multi-user.target

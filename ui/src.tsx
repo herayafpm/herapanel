@@ -1,5 +1,6 @@
 import { Operations } from "./operations";
 import { MailSettings, type BackupStatus } from "./mail";
+import { Monitoring } from "./monitoring";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -136,6 +137,7 @@ function Dashboard({
 }) {
   const [tools,manageSite] = useState<Item|null>(null);
   const [mail, showMail] = useState(false);
+  const [monitoring, showMonitoring] = useState(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -366,6 +368,13 @@ function Dashboard({
               <span>{customer && k === "home" ? "Alat" : labels[k]}</span>
             </button>
           ))}
+          <button title="Monitoring" onClick={() => {
+            document.body.classList.remove("open");
+            showMonitoring(true);
+          }}>
+            <Icon name="monitor" />
+            <span>Monitoring</span>
+          </button>
           {me.mail && (
             <button title="Email internal" onClick={() => {
               document.body.classList.remove("open");
@@ -571,6 +580,7 @@ function Dashboard({
         </div>
       </main>
       {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
+      {monitoring && <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />}
       {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
       {edit && (
         <Editor

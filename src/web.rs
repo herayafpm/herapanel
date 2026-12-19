@@ -30,6 +30,7 @@ pub(crate) struct Config {
     data: PathBuf,
     hosts: Vec<String>,
     webmail: String,
+    metrics: PathBuf,
 }
 
 const DEFAULT_WEBMAIL: &str = "https://127.0.0.1:19443/";
@@ -38,6 +39,7 @@ impl Config {
     /// `HERA_BIND` listen address (default 127.0.0.1:8787), `HERA_DATA` data directory
     /// (default ./data), `HERA_HOSTS` extra allowed Host headers, comma separated, and
     /// `HERA_ALLOW_REMOTE=1` to listen on a non-loopback address (plain HTTP, not for the internet),
+    /// `HERA_METRICS` collector database (default `<HERA_DATA>/metrics.db`),
     /// `HERA_WEBMAIL` webmail address shown to users (http or https URL).
     fn load(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let bind: SocketAddr = get("HERA_BIND")
@@ -85,11 +87,15 @@ impl Config {
                 url
             }
         };
+        let metrics = get("HERA_METRICS")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| PathBuf::from(&data).join("metrics.db"), PathBuf::from);
         Ok(Config {
             bind,
             data: data.into(),
             hosts,
             webmail,
+            metrics,
         })
     }
 }
@@ -108,6 +114,13 @@ pub(crate) fn webmail_url() -> String {
     CONFIG
         .get()
         .map_or_else(|| DEFAULT_WEBMAIL.to_string(), |c| c.webmail.clone())
+}
+
+/// Metrics database written by the collector; the panel only opens it read-only.
+pub(crate) fn metrics_path() -> PathBuf {
+    CONFIG
+        .get()
+        .map_or_else(|| PathBuf::from("data/metrics.db"), |c| c.metrics.clone())
 }
 
 fn database() -> Result<Connection, String> {
@@ -340,6 +353,7 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/login", post(login))
                 .route("/api/logout", post(logout))
                 .route("/api/me", get(crate::management::me))
+                .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/manage", post(crate::management::manage))
                 .route(
                     "/api/mail",
@@ -381,6 +395,18 @@ mod tests {
         assert_eq!(config.data, PathBuf::from("data"));
         assert_eq!(config.hosts, ["127.0.0.1:8787", "localhost:8787"]);
         assert_eq!(config.webmail, "https://127.0.0.1:19443/");
+        assert_eq!(config.metrics, PathBuf::from("data/metrics.db"));
+    }
+
+    #[test]
+    fn metrics_database_follows_data_or_its_own_setting() {
+        let config = load(&[("HERA_DATA", "/var/lib/hera")]).unwrap();
+        assert_eq!(config.metrics, PathBuf::from("/var/lib/hera/metrics.db"));
+        let config = load(&[("HERA_METRICS", "/var/lib/hera-monitor/metrics.db")]).unwrap();
+        assert_eq!(
+            config.metrics,
+            PathBuf::from("/var/lib/hera-monitor/metrics.db")
+        );
     }
 
     #[test]

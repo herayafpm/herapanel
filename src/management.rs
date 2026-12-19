@@ -1,3 +1,4 @@
+pub mod monitor;
 use crate::web::{token, Db};
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{

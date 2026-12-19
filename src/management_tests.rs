@@ -233,3 +233,120 @@ fn mail_domains_follow_customers() {
         .unwrap();
     assert_eq!(owner, 6);
 }
+
+fn collector(path: &std::path::Path, now: i64) {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE series(res TEXT,ts INTEGER,scope TEXT,metric TEXT,avg REAL,peak REAL,n INTEGER);
+         CREATE TABLE latest(scope TEXT,metric TEXT,ts INTEGER,value REAL);
+         CREATE TABLE alerts(id INTEGER PRIMARY KEY,scope TEXT,kind TEXT,opened INTEGER,updated INTEGER,resolved INTEGER,detail TEXT);
+         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);",
+    )
+    .unwrap();
+    db.execute("INSERT INTO meta VALUES('heartbeat',?)", [now.to_string()])
+        .unwrap();
+    for (scope, metric, ts, value) in [
+        ("server", "disk_used_pct", now, 70.0),
+        ("site:1", "cpu_pct", now, 20.0),
+        ("site:1", "mem_mib", now, 100.0),
+        ("site:1", "http_up", now - 100, 1.0),
+        ("site:2", "cpu_pct", now, 50.0),
+        ("site:2", "mem_mib", now - 600, 300.0),
+    ] {
+        db.execute(
+            "INSERT INTO latest VALUES(?,?,?,?)",
+            params![scope, metric, ts, value],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO series VALUES('m',?,?,?,?,?,1)",
+            params![now - 60, scope, metric, value, value + 5.0],
+        )
+        .unwrap();
+    }
+    for (scope, kind) in [("server", "disk"), ("site:1", "http"), ("site:2", "http")] {
+        db.execute(
+            "INSERT INTO alerts(scope,kind,opened,updated,detail) VALUES(?,?,?,?,'x')",
+            params![scope, kind, now - 5, now],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn monitoring_respects_roles_and_marks_stale_data() {
+    let now = 1_800_000_000;
+    let dir = std::env::temp_dir().join(format!("hera-monitor-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("metrics.db");
+    let _ = std::fs::remove_file(&path);
+    collector(&path, now);
+    let db = fixture();
+    let guard = db.lock().unwrap();
+    guard
+        .0
+        .execute_batch("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,100,256,1,32,'ready'),(2,100,256,1,32,'ready');")
+        .unwrap();
+    let view = |user, scope: Option<&str>, range: Option<&str>, at| {
+        monitor::snapshot_for_test(&guard.0, user, scope, range, &path, at)
+    };
+
+    let admin = view(1, None, None, now).unwrap();
+    assert_eq!(admin["collector"]["state"], "ok");
+    assert_eq!(admin["sites"].as_array().unwrap().len(), 2);
+    assert_eq!(admin["server"]["disk_used_pct"]["v"], 70.0);
+    assert_eq!(admin["alerts"].as_array().unwrap().len(), 3);
+    // A value older than three intervals is stale and is not counted in the totals.
+    assert_eq!(admin["sites"][0]["metrics"]["http_up"]["stale"], false);
+    assert_eq!(admin["sites"][1]["metrics"]["mem_mib"]["stale"], true);
+    assert_eq!(admin["totals"], json!({"cpu_pct": 70.0, "mem_mib": 100.0}));
+
+    // Resellers and customers see only their own site and never the server, even by asking for it.
+    for (user, own, other) in [(2, 1, 2), (4, 1, 2), (3, 2, 1), (5, 2, 1)] {
+        let mine = view(user, None, None, now).unwrap();
+        assert!(mine["server"].is_null());
+        assert_eq!(mine["sites"].as_array().unwrap().len(), 1);
+        assert_eq!(mine["sites"][0]["id"], own);
+        let alerts = mine["alerts"].as_array().unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["scope"], format!("site:{own}"));
+        assert_eq!(view(user, Some("server"), None, now).unwrap_err(), DENY);
+        assert_eq!(
+            view(user, Some(&format!("site:{other}")), None, now).unwrap_err(),
+            DENY
+        );
+        let own_scope = format!("site:{own}");
+        let history = view(user, Some(&own_scope), Some("day"), now).unwrap();
+        assert_eq!(
+            history["series"]["metrics"]["cpu_pct"][0][1],
+            if own == 1 { 20.0 } else { 50.0 }
+        );
+    }
+    assert_eq!(view(1, Some("site:999"), None, now).unwrap_err(), DENY);
+    assert_eq!(
+        view(1, Some("server"), Some("year"), now).unwrap_err(),
+        INVALID
+    );
+    assert!(
+        view(1, Some("server"), Some("month"), now).unwrap()["series"]["metrics"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // The collector stopped: the last time is kept and nothing is shown as current.
+    let later = view(1, None, None, now + 600).unwrap();
+    assert_eq!(later["collector"]["state"], "stale");
+    assert_eq!(later["collector"]["last"], now);
+    assert_eq!(later["server"]["disk_used_pct"]["stale"], true);
+    assert_eq!(later["totals"], json!({"cpu_pct": 0.0, "mem_mib": 0.0}));
+
+    // No collector database at all is reported as missing, not as healthy.
+    let gone = view(1, None, None, now).map(|_| ()).and_then(|_| {
+        monitor::snapshot_for_test(&guard.0, 1, None, None, &dir.join("absent.db"), now).map(|v| {
+            assert_eq!(v["collector"]["state"], "missing");
+        })
+    });
+    gone.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -21,12 +21,14 @@ install -m755 "$binary" /opt/hera/hera.new
 mv -T /opt/hera/hera.new /opt/hera/hera
 install -m644 lab/*.py lab/*.php /opt/hera/lab/
 install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
-install -m644 deploy/hera-{panel,agent}.service /etc/systemd/system/
+install -m644 deploy/hera-{panel,agent,monitor}.service /etc/systemd/system/
+install -d -m2750 -g hera-panel /var/lib/hera-monitor
 if ! test -e /var/lib/hera-panel/data/hera.db; then
     (cd /var/lib/hera-panel; umask 077; set -C
      runuser -u hera-panel -- /opt/hera/hera init-demo > /root/hera-panel-login)
 fi
 systemctl daemon-reload
-systemctl enable hera-panel hera-agent
+systemctl enable hera-panel hera-agent hera-monitor
 systemctl restart hera-panel
 systemctl restart hera-agent
+systemctl restart hera-monitor

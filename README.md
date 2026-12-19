@@ -60,10 +60,15 @@ Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya u
 | `HERA_BIND` | `127.0.0.1:8787` | Alamat dan port yang didengarkan panel. |
 | `HERA_DATA` | `data` (relatif terhadap folder kerja) | Folder database `hera.db`. Gunakan jalur absolut agar tidak bergantung pada folder tempat panel dijalankan. |
 | `HERA_HOSTS` | kosong | Nama Host tambahan yang diterima, dipisah koma. Bawaan hanya alamat bind dan `localhost:<port>`. |
+| `HERA_METRICS` | `<HERA_DATA>/metrics.db` | Database yang ditulis pengumpul monitoring. Panel hanya membacanya. |
 | `HERA_WEBMAIL` | `https://127.0.0.1:19443/` | Alamat webmail pada dialog Email internal. Harus `http://` atau `https://`. |
 | `HERA_ALLOW_REMOTE` | kosong | Setel `1` agar `HERA_BIND` boleh bukan loopback. Panel hanya melayani HTTP, jadi pasang di belakang gerbang HTTPS dan jangan buka ke internet. |
 
 Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan Node membaca `HERA_BIND` yang sama (bawaan 8787), jadi jalankan dengan variabel itu bila port lain dipakai. Uji pengaturan dengan `node tests/config.cjs`.
+
+## Monitoring
+
+Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
 
 ## Alur pengelolaan
 
