@@ -17,6 +17,7 @@ import isolation as linux
 import siterestore
 import sitepurge
 import installretry
+import bootcheck
 import web
 from verify import as_user, output
 from workpool import Pool, RouteTable
@@ -317,6 +318,7 @@ def main():
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
+    booted, probe_at, give_up = False, 0, time.time() + 180
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
     # restore or install for one customer no longer blocks the others.
     while True:
@@ -327,6 +329,13 @@ def main():
                 if pool.can(name,heavy):
                     pool.submit(name,heavy,reconcile_task,row['site'],done=release_routes)
         installretry.requeue(db)
+        if not booted and time.time() >= probe_at:
+            probe_at = time.time() + 5
+            if bootcheck.settled() or time.time() >= give_up:
+                booted = True
+                check = lambda site: bootcheck.drift(site, lambda name: as_user(name, linux.account(name)[0]))
+                for site_id, reason in bootcheck.recover(db, query, descriptor, check, siterestore.maintenance):
+                    print(f'boot recovery site={site_id} reason={reason}')
         for gone in db.execute("SELECT site FROM deletions WHERE phase IN ('waiting','purging') AND due<=unixepoch()").fetchall():
             name = site_name(gone['site'])
             if not siterestore.maintenance(name) and pool.can(name,'heavy'):

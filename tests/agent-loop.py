@@ -46,6 +46,8 @@ agent.probe = lambda site, token=None: None
 agent.stop = lambda site: None
 agent.table.render = lambda active, private: log.append(sorted(s['linux_user'] for s in active))
 siterestore.recover = lambda *a: None
+agent.bootcheck.settled = lambda: True
+agent.bootcheck.drift = lambda site, prefix: 'volume tidak terpasang' if site['linux_user'] == 'hp_panel_5' else None
 downloads.start = lambda *a: None
 def perform(db, job, *a):
     tracked(job['kind'], f"hp_panel_{job['site']}", .4)
@@ -93,6 +95,8 @@ check(all(r[0] == 'done' for r in db.execute('SELECT state FROM operations')), '
 check(peak['provision'] == 2, f"provisioning is parallel but capped at 2, saw {peak['provision']}")
 check(peak['backup'] == 2, f"two backups run together, saw {peak['backup']}")
 check(peak['max'] >= 3, f"different sites overlap, peak {peak['max']}")
+messages = dict(db.execute('SELECT site,message FROM deployments'))
+check(messages[5] and not messages[6], 'only the ready site that did not come back after boot is provisioned again')
 check(not agent.pool.busy and not agent.table.extras, 'nothing left busy or registered')
 check(log and log[-1] == ['hp_panel_1', 'hp_panel_2', 'hp_panel_3', 'hp_panel_4', 'hp_panel_5', 'hp_panel_6'], log[-1:])
 print('agent loop OK')

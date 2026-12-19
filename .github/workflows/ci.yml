@@ -36,6 +36,8 @@ jobs:
           python3 -B tests/agent-loop.py
           python3 -B tests/agent-delete.py
           python3 -B tests/site-purge.py
+          python3 -B tests/boot-recovery.py
+          python3 -B tests/reboot-checks.py
       - name: Uji pengumpul monitoring
         run: |
           python3 -B tests/monitor.py

@@ -70,6 +70,10 @@ Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau
 
 Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
 
+## Setelah reboot WSL
+
+Setelah boot agen menunggu systemd tenang, lalu mengantrekan ulang situs `ready` yang volume, unit, atau soketnya tidak kembali. Cara membuktikannya di lab dengan `tests/wsl-reboot.py` ada di [deploy/REBOOT.md](deploy/REBOOT.md).
+
 ## Menghapus situs
 
 Situs yang sudah dipasang dihentikan dulu dan datanya dihapus permanen setelah 7 hari, dengan backup akhir. Selama menunggu, penghapusan bisa dibatalkan. Instalasi yang gagal diulang otomatis tiga kali. Rincian, hal yang tidak ikut dihapus, dan bagian yang belum diuji di lab ada di [deploy/PENGHAPUSAN.md](deploy/PENGHAPUSAN.md).
@@ -179,7 +183,7 @@ Untuk memeriksa status gunakan `sudo systemctl status hera-db`. Untuk administra
 
 `doctor` memeriksa Ubuntu 24.04 x86-64, systemd, pengendali cgroups v2 dan AppArmor. Status berkas Podman hanya informasi. Kode keluar 1 di Windows memang diharapkan. Pemeriksaan ini belum memvalidasi delegasi cgroup, jaringan, kuota disk, profil AppArmor per layanan, Quadlet, atau kesiapan Podman rootless.
 
-Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL, pemeriksaan kesehatan kontinu, delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](deploy/PILOT.md), [lab/BENCHMARK.md](lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
+Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL (skrip verifikasi dan perbaikan otomatis sudah ada, [deploy/REBOOT.md](deploy/REBOOT.md), tetapi belum pernah dijalankan di lab), delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](deploy/PILOT.md), [lab/BENCHMARK.md](lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
 
 ## Benchmark web WSL
 
