@@ -29,3 +29,7 @@ jobs:
           node tests/login-limits.cjs
       - name: Uji domain email broker
         run: python3 -B tests/mail-domains.py
+      - name: Uji penjadwal agen
+        run: |
+          python3 -B tests/agent-pool.py
+          python3 -B tests/agent-loop.py

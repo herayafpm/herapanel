@@ -17,6 +17,7 @@ import isolation as linux
 import siterestore
 import web
 from verify import as_user, output
+from workpool import Pool, RouteTable
 
 dbpath = '/var/lib/hera-panel/data/hera.db'
 state = Path('/var/lib/hera-agent')
@@ -135,13 +136,49 @@ def stop(site):
             run(*user,'systemctl','--user','daemon-reload')
 
 
+def connect():
+    db = sqlite3.connect(dbpath,timeout=10,isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute('PRAGMA trusted_schema=OFF')
+    db.execute('PRAGMA foreign_keys=ON')
+    return db
+
+
+WORKERS = 4
+# Provisioning and backups are heavy. A full restore also owns the single private route.
+LANES = {'provision': 2, 'heavy': 2, 'restore_full': 1}
+HEAVY = ('backup', 'copy', 'restore', 'restore_file', 'resize')
+pool = Pool(WORKERS, LANES, connect)
+table = RouteTable(lambda active, private: web.nginx(base,units,active,panel=True,private=private))
+
+
+def lane(kind):
+    return 'restore_full' if kind == 'restore_full' else 'heavy' if kind in HEAVY else None
+
+
+def site_name(site_id):
+    return f'hp_panel_{site_id}'
+
+
 def routes(db,extra=None,token=None):
-    active = [descriptor(r) for r in db.execute(query) if r['state']=='ready' and not r['stopped']]
-    active = [site for site in active if not siterestore.maintenance(site['linux_user'])]
-    if extra:
-        active.append(extra)
+    def active():
+        sites = [descriptor(r) for r in db.execute(query) if r['state']=='ready' and not r['stopped']]
+        return [site for site in sites if not siterestore.maintenance(site['linux_user'])]
     # Separate configuration, port and PID from the benchmark frontend.
-    web.nginx(base,units,active,panel=True,private=(extra['linux_user'],token) if token else None)
+    table.write(pool.site, active, extra, token)
+
+
+def release_routes(name):
+    """A task that registered a temporary route clears it when it ends."""
+    if name not in table.extras:
+        return
+    db = connect()
+    try:
+        table.release(name, lambda: [descriptor(r) for r in db.execute(query)
+                                     if r['state']=='ready' and not r['stopped']
+                                     and not siterestore.maintenance(descriptor(r)['linux_user'])])
+    finally:
+        db.close()
 
 
 def probe(site,token=None):
@@ -194,17 +231,45 @@ def reconcile(db,row):
         stop(site)
 
 
-def main():
-    state.mkdir(mode=0o700,exist_ok=True)
-    db = sqlite3.connect(dbpath,timeout=10,isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute('PRAGMA trusted_schema=OFF')
-    db.execute('PRAGMA foreign_keys=ON')
-    db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
+def reconcile_task(db,site_id):
+    # Re-read after waiting for a free worker: the request may have changed meanwhile.
+    row = db.execute(query+' WHERE d.site=?',(site_id,)).fetchone()
+    if row and needs_reconcile(row) and not siterestore.maintenance(site_name(site_id)):
+        reconcile(db,row)
+
+
+def needs_reconcile(row):
+    return row['state']=='queued' or (row['state'] in ('ready','stopped') and
+                                      bool(row['stopped'])!=(row['state']=='stopped'))
+
+
+def operation_task(db,job):
     def update_routes(extra=None, token=None):
         routes(db, extra, token)
+    def current(site_id):
+        return lambda: db.execute(query+' WHERE d.site=?', (site_id,)).fetchone()
+    def restore(site, row, job, data, auth):
+        return siterestore.restore(site, current(row['site']), job, data, auth, update_routes, stop, setup, probe)
+    def reload(site):
+        routes(db)
+        time.sleep(.5)
+        probe(site)
+    siteops.execute(db,job,query,descriptor,reload,restore)
+
+
+def backup_task(db,site):
+    siteops.run_scheduled(site)
+
+
+def main():
+    state.mkdir(mode=0o700,exist_ok=True)
+    db = connect()
+    db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
     for row in db.execute(query).fetchall():
         site = descriptor(row)
+        pool.site = site['linux_user']
+        def update_routes(extra=None, token=None):
+            routes(db, extra, token)
         try:
             recovered = siterestore.recover(site, row, update_routes, stop, setup, probe)
             if recovered:
@@ -216,31 +281,28 @@ def main():
                 print(f"restore recovered job={recovered['job']} site={row['site']} phase={phase}")
         except Exception:
             traceback.print_exc()
+        release_routes(site['linux_user'])
+    pool.site = None
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
-    def restore(site, row, job, data, auth):
-        def current():
-            return db.execute(query+' WHERE d.site=?', (row['site'],)).fetchone()
-        return siterestore.restore(site, current, job, data, auth, update_routes, stop, setup, probe)
-    def reload(site):
-        routes(db)
-        time.sleep(.5)
-        probe(site)
+    # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
+    # restore or install for one customer no longer blocks the others.
     while True:
         for row in db.execute(query).fetchall():
-            # Re-read after a potentially slow import for another tenant.
-            row = db.execute(query+' WHERE d.site=?',(row['site'],)).fetchone()
-            if not row:
-                continue
-            if siterestore.maintenance(f"hp_panel_{row['site']}"):
-                continue
-            if row['state']=='queued' or (row['state'] in ('ready','stopped') and
-                                          bool(row['stopped'])!=(row['state']=='stopped')):
-                reconcile(db,row)
-        siteops.process(db,query,descriptor,reload,restore)
+            name = site_name(row['site'])
+            if needs_reconcile(row) and not siterestore.maintenance(name):
+                heavy = None if row['stopped'] else 'provision'
+                if pool.can(name,heavy):
+                    pool.submit(name,heavy,reconcile_task,row['site'],done=release_routes)
+        job = siteops.claim(db, lambda j: pool.can(site_name(j['site']),lane(j['kind'])))
+        while job:
+            pool.submit(site_name(job['site']),lane(job['kind']),operation_task,job,done=release_routes)
+            job = siteops.claim(db, lambda j: pool.can(site_name(j['site']),lane(j['kind'])))
         db.execute("DELETE FROM operations WHERE created<unixepoch()-900 AND state IN ('done','error') AND kind IN ('read','list','write')")
-        siteops.scheduled(db,query,descriptor,siterestore.maintenance)
+        site = siteops.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
+        if site:
+            pool.submit(site['linux_user'],'heavy',backup_task,site,done=release_routes)
         time.sleep(.2)
 
 
