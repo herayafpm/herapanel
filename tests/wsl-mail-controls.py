@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlencode
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 
+from hera_bind import HOST as PANEL_HOST, PORT as PANEL_PORT
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
@@ -23,7 +24,7 @@ spec.loader.exec_module(mail)
 
 
 def api(method, endpoint, body=None, cookie='', expected=200, expect_error=False):
-    conn = HTTPConnection(mail.HOST, 8787, timeout=20)
+    conn = HTTPConnection(PANEL_HOST, PANEL_PORT, timeout=20)
     try:
         conn.request(method, '/api/' + endpoint, json.dumps(body) if body is not None else None,
                      {'X-Hera': '1', 'Content-Type': 'application/json', 'Cookie': cookie})

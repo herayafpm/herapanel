@@ -27,7 +27,7 @@ async function session(browser, user) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   p.setDefaultTimeout(30000);
   p.on("pageerror", (e) => console.error(e.message));
-  await p.goto("http://127.0.0.1:8787/");
+  await p.goto(`${require("./bind.cjs").origin}/`);
   await p.fill("[name=name]", user);
   await p.fill("[name=password]", password);
   await button(p, "Masuk").click();

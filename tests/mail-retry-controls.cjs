@@ -4,7 +4,7 @@ const {session,linux,ready,button,row,box} = require("./mail-browser.cjs");
 const domain = "aksara.mail.test";
 const paths = ["retry-"+domain, "offsite-"+domain, "s3-last-"+box].map(name => "/etc/hera-mail/"+name+".json");
 async function post(page,data,status=200) {
-  const reply = await page.request.post("http://127.0.0.1:8787/api/mail",{headers:{"X-Hera":"1"},data});
+  const reply = await page.request.post(`${require("./bind.cjs").origin}/api/mail`,{headers:{"X-Hera":"1"},data});
   assert.equal(reply.status(),status);
   return status===200 ? reply.json() : null;
 }

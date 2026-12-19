@@ -34,6 +34,7 @@ type Item = {
 type Session = {
   linux?: boolean;
   mail?: boolean;
+  webmail?: string;
   id: number;
   name: string;
   role: string;
@@ -570,7 +571,7 @@ function Dashboard({
         </div>
       </main>
       {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
-      {mail && me.mail && <MailSettings backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
+      {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
       {edit && (
         <Editor
           key={edit.kind}

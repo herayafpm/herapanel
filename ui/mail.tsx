@@ -613,9 +613,10 @@ function AuditCleanup({domain,auditRetention,auditDays,request,save,cleaned}: {
 }
 
 export function MailSettings({
-  backups, setBackups, close,
+  webmail, backups, setBackups, close,
   request,
 }: {
+  webmail?: string;
   backups:BackupStatus[]; setBackups:(rows:BackupStatus[])=>void; close: () => void;
   request: (body?: object) => Promise<MailReply>;
 }) {
@@ -718,7 +719,7 @@ export function MailSettings({
         <h2>Email internal</h2>
         <button disabled={busy} onClick={close}>Tutup</button>
       </div>
-      <p><a href="https://127.0.0.1:19443/" target="_blank" rel="noreferrer">Buka webmail</a></p>
+      {webmail && /^https?:\/\//.test(webmail) && <p><a href={webmail} target="_blank" rel="noreferrer">Buka webmail</a></p>}
       {status && <p role="status">{status}</p>}
       {error && <p role="alert">{error}</p>}
       {busy && <p role="status">Memproses pengaturan email…</p>}

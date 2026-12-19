@@ -446,7 +446,7 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"mail":mail,"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"mail":mail,"webmail":crate::web::webmail_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {

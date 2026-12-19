@@ -6,7 +6,7 @@ const { execFileSync } = require("node:child_process");
     const p = await browser.newPage({ viewport: { width: 1280, height: 850 } });
     p.setDefaultTimeout(12000);
     p.on("pageerror", (e) => console.log("error", e.message));
-    await p.goto("http://127.0.0.1:8787/");
+    await p.goto(`${require("./bind.cjs").origin}/`);
     const pw = execFileSync(
       "wsl.exe",
       [
@@ -51,7 +51,7 @@ const { execFileSync } = require("node:child_process");
       await p.locator(".ops").evaluate((el) => el.scrollWidth - el.clientWidth),
     );
     await btn("Tutup").click();
-    await p.request.post("http://127.0.0.1:8787/api/logout", {headers:{"X-Hera":"1"}});
+    await p.request.post(`${require("./bind.cjs").origin}/api/logout`, {headers:{"X-Hera":"1"}});
   } finally {
     await browser.close();
   }

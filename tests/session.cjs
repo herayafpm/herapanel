@@ -8,7 +8,7 @@ const cwd = fs.mkdtempSync(
 const exe = path.resolve(
   "target/debug/hera" + (process.platform === "win32" ? ".exe" : ""),
 );
-const url = "http://127.0.0.1:8787";
+const url = require("./bind.cjs").origin;
 async function test() {
   const demo = execFileSync(exe, ["init-demo"], { cwd, encoding: "utf8" });
   const passwords = Object.fromEntries(
@@ -50,6 +50,7 @@ async function test() {
       assert.equal(login.status, 204);
       const cookie = login.headers.get("set-cookie").split(";")[0];
       const data = await (await me(cookie)).json();
+      assert.equal(data.webmail, process.env.HERA_WEBMAIL || "https://127.0.0.1:19443/");
       assert.deepEqual(
         data.sites.map((s) => s.owner),
         owners,

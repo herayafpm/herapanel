@@ -16,7 +16,7 @@ const snapshots = (addr) => JSON.parse(tool("snapshots", addr));
 const policy = async (p) =>
   (
     await (
-      await p.request.get("http://127.0.0.1:8787/api/mail", {
+      await p.request.get(`${require("./bind.cjs").origin}/api/mail`, {
         headers: { "X-Hera": "1" },
       })
     ).json()
@@ -67,7 +67,7 @@ async function save(p, s) {
       [a, { ...settings, keep: 0 }, 200],
       [a, { ...settings, mailbox: "budi@" + other }, 200],
     ]) {
-      const res = await p.request.post("http://127.0.0.1:8787/api/mail", {
+      const res = await p.request.post(`${require("./bind.cjs").origin}/api/mail`, {
         headers: { "X-Hera": "1" },
         data: { action: "schedule", ...data },
       });

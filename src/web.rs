@@ -29,12 +29,16 @@ pub(crate) struct Config {
     bind: SocketAddr,
     data: PathBuf,
     hosts: Vec<String>,
+    webmail: String,
 }
+
+const DEFAULT_WEBMAIL: &str = "https://127.0.0.1:19443/";
 
 impl Config {
     /// `HERA_BIND` listen address (default 127.0.0.1:8787), `HERA_DATA` data directory
     /// (default ./data), `HERA_HOSTS` extra allowed Host headers, comma separated, and
-    /// `HERA_ALLOW_REMOTE=1` to listen on a non-loopback address (plain HTTP, not for the internet).
+    /// `HERA_ALLOW_REMOTE=1` to listen on a non-loopback address (plain HTTP, not for the internet),
+    /// `HERA_WEBMAIL` webmail address shown to users (http or https URL).
     fn load(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let bind: SocketAddr = get("HERA_BIND")
             .unwrap_or_else(|| "127.0.0.1:8787".into())
@@ -64,10 +68,28 @@ impl Config {
                 hosts.push(host);
             }
         }
+        let webmail = match get("HERA_WEBMAIL").filter(|v| !v.is_empty()) {
+            None => DEFAULT_WEBMAIL.to_string(),
+            Some(url) => {
+                let valid = (url.starts_with("https://") || url.starts_with("http://"))
+                    && url.len() <= 2048
+                    && !url
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control());
+                if !valid {
+                    return Err(
+                        "HERA_WEBMAIL harus berupa alamat http:// atau https:// tanpa spasi."
+                            .into(),
+                    );
+                }
+                url
+            }
+        };
         Ok(Config {
             bind,
             data: data.into(),
             hosts,
+            webmail,
         })
     }
 }
@@ -79,6 +101,13 @@ fn settings() -> Result<&'static Config, String> {
     }
     let config = Config::load(|name| std::env::var(name).ok())?;
     Ok(CONFIG.get_or_init(|| config))
+}
+
+/// Webmail address for the dashboard; falls back to the default when settings are not loaded (tests).
+pub(crate) fn webmail_url() -> String {
+    CONFIG
+        .get()
+        .map_or_else(|| DEFAULT_WEBMAIL.to_string(), |c| c.webmail.clone())
 }
 
 fn database() -> Result<Connection, String> {
@@ -351,6 +380,25 @@ mod tests {
         assert_eq!(config.bind, "127.0.0.1:8787".parse().unwrap());
         assert_eq!(config.data, PathBuf::from("data"));
         assert_eq!(config.hosts, ["127.0.0.1:8787", "localhost:8787"]);
+        assert_eq!(config.webmail, "https://127.0.0.1:19443/");
+    }
+
+    #[test]
+    fn webmail_address_is_configurable_and_validated() {
+        let config = load(&[("HERA_WEBMAIL", "https://mail.example.test/")]).unwrap();
+        assert_eq!(config.webmail, "https://mail.example.test/");
+        assert_eq!(
+            load(&[("HERA_WEBMAIL", "")]).unwrap().webmail,
+            DEFAULT_WEBMAIL
+        );
+        for bad in [
+            "javascript:alert(1)",
+            "mail.example.test",
+            "https://a b/",
+            "ftp://x/",
+        ] {
+            assert!(load(&[("HERA_WEBMAIL", bad)]).is_err(), "{bad}");
+        }
     }
 
     #[test]
