@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import time
 import traceback
+import webserver
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from http.client import HTTPConnection
@@ -28,7 +29,7 @@ HTTP_OPEN_AFTER = 3                 # three failed checks in a row
 HTTP_CLEAR_AFTER = 2
 HTTP_TIMEOUT = 3
 HTTP_WORKERS = 4
-HTTP_ADDRESS = ('127.0.0.1', 18788)  # lab Nginx for hera sites
+HTTP_ADDRESS = ('127.0.0.1', webserver.PUBLIC_PORT)  # local frontend for hera sites
 BUDGET = 256 * 1024 * 1024
 KEEP_MINUTES = 24 * 3600
 KEEP_HOURS = 30 * 24 * 3600
@@ -189,14 +190,19 @@ def probe_key():
         return None
 
 
+def address():
+    """Tests point HTTP_ADDRESS elsewhere; the default follows the web server in use."""
+    return ('127.0.0.1', webserver.probe_port()) if HTTP_ADDRESS == ('127.0.0.1', webserver.PUBLIC_PORT) else HTTP_ADDRESS
+
+
 def fetch(domain, staging=False):
     """One loopback request with the site's Host header. Returns (status, milliseconds); status None on failure.
     Staging sites ask for a login; the probe secret stands in for it."""
     start = time.monotonic()
     try:
-        conn = HTTPConnection(*HTTP_ADDRESS, timeout=HTTP_TIMEOUT)
+        conn = HTTPConnection(*address(), timeout=HTTP_TIMEOUT)
         headers = {'Host': domain, 'Connection': 'close', 'User-Agent': 'hera-monitor'}
-        if staging and probe_key():
+        if staging and probe_key() and webserver.probe_needs_secret():
             headers['X-Hera-Probe'] = probe_key()
         conn.request('GET', '/', headers=headers)
         response = conn.getresponse()

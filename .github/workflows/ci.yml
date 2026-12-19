@@ -51,6 +51,7 @@ jobs:
           python3 -B tests/agent-dedicated.py
           python3 -B tests/agent-cloudflare.py
           python3 -B tests/modules.py
+          python3 -B tests/agent-ols.py
       - name: Uji pengumpul monitoring
         run: |
           python3 -B tests/monitor.py

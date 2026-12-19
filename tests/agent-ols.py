@@ -1,0 +1,207 @@
+"""OpenLiteSpeed frontend: the generated configuration, its safety checks, the revision switch with rollback, and the
+web-server choice that the probes follow. OpenLiteSpeed itself is not installed here, so the configuration is checked
+as text and the binary is faked. No root needed."""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+LAB = Path(__file__).parent.parent / 'lab'
+sys.path.insert(0, str(LAB))
+sys.dont_write_bytecode = True
+tmp = Path(tempfile.mkdtemp())
+os.environ['HERA_WEB_SERVER_FILE'] = str(tmp / 'web_server')
+import ols  # noqa: E402
+import web  # noqa: E402
+import webserver  # noqa: E402
+
+
+def check(ok, what):
+    if not ok:
+        raise AssertionError(what)
+
+
+def raises(fn, what):
+    try:
+        fn()
+    except ValueError:
+        return
+    raise AssertionError('ValueError expected: ' + what)
+
+
+def model(name='hp_panel_1', domain='shop.test', **extra):
+    return dict(dict(name=name, domain=domain, socket=f'/run/hera/{name}/php.sock', entry='/app/index.php', cert=None,
+                     restore=None, staging=False, htpasswd=None, wordpress=False), **extra)
+
+
+root = tmp / 'rev'
+shop = model()
+text = ols.render([shop], root)
+vh = text['vhosts/hp_panel_1/vhconf.conf']
+conf = text['httpd_config.conf']
+
+# One site: FastCGI to its own socket, entry only at "/", everything else refused.
+check('address UDS://run/hera/hp_panel_1/php.sock' in vh, 'FastCGI to the site socket')
+check('docRoot /app/' in vh and 'RewriteRule ^/$ /index.php [L]' in vh, 'the front controller serves only /')
+check(vh.split('\nEND_rules')[0].endswith('RewriteRule .* - [F]'), 'everything else is refused')
+check('maxConns 3' in vh and 'allowSymbolLink 0' in vh, 'limits and no symlinks')
+check('realm' not in vh and 'X-Robots-Tag' not in vh, 'a normal site asks for nothing')
+check('map hera-default *' in conf and 'vhosts/hera-default' in ' '.join(text), 'an unknown host reaches an empty, closed site')
+check('docRoot %s/empty/' % root in text['vhosts/hera-default/vhconf.conf'], 'the default site serves an empty folder')
+check('listener hera-public' in conf and 'address 127.0.0.1:18788' in conf and 'address 127.0.0.1:18789' in conf, 'public and probe listeners')
+check('hera-secure' not in conf, 'no secure listener without a certificate')
+check('map hp_panel_1 shop.test' in conf, 'the domain maps to its own site')
+check(f'user {ols.FRONTEND}' in conf and f'group {ols.FRONTEND}' in conf, 'workers drop to the frontend identity')
+
+# Two sites never share a processor, socket or handler.
+two = ols.render([shop, model('hp_panel_2', 'other.test')], root)
+check('hera-hp_panel_2' in two['vhosts/hp_panel_2/vhconf.conf'] and 'hera-hp_panel_2' not in two['vhosts/hp_panel_1/vhconf.conf'], 'each site has its own processor')
+check('php.sock' in two['vhosts/hp_panel_2/vhconf.conf'] and '/hp_panel_1/' not in two['vhosts/hp_panel_2/vhconf.conf'], 'and its own socket')
+
+# WordPress: only whitelisted assets are served from the shared release, never a script.
+wp = ols.render([model(wordpress=True, entry='/data/www/index.php')], root)['vhosts/hp_panel_1/vhconf.conf']
+check('context /wp-includes/' in wp and 'context /wp-content/themes/' in wp, 'asset folders are served')
+check('location /opt/hera/releases/wordpress/wp-includes/' in wp, 'from the shared release')
+check('RewriteCond %{REQUEST_URI} ^/(wp-includes|wp-content/themes)/.+\\.(css|js|png|svg|webp|woff2|jpg|gif)$' in wp, 'only these extensions')
+check(wp.index('RewriteCond %{REQUEST_URI}') < wp.rindex('RewriteRule .* - [F]'), 'the whitelist comes before the refusal')
+check('docRoot /data/www/' in wp, 'entry point of the app')
+laravel = ols.render([model(entry='/data/www/public/index.php')], root)['vhosts/hp_panel_1/vhconf.conf']
+check('docRoot /data/www/public/' in laravel, 'Laravel serves from public/')
+
+# Restore guard: only the agent's private header gets through.
+token = 'ab' * 16
+guarded = ols.render([model(restore=token)], root)['vhosts/hp_panel_1/vhconf.conf']
+check(f'RewriteCond %{{HTTP:X-Hera-Restore}} !^{token}$' in guarded, 'restore guard on the header')
+check(guarded.index('X-Hera-Restore') < guarded.index('RewriteRule ^/$'), 'checked before anything is served')
+
+# Staging: login on the public site, none on the probe site, closed while no password exists.
+htpasswd = tmp / 'hp_panel_2.htpasswd'
+stage = model('hp_panel_2', 'staging.shop.test', staging=True, htpasswd=htpasswd)
+both = ols.render([stage], root)
+public, probe = both['vhosts/hp_panel_2/vhconf.conf'], both['vhosts/hp_panel_2-probe/vhconf.conf']
+check(f'location {htpasswd}' in public and 'required valid-user' in public and 'realm hera-hp_panel_2' in public, 'public staging asks for a login')
+check('X-Robots-Tag: noindex, nofollow' in public and 'X-Robots-Tag: noindex, nofollow' in probe, 'and stays out of search engines')
+check('realm' not in probe and 'valid-user' not in probe, 'the probe site has no login')
+check('map hp_panel_2 staging.shop.test' in both['httpd_config.conf'].split('listener hera-probe')[0], 'public listener maps the login site')
+check('map hp_panel_2-probe staging.shop.test' in both['httpd_config.conf'].split('listener hera-probe')[1], 'probe listener maps the probe site')
+check('virtualhost hp_panel_2-probe' in both['httpd_config.conf'], 'both are declared')
+closed = ols.render([model('hp_panel_2', 'staging.shop.test', staging=True)], root)['vhosts/hp_panel_2/vhconf.conf']
+check('realm' not in closed and 'RewriteRule ^/$' not in closed and 'RewriteRule .* - [F]' in closed, 'no password yet: closed, never open')
+
+# HTTPS: only sites with a certificate are on the secure listener, which carries its own certificate.
+cert = tmp / 'tls' / 'hp_panel_1'
+secured = ols.render([model(cert=cert), model('hp_panel_2', 'other.test')], root)
+check('listener hera-secure' in secured['httpd_config.conf'] and 'address 127.0.0.1:18443' in secured['httpd_config.conf'], 'secure listener')
+secure_part = secured['httpd_config.conf'].split('listener hera-secure')[1]
+check('map hp_panel_1 shop.test' in secure_part and 'other.test' not in secure_part, 'only the site with a certificate')
+check(f'keyFile {cert}/privkey.pem' in secured['vhosts/hp_panel_1/vhconf.conf'], 'per-site certificate')
+check('vhssl' not in secured['vhosts/hp_panel_2/vhconf.conf'], 'no certificate, no vhssl')
+check('vhssl' not in ols.render([model(cert=cert, staging=True, htpasswd=htpasswd)], root)['vhosts/hp_panel_1-probe/vhconf.conf'], 'the probe site is never on TLS')
+
+# Nothing a customer or a file can influence may write configuration of its own.
+for bad in ('shop.test\nmap evil *', 'a b.test', 'shop.test;', '-x.test', 'x' * 300, '', 'sh{op}.test'):
+    raises(lambda bad=bad: ols.render([model(domain=bad)], root), 'domain ' + repr(bad))
+for bad in ('HP', '1abc', 'a-b', 'a\nb', ''):
+    raises(lambda bad=bad: ols.render([model(name=bad)], root), 'name ' + repr(bad))
+for field, bad in (('socket', '/run/x y/php.sock'), ('socket', 'relative.sock'), ('entry', '/app/../etc/index.php'),
+                   ('entry', '/app/index.php\n}'), ('restore', 'abc"; deny'), ('restore', 'zz' * 16)):
+    raises(lambda f=field, b=bad: ols.render([model(**{f: b})], root), field + ' ' + repr(bad))
+raises(lambda: ols.render([model(cert=Path('/tmp/a b'))], root), 'certificate path')
+
+# ---- web server choice ----
+check(webserver.name() == 'nginx' and webserver.probe_port() == 18788 and webserver.probe_needs_secret(), 'nginx by default')
+webserver.write('openlitespeed')
+check(webserver.name() == 'openlitespeed' and webserver.probe_port() == 18789 and not webserver.probe_needs_secret(), 'OpenLiteSpeed probes its own listener')
+check(oct(webserver.FILE.stat().st_mode & 0o777) == '0o644', 'readable by the monitor')
+raises(lambda: webserver.write('apache'), 'unknown server')
+webserver.FILE.write_text('apache\n')
+check(webserver.name() == 'nginx', 'an unknown value falls back to Nginx, never to something unexpected')
+webserver.FILE.unlink()
+
+# ---- revisions: check first, switch atomically, roll back ----
+calls, state = [], dict(fail_check=False, fail_reload=False)
+
+
+class Done:
+    returncode = 0
+
+
+def fake_run(argv, **kwargs):
+    calls.append(list(argv))
+    if argv[0] == ols.BIN and state['fail_check']:
+        raise subprocess.CalledProcessError(1, argv)
+    if argv[:2] == ['systemctl', 'reload-or-restart'] and state['fail_reload'] and kwargs.get('check'):
+        raise subprocess.CalledProcessError(1, argv)
+    return Done()
+
+
+ols.subprocess = type('S', (), {'run': staticmethod(fake_run), 'CalledProcessError': subprocess.CalledProcessError})
+ols.pwd = None
+web.panel_model = lambda site, private=None: model(site['linux_user'], site['domain'], restore=private[1] if private else None)
+os.fchown = lambda fd, uid, gid: None
+base, units = tmp / 'base', tmp / 'units'
+base.mkdir()
+units.mkdir()
+sites = [dict(linux_user='hp_panel_1', domain='shop.test')]
+ols.apply(base, units, sites)
+current = base / 'ols' / 'current'
+first = os.readlink(current)
+check(current.is_symlink() and (Path(first) / 'httpd_config.conf').exists(), 'the configuration is live through one symlink')
+check([c for c in calls if c[0] == ols.BIN] == [[ols.BIN, '-t', '-c', f'{first}/httpd_config.conf']], 'checked before it was switched in')
+check(calls.index([c for c in calls if c[0] == ols.BIN][0]) < calls.index(['systemctl', 'daemon-reload']), 'and the check came first')
+check(f'{first}/vhosts/hp_panel_1/vhconf.conf' in (Path(first) / 'httpd_config.conf').read_text(), 'the revision points at itself')
+check(oct((Path(first) / 'httpd_config.conf').stat().st_mode & 0o777) == '0o640', 'not world readable')
+unit = (units / 'hera-sites.service').read_text()
+for line in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'PrivateDevices=yes', 'RestrictAddressFamilies=AF_INET AF_UNIX', 'ExecReload=/bin/kill -USR1 $MAINPID',
+             f'ExecStartPre={ols.BIN} -t -c {current}/httpd_config.conf'):
+    check(line in unit, 'unit: ' + line)
+
+# A configuration that fails its check never goes live and leaves no revision behind.
+state['fail_check'] = True
+revisions = sorted(p.name for p in (base / 'ols' / 'revisions').iterdir())
+raises_call = False
+try:
+    ols.apply(base, units, sites + [dict(linux_user='hp_panel_2', domain='other.test')])
+except subprocess.CalledProcessError:
+    raises_call = True
+check(raises_call, 'the failed check is reported')
+check(os.readlink(current) == first and sorted(p.name for p in (base / 'ols' / 'revisions').iterdir()) == revisions, 'the old revision stays and the failed one is removed')
+state['fail_check'] = False
+
+# A reload that fails puts the previous revision back and reloads it.
+state['fail_reload'] = True
+calls.clear()
+try:
+    ols.apply(base, units, sites + [dict(linux_user='hp_panel_2', domain='other.test')])
+except subprocess.CalledProcessError:
+    pass
+else:
+    raise AssertionError('reload failure must be reported')
+check(os.readlink(current) == first, 'the previous revision is live again')
+check(calls[-1] == ['systemctl', 'reload-or-restart', 'hera-sites.service'], 'and reloaded')
+check(sorted(p.name for p in (base / 'ols' / 'revisions').iterdir()) == revisions, 'the failed revision is gone')
+state['fail_reload'] = False
+
+# Only a few revisions are kept, and never the live one.
+for index in range(6):
+    ols.apply(base, units, sites + [dict(linux_user=f'hp_panel_{index + 2}', domain=f'd{index}.test')])
+kept = sorted(p.name for p in (base / 'ols' / 'revisions').iterdir())
+check(len(kept) == ols.KEEP and Path(os.readlink(current)).name == kept[-1], 'old revisions are pruned')
+
+# The private restore token reaches the configuration through the model.
+ols.apply(base, units, sites, private=('hp_panel_1', token))
+check(f'X-Hera-Restore}} !^{token}$' in (Path(os.readlink(current)) / 'vhosts/hp_panel_1/vhconf.conf').read_text(), 'restore guard is applied through apply()')
+
+# The agent picks the server by the installation choice.
+picked = []
+web.nginx = lambda *a, **k: picked.append('nginx')
+ols.apply = lambda *a, **k: picked.append('ols')
+os.environ['HERA_WEB_SERVER_FILE'] = str(tmp / 'web_server')
+webserver.write('nginx')
+web.frontend_for(base, units, sites, panel=True)
+webserver.write('openlitespeed')
+web.frontend_for(base, units, sites, panel=True)
+web.frontend_for(base, units, sites, panel=False)
+check(picked == ['nginx', 'ols', 'nginx'], f'dispatch by choice, lab frontend stays Nginx: {picked}')
+print('agent ols OK')

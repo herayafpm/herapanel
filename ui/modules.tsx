@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { t, stamp } from "./i18n";
 
 type Info = {
-  id: string; name: string; group: string; description: string; required: boolean; requires: string[]; available: boolean;
+  id: string; name: string; group: string; description: string; required: boolean; requires: string[]; available: boolean; experimental?: boolean;
   availability: string; disk_mb: number; manual: string; installed: boolean; enabled: boolean; healthy: boolean; detail: string;
 };
 type Step = { module: string; action: "install" | "enable" | "disable"; reason: string };
 type Plan = {
   ok: boolean; blocked: { module: string; reason: string }[]; steps: Step[]; packages: string[]; manual: string[];
-  disk_mb: number; ports: number[]; command: string; error?: string;
+  disk_mb: number; ports: number[]; command: string; error?: string; warnings?: string[]; web_server?: string;
 };
 type View = {
   modules: Info[];
@@ -27,6 +27,7 @@ async function call(body: object): Promise<View> {
 }
 
 const profiles: [string, string][] = [["", "Tanpa profil"], ["minimal", "Minimal"], ["web", "Web Hosting"], ["full", "Full Hosting"]];
+const servers = { nginx: "Nginx", openlitespeed: "OpenLiteSpeed" };
 const actions = { install: "Pasang", enable: "Aktifkan", disable: "Nonaktifkan" } as const;
 
 function status(m: Info) {
@@ -48,6 +49,7 @@ export function Modules({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<View>();
   const [profile, setProfile] = useState("");
+  const [server, setServer] = useState("");
   const [add, setAdd] = useState<string[]>([]);
   const [remove, setRemove] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -66,14 +68,14 @@ export function Modules({ close }: { close: () => void }) {
   const toggle = (list: string[], set: (v: string[]) => void, id: string) =>
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const waiting = view?.plan?.state === "queued";
-  const empty = !profile && !add.length && !remove.length;
+  const empty = !profile && !server && !add.length && !remove.length;
   const name = (id: string) => view?.modules.find((m) => m.id === id)?.name ?? id;
 
   async function ask() {
     if (busy) return;
     setBusy(true);
     try {
-      setView(await call({ action: "plan", profile: profile || undefined, add, remove }));
+      setView(await call({ action: "plan", profile: profile || undefined, web_server: server || undefined, add, remove }));
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -104,6 +106,18 @@ export function Modules({ close }: { close: () => void }) {
               </select>
             </label>
           </p>
+          <p>
+            <label>
+              {t("Web server")}{" "}
+              <select value={server} onChange={(e) => setServer(e.target.value)}>
+                <option value="">{t("Yang sedang dipakai")}</option>
+                <option value="nginx">{servers.nginx}</option>
+                <option value="openlitespeed">{t("{name} (eksperimental)", { name: servers.openlitespeed })}</option>
+              </select>
+            </label>
+            <br />
+            <small>{t("Dipilih saat instalasi baru. Mengganti web server pada instalasi berjalan memerlukan rencana migrasi tersendiri.")}</small>
+          </p>
           {groups.map((group) => (
             <fieldset key={group}>
               <legend>{t(group)}</legend>
@@ -113,7 +127,7 @@ export function Modules({ close }: { close: () => void }) {
                   {m.installed && !m.healthy && m.detail && <small> ({m.detail})</small>}
                   <br />
                   <small>{t(m.description)}</small>
-                  {!m.available && <small> · {t(m.availability)}</small>}
+                  {(!m.available || m.experimental) && <small> · {t(m.availability)}</small>}
                   {m.manual && !m.installed && <small> · {t(m.manual)}</small>}
                   <br />
                   {!m.installed || !m.enabled ? (
@@ -145,6 +159,12 @@ export function Modules({ close }: { close: () => void }) {
                   <li key={s.module + s.action}>{t(actions[s.action])} <b>{name(s.module)}</b> <small>({why(s.reason)})</small></li>
                 ))}
               </ol>
+              {plan.warnings && plan.warnings.length > 0 && (
+                <div role="status">
+                  <b>{t("Peringatan:")}</b>
+                  <ul>{plan.warnings.map((w, i) => <li key={i}>{t(w)}</li>)}</ul>
+                </div>
+              )}
               {plan.blocked.length > 0 && (
                 <div role="alert">
                   <b>{t("Ditahan:")}</b>
