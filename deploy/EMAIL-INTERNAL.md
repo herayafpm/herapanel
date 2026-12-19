@@ -27,6 +27,12 @@ Kata sandi sintetis `alice@aksara.mail.test` dan `budi@selaras.mail.test` disimp
 
 Buka **Email internal** di dashboard admin atau pelanggan. Akun aksara dan selaras masing-masing mengelola domain sendiri. Tabel SQLite `mail_domains` mengikat domain pilot ke ID pelanggan. Jika akun dihapus, kepemilikan dikosongkan dan akun pengganti tidak otomatis mendapat akses. Reseller dan pelanggan tanpa domain tidak memiliki akses. Admin dapat mengelola kedua domain dan alias lintas domain. Pelanggan hanya dapat melihat dan mengubah alias dengan alamat serta tujuan di domain sendiri.
 
+### Domain email dinamis
+
+Admin menambah dan menghapus domain di **Email internal › Domain email pelanggan**. Setiap pelanggan memiliki satu domain. Panel menyimpan kepemilikan di SQLite (`mail_domains`), sedangkan broker menyimpan daftar domain aktif di `/etc/hera-mail/domains` (satu per baris). Broker mengisi peta Postfix `vdomains` dan `local-senders` dari daftar itu lalu memuat ulang Postfix. Jika pemuatan gagal, daftar dikembalikan. Domain hanya dapat dihapus setelah semua mailbox dan aliasnya dihapus. Batasnya 50 domain. Panel tidak mengatur DNS, jadi catatan MX domain baru harus dibuat terpisah.
+
+Instalasi lama perlu menjalankan ulang `deploy/install-mail-wsl.py` satu kali. `main.cf` sekarang memakai `virtual_mailbox_domains = hash:/etc/hera-mail/postfix/vdomains`, dan installer membuat berkas `domains` dari akun pilot bila belum ada. Uji logika broker tanpa root dengan `python3 -B tests/mail-domains.py`.
+
 Indikator menampilkan penggunaan STORAGE dari Dovecot, batas per mailbox, dan persentase. Klik **Perbarui pemakaian** untuk membaca ulang. Data yang gagal dibaca ditandai tidak tersedia.
 
 Tambah mailbox dengan alamat pada salah satu domain pilot, kata sandi, dan kuota 1–1.024 MiB. Gunakan **Edit** untuk mengubah kuota atau mengganti kata sandi. Perubahan mengakhiri sesi IMAP mailbox terkait. Kuota awal adalah 100 MiB. Dovecot menerapkan batas pada penyimpanan melalui IMAP dan pengiriman LMTP, dengan alokasi tambahan untuk Trash.

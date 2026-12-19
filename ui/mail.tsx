@@ -22,7 +22,7 @@ type CleanupPreview = {
   rows:{address:string;total:number;remove:number;keep:number}[];
   remove:number; token:string; limit:number; days:number;
 };
-type MailData = { cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[] };
+type MailData = { cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[]; assignments?: {domain:string; owner:string|null; ownerId:number|null}[]; customers?: {id:number; name:string}[] };
 type MailReply = MailData | { error: string } | null;
 
 function downloadCSV(name:string,csv:string) {
@@ -653,7 +653,9 @@ export function MailSettings({
       selectHistory(body?.action === "snapshots" ? body.address ?? "" : "");
       if (body && body.action !== "snapshots") {
         show(undefined);
-        notify(body.action === "notice_recipient" ? "Penerima notifikasi tersimpan untuk " + body.domain + "."
+        notify(body.action === "domain_assign" ? "Domain " + body.domain + " ditambahkan dan ditautkan ke pelanggan. Atur DNS (MX) domain ini secara terpisah."
+          : body.action === "domain_remove" ? "Domain " + body.domain + " dihapus."
+          : body.action === "notice_recipient" ? "Penerima notifikasi tersimpan untuk " + body.domain + "."
           : body.action === "audit_retention" ? "Retensi audit tersimpan untuk " + body.domain + "."
           : body.action === "notice_retry_policy" ? "Retry email tersimpan untuk " + body.domain + "."
           : body.action === "retry_policy" ? "Pengaturan retry tersimpan untuk " + body.domain + "."
@@ -724,6 +726,32 @@ export function MailSettings({
       {data && (
         <fieldset disabled={busy}>
           <p>Domain internal · {data.domains.join(", ")}</p>
+          {data.assignments && <details>
+            <summary style={{cursor:"pointer"}}>Domain email pelanggan</summary>
+            <p>Setiap pelanggan memiliki satu domain email. Domain baru langsung diterima Postfix, tetapi MX di DNS diatur terpisah. Domain hanya dapat dihapus setelah semua mailbox dan aliasnya dihapus.</p>
+            <ul>{data.assignments.map(item =>
+              <li key={item.domain}>{item.domain} · {item.owner ?? "tanpa pemilik"}{" "}
+                <button type="button" onClick={() => {
+                  if (window.confirm("Hapus domain " + item.domain + " dari server email? Data mailbox yang sudah dihapus tidak dapat dipulihkan dari panel."))
+                    void perform({action:"domain_remove",domain:item.domain});
+                }}>Hapus</button>
+              </li>)}
+              {!data.assignments.length && <li>Belum ada domain.</li>}
+            </ul>
+            <form aria-label="Tambah domain email" onSubmit={event => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              void perform({action:"domain_assign",domain:String(fields.get("domain")).trim().toLowerCase(),owner:Number(fields.get("owner"))});
+              event.currentTarget.reset();
+            }}>
+              <label>Domain <input name="domain" required maxLength={60} placeholder="toko.example.com" autoComplete="off"/></label>{" "}
+              <label>Pelanggan <select name="owner" required defaultValue="">
+                <option value="" disabled>Pilih pelanggan</option>
+                {(data.customers ?? []).map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+              </select></label>{" "}
+              <button disabled={!data.customers?.length}>Tambah domain</button>
+            </form>
+          </details>}
           {backups.map(row => row.jobs?.length ? row.jobs.map(job =>
             <div key={row.address + job.kind}>
               <p role="alert" style={{color:"#b42318"}}>

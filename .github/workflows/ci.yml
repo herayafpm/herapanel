@@ -27,3 +27,5 @@ jobs:
           cargo build --locked
           node tests/session.cjs
           node tests/login-limits.cjs
+      - name: Uji domain email broker
+        run: python3 -B tests/mail-domains.py

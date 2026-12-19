@@ -151,6 +151,12 @@ pub async fn mail_change(
     h: HeaderMap,
     Json(request): Json<Value>,
 ) -> Result<Json<Value>> {
+    if matches!(
+        request["action"].as_str(),
+        Some("domain_assign" | "domain_remove")
+    ) {
+        return mail_domain(state, h, request).await;
+    }
     if !matches!(
         request["action"].as_str(),
         Some(
@@ -256,7 +262,126 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
         }
         json!({"actor": user.id, "scope": scope, "request": request})
     };
-    mail_broker(user).await
+    let admin = user["scope"] == "*";
+    let mut reply = mail_broker(user).await?;
+    if admin {
+        attach_assignments(&state, &mut reply.0)?;
+    }
+    Ok(reply)
+}
+
+/// Domain ownership lives in SQLite. The broker only knows which domains exist.
+fn assignments(db: &Connection) -> Result<Value> {
+    let list = |sql: &str| -> Result<Vec<Value>> {
+        let mut stmt = db.prepare(sql).map_err(|_| ERR)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|_| ERR)?;
+        rows.map(|r| serde_json::from_str(&r.map_err(|_| ERR)?).map_err(|_| ERR))
+            .collect()
+    };
+    Ok(json!({
+        "assignments": list("SELECT json_object('domain',d.domain,'owner',u.name,'ownerId',d.owner) FROM mail_domains d LEFT JOIN users u ON u.id=d.owner ORDER BY d.domain")?,
+        "customers": list("SELECT json_object('id',u.id,'name',u.name) FROM users u WHERE u.role='customer' AND u.id NOT IN (SELECT owner FROM mail_domains WHERE owner IS NOT NULL) ORDER BY u.name")?,
+    }))
+}
+
+fn attach_assignments(state: &Db, reply: &mut Value) -> Result<()> {
+    if let (Some(target), Value::Object(extra)) = (
+        reply.as_object_mut(),
+        assignments(&state.lock().map_err(|_| ERR)?.0)?,
+    ) {
+        target.extend(extra);
+    }
+    Ok(())
+}
+
+/// A domain may be given to a customer who has none, or re-assigned once its owner was deleted.
+fn domain_available(db: &Connection, domain: &str, owner: i64) -> Result<()> {
+    allowed(
+        db.query_row(
+            "SELECT 1 FROM members WHERE id=? AND role='customer'",
+            [owner],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|_| ERR)?
+        .is_some(),
+    )?;
+    let taken: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM mail_domains WHERE (domain=?1 AND owner IS NOT NULL) OR owner=?2)",
+            params![domain, owner],
+            |r| r.get(0),
+        )
+        .map_err(|_| ERR)?;
+    if taken {
+        return Err((
+            Code::CONFLICT,
+            "Domain sudah dipakai pelanggan lain, atau pelanggan ini sudah punya domain email.",
+        ));
+    }
+    Ok(())
+}
+
+fn link_domain(db: &Connection, domain: &str, owner: i64) -> Result<()> {
+    domain_available(db, domain, owner)?;
+    db.execute(
+        "INSERT INTO mail_domains(domain,owner) VALUES(?1,?2) ON CONFLICT(domain) DO UPDATE SET owner=?2 WHERE owner IS NULL",
+        params![domain, owner],
+    )
+    .map_err(conflict)?;
+    Ok(())
+}
+
+async fn mail_domain(state: Db, h: HeaderMap, request: Value) -> Result<Json<Value>> {
+    let key = token(&h).map_err(|_| AUTH)?;
+    let assign = request["action"] == "domain_assign";
+    let domain = request["domain"]
+        .as_str()
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| domain_ok(d) && d.len() <= 60)
+        .ok_or(INVALID)?;
+    let owner = if assign {
+        Some(request["owner"].as_i64().ok_or(INVALID)?)
+    } else {
+        None
+    };
+    let admin = {
+        let guard = state.lock().map_err(|_| ERR)?;
+        let user = actor(&guard.0, &key)?;
+        allowed(linux_enabled() && user.role == "admin")?;
+        if let Some(owner) = owner {
+            domain_available(&guard.0, &domain, owner)?;
+        }
+        user.id
+    };
+    let action = if assign {
+        "add_domain"
+    } else {
+        "remove_domain"
+    };
+    let mut reply = mail_broker(
+        json!({"actor": admin, "scope": "*", "request": {"action": action, "domain": domain}}),
+    )
+    .await?;
+    if reply.0.get("error").is_some() {
+        return Ok(reply);
+    }
+    {
+        let guard = state.lock().map_err(|_| ERR)?;
+        match owner {
+            Some(owner) => link_domain(&guard.0, &domain, owner)?,
+            None => {
+                guard
+                    .0
+                    .execute("DELETE FROM mail_domains WHERE domain=?", [&domain])
+                    .map_err(|_| ERR)?;
+            }
+        }
+    }
+    attach_assignments(&state, &mut reply.0)?;
+    Ok(reply)
 }
 
 #[cfg(target_os = "linux")]

@@ -170,6 +170,9 @@ def main():
     for name in ('mailbox-backup.py', 'mail-admin.py', 'mail-rate.py'):
         source = SOURCE.parent.parent / 'lab' / name
         write(Path('/opt/hera') / name, source.read_text(), 0o755)
+    domains = CONFIG / 'domains'
+    if not domains.exists():
+        write(domains, ''.join(domain + '\n' for domain in sorted({address.split('@')[1] for address in ACCOUNTS})), 0o640)
     run('/usr/bin/python3', '-IB', '/opt/hera/mail-admin.py', '--sync')
     run('postfix', '-c', postfix, 'check')
     run('doveconf', '-c', CONFIG / 'dovecot.conf', '-n', stdout=subprocess.DEVNULL)
