@@ -11,8 +11,11 @@ import pwd
 import re
 import shutil
 import subprocess
+import traceback
 from pathlib import Path
 
+import cfdns
+import public_site
 import siteops
 import siterestore
 from isolation import base as BASE, units as UNITS
@@ -113,6 +116,22 @@ def database(site):
         siterestore.sql(drop, site['dbleft'])
 
 
+def dns(site):
+    """Delete the DNS records this panel created, then every DNS credential of the site. Nothing else in the zone is
+    touched. A Cloudflare outage must not keep a token on disk, so the credentials go either way and the records
+    left behind are reported in the journal."""
+    name = site['linux_user']
+    try:
+        removed = cfdns.cleanup(site, public_site.profile)
+        if removed:
+            print(f'dns cleanup site={name} records_removed={removed}')
+    except Exception:
+        traceback.print_exc()
+        print(f'dns cleanup FAILED site={name}: records tagged hera:{name} may remain in Cloudflare')
+    for suffix in ('json', 'ini', 'key'):
+        unlink(cfdns.CONFIG / f'{name}.{suffix}')
+
+
 def filesystem(site):
     name = site['linux_user']
     remove_tree(BASE / 'php' / name)
@@ -133,7 +152,7 @@ def account(site):
         run('userdel', '-r', name)
 
 
-STEPS = (('runtime', runtime), ('volume', volume), ('state', state_files), ('database', database),
+STEPS = (('runtime', runtime), ('volume', volume), ('state', state_files), ('dns', dns), ('database', database),
          ('filesystem', filesystem), ('account', account))
 
 

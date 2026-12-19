@@ -13,6 +13,7 @@ import time
 import siteid
 from sitefiles import require, safe
 from database import endpoint
+import cfdns
 import public_site
 
 ROOT = Path('/var/lib/hera-agent')
@@ -270,6 +271,14 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return promote(db,job,query,descriptor,data,site,reload,auth)
     if kind in ('dns','https'):
         return public_site.apply(site,kind,reload,auth)
+    if kind=='dns_setup':
+        return cfdns.setup(site,data,public_site.profile)
+    if kind=='dns_disconnect':
+        return cfdns.disconnect(site)
+    if kind=='dns_list':
+        return cfdns.listing(site,public_site.profile)
+    if kind=='dns_change':
+        return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
 
 

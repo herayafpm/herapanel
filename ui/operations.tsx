@@ -1,13 +1,14 @@
 import { t, stamp } from "./i18n";
 import { GitHook } from "./webhook";
 import { Staging } from "./staging";
+import { CloudflareDns } from "./cloudflare";
 import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
 
 type Site = { id: number; domain?: string; app?: string; volume?: number; stagingOf?: number | null };
 type Info = {
-  public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; tls: string; expires?: string };
+  public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; zone?: string; proxied?: boolean; tls: string; expires?: string };
   git: boolean;
   staging?: { site: number; domain: string; release: string } | null;
   release: string;
@@ -587,7 +588,7 @@ export function Operations({
             </p>
             {!info?.public.dns ? (
               <p>
-                {t("Admin perlu menyiapkan profil DNS manual, PowerDNS atau Cloudflare untuk situs ini di WSL.")}
+                {t("Admin perlu menyiapkan profil DNS manual atau PowerDNS di WSL, atau menghubungkan Cloudflare di bawah.")}
               </p>
             ) : (
               <>
@@ -615,6 +616,16 @@ export function Operations({
                 </>}
               </>
             )}
+            <CloudflareDns
+              domain={site.domain ?? ""}
+              provider={info?.public.provider}
+              zone={info?.public.zone}
+              proxied={info?.public.proxied}
+              busy={busy}
+              run={run}
+              act={action}
+              reload={reload}
+            />
             <p>
               {t("Listener TLS lokal memakai port 18443. Akses internet memerlukan penerusan trafik dari gerbang publik.")}
             </p>

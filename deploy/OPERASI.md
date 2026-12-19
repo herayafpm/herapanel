@@ -56,13 +56,13 @@ Buat profil hanya setelah memeriksa kepemilikan domain. Agen membaca `/etc/hera/
 
 Nilai contoh manual dan PowerDNS hanya untuk lab. Profil tidak mengubah delegasi di registrar. Periksa jawaban otoritatif dan pertahankan MX, TXT, DKIM, serta DMARC sebelum memindahkan zona. Jika API tidak dapat dihubungi setelah penulisan, periksa status di penyedia sebelum mengulangi tindakan.
 
-**Cloudflare** tetap menjadi bawaan untuk konfigurasi lama tanpa `provider`. HTTPS otomatis tersedia pada profil ini. Ganti seluruh nilai contoh. Gunakan IP publik yang dapat dirutekan.
+**Cloudflare** tetap menjadi bawaan untuk konfigurasi lama tanpa `provider`. Profil dan token kini dapat diisi dari panel ([CLOUDFLARE.md](CLOUDFLARE.md)); berkas manual di bawah tetap berlaku. HTTPS otomatis tersedia pada profil ini. Ganti seluruh nilai contoh. Gunakan IP publik yang dapat dirutekan.
 
 ```json
 {"domain":"app.example","zone_id":"ID_ZONA_CLOUDFLARE","ipv4":"IP_PUBLIK","email":"admin@example.test"}
 ```
 
-Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris `dns_cloudflare_api_token = TOKEN` dengan izin DNS terbatas pada zona tersebut. Jangan memasukkan kredensial ke Git atau chat. Pilih Terbitkan record A. Agen menolak record A, AAAA atau CNAME yang bertentangan. Setelah propagasi, pilih Aktifkan HTTPS otomatis. Tindakan itu mengajukan sertifikat publik Let's Encrypt melalui DNS-01 dan menyetujui ketentuan ACME. Certbot timer memperbarui sertifikat dan menjalankan deploy hook untuk memuat ulang Nginx. Periksa dengan certbot renew --dry-run setelah penerbitan. Integrasi Cloudflare hanya mencakup A IPv4 tanpa proxy. Belum ada editor zona umum atau pengalihan HTTP publik.
+Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris `dns_cloudflare_api_token = TOKEN` dengan izin DNS terbatas pada zona tersebut. Jangan memasukkan kredensial ke Git atau chat. Pilih Terbitkan record A. Agen menolak record A, AAAA atau CNAME yang bertentangan. Setelah propagasi, pilih Aktifkan HTTPS otomatis. Tindakan itu mengajukan sertifikat publik Let's Encrypt melalui DNS-01 dan menyetujui ketentuan ACME. Certbot timer memperbarui sertifikat dan menjalankan deploy hook untuk memuat ulang Nginx. Periksa dengan certbot renew --dry-run setelah penerbitan. Pengalihan HTTP publik belum ada. Editor record, mode proxy, dan pembersihan saat situs dihapus dijelaskan di [CLOUDFLARE.md](CLOUDFLARE.md).
 
 ## Verifikasi
 
