@@ -31,8 +31,11 @@ pub(crate) struct Config {
     hosts: Vec<String>,
     webmail: String,
     metrics: PathBuf,
+    https: bool,
+    hsts: u64,
 }
 
+const MAX_HSTS: u64 = 63_072_000;
 const DEFAULT_WEBMAIL: &str = "https://127.0.0.1:19443/";
 
 impl Config {
@@ -40,12 +43,30 @@ impl Config {
     /// (default ./data), `HERA_HOSTS` extra allowed Host headers, comma separated, and
     /// `HERA_ALLOW_REMOTE=1` to listen on a non-loopback address (plain HTTP, not for the internet),
     /// `HERA_METRICS` collector database (default `<HERA_DATA>/metrics.db`),
+    /// `HERA_HTTPS=1` trusts a TLS gateway on loopback (Secure cookies; needs a loopback bind),
+    /// `HERA_HSTS_SECONDS` HSTS lifetime, sent only through that gateway (default 0 = off),
     /// `HERA_WEBMAIL` webmail address shown to users (http or https URL).
     fn load(get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let bind: SocketAddr = get("HERA_BIND")
             .unwrap_or_else(|| "127.0.0.1:8787".into())
             .parse()
             .map_err(|_| "HERA_BIND harus berbentuk alamat:port, misalnya 127.0.0.1:8787.")?;
+        let https = match get("HERA_HTTPS").as_deref() {
+            None | Some("") | Some("0") => false,
+            Some("1") => true,
+            Some(_) => return Err("HERA_HTTPS harus 1 atau 0.".into()),
+        };
+        if https && !bind.ip().is_loopback() {
+            return Err("HERA_HTTPS=1 mengharuskan HERA_BIND loopback. Panel hanya boleh dijangkau lewat gerbang TLS (deploy/HTTPS.md).".into());
+        }
+        let hsts = match get("HERA_HSTS_SECONDS").filter(|v| !v.is_empty()) {
+            None => 0,
+            Some(v) => v
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n <= MAX_HSTS)
+                .ok_or("HERA_HSTS_SECONDS harus angka 0 sampai 63072000.")?,
+        };
         if !bind.ip().is_loopback() && get("HERA_ALLOW_REMOTE").as_deref() != Some("1") {
             return Err("HERA_BIND bukan loopback. Panel hanya melayani HTTP. Setel HERA_ALLOW_REMOTE=1 jika benar-benar ingin melayani jaringan.".into());
         }
@@ -96,6 +117,8 @@ impl Config {
             hosts,
             webmail,
             metrics,
+            https,
+            hsts,
         })
     }
 }
@@ -283,12 +306,30 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
     )
         .into_response())
 }
+/// True only when the request came through our own TLS gateway: HTTPS mode is on, the peer is
+/// on loopback, and the gateway said so. A remote client cannot forge this.
+fn via_https(enabled: bool, peer: Option<std::net::IpAddr>, forwarded: &Option<String>) -> bool {
+    enabled
+        && peer.is_some_and(|ip| ip.is_loopback())
+        && forwarded
+            .as_deref()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+}
+
 async fn protect(
     State(state): State<Db>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let headers = req.headers();
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    let forwarded = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let host_ok = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
@@ -307,6 +348,9 @@ async fn protect(
     let renew = (req.method() == "POST" && !req.uri().path().starts_with("/api/log"))
         .then(|| raw_cookie(headers).map(str::to_owned))
         .flatten();
+    let secure = CONFIG
+        .get()
+        .is_some_and(|c| via_https(c.https, peer, &forwarded));
     let mut r = next.run(req).await;
     if let Some(raw) = renew.filter(|_| r.status().is_success()) {
         let renewed = state.lock().is_ok_and(|g| {
@@ -325,6 +369,31 @@ async fn protect(
             }
         }
     }
+    if secure {
+        // Every cookie set through the gateway must never travel over plain HTTP.
+        let cookies: Vec<_> = r
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_owned))
+            .collect();
+        r.headers_mut().remove(header::SET_COOKIE);
+        for c in cookies {
+            if let Ok(v) = format!("{c}; Secure").parse() {
+                r.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+        let seconds = CONFIG.get().map_or(0, |c| c.hsts);
+        if seconds > 0 {
+            if let Ok(v) = format!("max-age={seconds}").parse() {
+                r.headers_mut().insert(header::STRICT_TRANSPORT_SECURITY, v);
+            }
+        }
+    }
+    r.headers_mut()
+        .insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    r.headers_mut()
+        .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     r.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     r.headers_mut().insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
@@ -372,7 +441,12 @@ pub fn serve() -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?;
             println!("http://{}", config.bind);
-            axum::serve(listener, app).await.map_err(|e| e.to_string())
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .map_err(|e| e.to_string())
         })
 }
 
@@ -396,6 +470,45 @@ mod tests {
         assert_eq!(config.hosts, ["127.0.0.1:8787", "localhost:8787"]);
         assert_eq!(config.webmail, "https://127.0.0.1:19443/");
         assert_eq!(config.metrics, PathBuf::from("data/metrics.db"));
+    }
+
+    #[test]
+    fn https_mode_needs_loopback_and_validates_values() {
+        let config = load(&[("HERA_HTTPS", "1"), ("HERA_HSTS_SECONDS", "600")]).unwrap();
+        assert!(config.https);
+        assert_eq!(config.hsts, 600);
+        let config = load(&[]).unwrap();
+        assert!(!config.https);
+        assert_eq!(config.hsts, 0);
+        assert!(!load(&[("HERA_HTTPS", "0")]).unwrap().https);
+        for bad in [
+            ("HERA_HTTPS", "yes"),
+            ("HERA_HSTS_SECONDS", "abc"),
+            ("HERA_HSTS_SECONDS", "63072001"),
+            ("HERA_HSTS_SECONDS", "-1"),
+        ] {
+            assert!(load(&[bad]).is_err(), "{bad:?}");
+        }
+        assert!(load(&[
+            ("HERA_HTTPS", "1"),
+            ("HERA_BIND", "0.0.0.0:8787"),
+            ("HERA_ALLOW_REMOTE", "1")
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn only_the_local_gateway_can_claim_https() {
+        let local: Option<std::net::IpAddr> = Some("127.0.0.1".parse().unwrap());
+        let remote: Option<std::net::IpAddr> = Some("192.168.1.9".parse().unwrap());
+        let https = Some("https".to_string());
+        assert!(via_https(true, local, &https));
+        assert!(via_https(true, local, &Some(" HTTPS ".to_string())));
+        assert!(!via_https(false, local, &https));
+        assert!(!via_https(true, remote, &https));
+        assert!(!via_https(true, None, &https));
+        assert!(!via_https(true, local, &None));
+        assert!(!via_https(true, local, &Some("http".to_string())));
     }
 
     #[test]
