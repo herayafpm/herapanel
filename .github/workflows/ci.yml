@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run check
+      - name: Bundle UI sinkron dengan source
+        run: |
+          npm --prefix ui run build
+          git diff --exit-code ui/app.js
+      - name: Uji integrasi API
+        run: |
+          cargo build --locked
+          node tests/session.cjs
+          node tests/login-limits.cjs

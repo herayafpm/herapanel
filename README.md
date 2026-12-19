@@ -42,7 +42,7 @@ curl.exe -H "Host: selaras.example:18788" http://127.0.0.1:18788/
 
 Jalankan `init-demo` sekali dan simpan sandi acak yang dicetak di terminal pribadi. Untuk sesi berikutnya cukup jalankan `serve`. Buka [panel lokal](http://127.0.0.1:8787) dengan akun admin, studio (reseller), aksara, selaras atau bumi (pelanggan). Hentikan server dengan Ctrl+C. Gunakan direktori kerja yang sama agar database tetap berada di `data/hera.db`.
 
-Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasikan lewat proxy. Sesi berumur satu jam. Saat startup, akun demo versi sebelumnya otomatis mendapat paket awal. Situs awal adalah data contoh. Perubahan formulir disimpan permanen di SQLite. Prototipe lengkap di dashboard.html tetap terpisah.
+Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasikan lewat proxy. Sesi berumur satu jam dan diperpanjang setiap ada aksi yang berhasil (polling tidak menghitung). Login dibatasi 8 kegagalan per menit untuk setiap nama akun. Saat startup, akun demo versi sebelumnya otomatis mendapat paket awal. Situs awal adalah data contoh. Perubahan formulir disimpan permanen di SQLite. Prototipe lengkap di dashboard.html tetap terpisah.
 
 ## Alur pengelolaan
 
@@ -53,7 +53,7 @@ Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasik
 
 API menerima sesi melalui cookie. GET `/api/me` mengirim ringkasan sesuai peran. POST `/api/manage` memakai JSON dengan field `action` dan header `X-Hera: 1`. Lihat [contoh uji API](tests/session.cjs) untuk operasi Plan, Account, Site, Pause, Suspend dan Delete. Setiap mutasi memeriksa ulang sesi, izin dan kuota dalam transaksi.
 
-Untuk memperbarui bundle setelah mengubah React, jalankan `npm --prefix ui ci` lalu `npm --prefix ui run build` sebelum membangun Rust. Di workspace ini tersedia alternatif `node .tools/package/bin/npm-cli.js --prefix ui run build`. Bundle yang sudah dibuat disertakan di binary. Uji integrasi dengan `node tests/session.cjs` setelah build saat port 8787 kosong. Setel TEST_BROWSER=1 bila Playwright dan Chrome tersedia.
+Untuk memperbarui bundle setelah mengubah React, jalankan `npm --prefix ui ci` lalu `npm --prefix ui run build` sebelum membangun Rust. Di workspace ini tersedia alternatif `node .tools/package/bin/npm-cli.js --prefix ui run build`. Bundle yang sudah dibuat disertakan di binary. Uji integrasi dengan `node tests/session.cjs` setelah build saat port 8787 kosong. Uji batas login dan perpanjangan sesi dengan `node tests/login-limits.cjs`. Setel TEST_BROWSER=1 bila Playwright dan Chrome tersedia.
 
 ## Menjalankan dari source
 

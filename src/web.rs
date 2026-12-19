@@ -11,12 +11,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Instant,
 };
 
-pub(crate) type Db = Arc<Mutex<(Connection, VecDeque<Instant>)>>;
+/// Failed login attempts per account name within the last minute.
+pub(crate) type Failures = HashMap<String, VecDeque<Instant>>;
+pub(crate) type Db = Arc<Mutex<(Connection, Failures)>>;
+const SESSION_SECONDS: i64 = 3600;
+const MAX_FAILURES: usize = 8;
 fn database() -> Result<Connection, String> {
     std::fs::create_dir_all("data").map_err(|e| e.to_string())?;
     let db = Connection::open("data/hera.db").map_err(|e| e.to_string())?;
@@ -73,50 +77,66 @@ struct Login {
     name: String,
     password: String,
 }
-pub(crate) fn token(h: &HeaderMap) -> Result<String, Code> {
+fn raw_cookie(h: &HeaderMap) -> Option<&str> {
     h.get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(';').find_map(|x| x.trim().strip_prefix("hera=")))
         .filter(|t| t.len() == 40)
-        .map(hash)
-        .ok_or(Code::UNAUTHORIZED)
+}
+pub(crate) fn token(h: &HeaderMap) -> Result<String, Code> {
+    raw_cookie(h).map(hash).ok_or(Code::UNAUTHORIZED)
 }
 const ERR: Code = Code::INTERNAL_SERVER_ERROR;
 async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Response, Code> {
-    let (id, digest) = {
+    if input.name.len() > 64 || input.password.len() > 1024 {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let name = input.name.clone();
+    let found = {
         let mut guard = state.lock().map_err(|_| ERR)?;
-        let q = &mut guard.1;
-        q.retain(|t| t.elapsed().as_secs() < 60);
-        if q.len() >= 15 {
+        let failures = &mut guard.1;
+        failures.retain(|_, q| {
+            q.retain(|t| t.elapsed().as_secs() < 60);
+            !q.is_empty()
+        });
+        if failures.get(&name).is_some_and(|q| q.len() >= MAX_FAILURES) {
             return Err(Code::TOO_MANY_REQUESTS);
         }
-        q.push_back(Instant::now());
         guard
             .0
-            .query_row(
-                "SELECT id,digest FROM actors WHERE name=?",
-                [input.name],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-            )
+            .query_row("SELECT id,digest FROM actors WHERE name=?", [&name], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
             .optional()
             .map_err(|_| ERR)?
-            .ok_or(Code::UNAUTHORIZED)?
     };
+    let known = found.is_some();
+    let (id, digest) = found.unwrap_or((0, String::new()));
     let digest_before = digest.clone();
+    // Unknown names pay the same hashing cost so timing does not reveal accounts.
     let valid = tokio::task::spawn_blocking(move || {
-        PasswordHash::new(&digest).is_ok_and(|h| {
-            Argon2::default()
-                .verify_password(input.password.as_bytes(), &h)
-                .is_ok()
-        })
+        let argon = Argon2::default();
+        if !known {
+            let _ =
+                argon.hash_password(input.password.as_bytes(), &SaltString::generate(&mut OsRng));
+            return false;
+        }
+        PasswordHash::new(&digest)
+            .is_ok_and(|h| argon.verify_password(input.password.as_bytes(), &h).is_ok())
     })
     .await
     .map_err(|_| ERR)?;
     if !valid {
+        let mut guard = state.lock().map_err(|_| ERR)?;
+        // Cap the map so random names cannot grow memory without bound.
+        if guard.1.len() < 4096 || guard.1.contains_key(&name) {
+            guard.1.entry(name).or_default().push_back(Instant::now());
+        }
         return Err(Code::UNAUTHORIZED);
     }
     let raw = random();
-    let guard = state.lock().map_err(|_| ERR)?;
+    let mut guard = state.lock().map_err(|_| ERR)?;
+    guard.1.remove(&name);
     guard
         .0
         .execute(
@@ -127,8 +147,8 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     let changed=guard
         .0
         .execute(
-            "INSERT INTO sessions SELECT ?,id,strftime('%s','now')+3600 FROM actors WHERE id=? AND digest=?",
-            params![hash(&raw), id, digest_before],
+            "INSERT INTO sessions SELECT ?,id,strftime('%s','now')+? FROM actors WHERE id=? AND digest=?",
+            params![hash(&raw), SESSION_SECONDS, id, digest_before],
         )
         .map_err(|_| ERR)?;
     if changed != 1 {
@@ -137,7 +157,7 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     Ok((
         [(
             header::SET_COOKIE,
-            format!("hera={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600"),
+            format!("hera={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}"),
         )],
         Code::NO_CONTENT,
     )
@@ -160,7 +180,11 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
     )
         .into_response())
 }
-async fn protect(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+async fn protect(
+    State(state): State<Db>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     let headers = req.headers();
     if headers.get("host").and_then(|v| v.to_str().ok()) != Some("127.0.0.1:8787")
         || (req.method() == "POST"
@@ -168,14 +192,35 @@ async fn protect(req: axum::extract::Request, next: axum::middleware::Next) -> R
     {
         return Code::FORBIDDEN.into_response();
     }
+    // Only deliberate actions (not the 4 second polling) keep a session alive.
+    let renew = (req.method() == "POST" && !req.uri().path().starts_with("/api/log"))
+        .then(|| raw_cookie(headers).map(str::to_owned))
+        .flatten();
     let mut r = next.run(req).await;
+    if let Some(raw) = renew.filter(|_| r.status().is_success()) {
+        let renewed = state.lock().is_ok_and(|g| {
+            g.0.execute(
+                "UPDATE sessions SET expires=strftime('%s','now')+?1 WHERE digest=?2 AND expires>strftime('%s','now')",
+                params![SESSION_SECONDS, hash(&raw)],
+            )
+            .is_ok_and(|n| n == 1)
+        });
+        if renewed {
+            if let Ok(v) =
+                format!("hera={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}")
+                    .parse()
+            {
+                r.headers_mut().insert(header::SET_COOKIE, v);
+            }
+        }
+    }
     r.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     r.headers_mut().insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     r
 }
 pub fn serve() -> Result<(), String> {
-    let state = Arc::new(Mutex::new((database()?, VecDeque::new())));
+    let state = Arc::new(Mutex::new((database()?, Failures::new())));
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
         .block_on(async move {
@@ -208,7 +253,7 @@ pub fn serve() -> Result<(), String> {
                         .layer(axum::extract::DefaultBodyLimit::max(512 * 1024)),
                 )
                 .layer(axum::extract::DefaultBodyLimit::max(4096))
-                .layer(axum::middleware::from_fn(protect))
+                .layer(axum::middleware::from_fn_with_state(state.clone(), protect))
                 .with_state(state);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:8787")
                 .await

@@ -81,7 +81,10 @@ async fn stream_download(input: Download, key: String) -> Result<axum::response:
         socket.write_all(b"\n").await.map_err(|_| unavailable)?;
         let mut reader = BufReader::new(socket);
         let mut status = String::new();
-        reader.read_line(&mut status).await.map_err(|_| unavailable)?;
+        reader
+            .read_line(&mut status)
+            .await
+            .map_err(|_| unavailable)?;
         if status.trim() == "busy" {
             return Err((Code::TOO_MANY_REQUESTS, "Batas unduhan bersamaan tercapai."));
         }
@@ -100,9 +103,8 @@ async fn stream_download(input: Download, key: String) -> Result<axum::response:
         use std::fmt::Write;
         write!(&mut encoded, "%{byte:02X}").unwrap();
     }
-    let stream = futures_util::stream::try_unfold(
-        (reader, size),
-        |(mut reader, remaining)| async move {
+    let stream =
+        futures_util::stream::try_unfold((reader, size), |(mut reader, remaining)| async move {
             if remaining == 0 {
                 return Ok(None);
             }
@@ -113,8 +115,7 @@ async fn stream_download(input: Download, key: String) -> Result<axum::response:
             }
             chunk.truncate(count);
             Ok(Some((chunk, (reader, remaining - count as u64))))
-        },
-    );
+        });
     Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_LENGTH, size)
@@ -152,7 +153,36 @@ pub async fn mail_change(
 ) -> Result<Json<Value>> {
     if !matches!(
         request["action"].as_str(),
-        Some("mailbox" | "alias" | "remove_alias" | "snapshots" | "backup" | "restore" | "schedule" | "offsite" | "test_s3" | "mail_status" | "backup_history" | "resend_notice" | "pause_notice" | "resume_notice" | "cancel_notice" | "cleanup_retention" | "audit_cleanup_history" | "preview_cleanup_history" | "clean_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "retry_now" | "cancel_retry" | "notice_recipient" | "test_notice")
+        Some(
+            "mailbox"
+                | "alias"
+                | "remove_alias"
+                | "snapshots"
+                | "backup"
+                | "restore"
+                | "schedule"
+                | "offsite"
+                | "test_s3"
+                | "mail_status"
+                | "backup_history"
+                | "resend_notice"
+                | "pause_notice"
+                | "resume_notice"
+                | "cancel_notice"
+                | "cleanup_retention"
+                | "audit_cleanup_history"
+                | "preview_cleanup_history"
+                | "clean_cleanup_history"
+                | "preview_audit_cleanup"
+                | "clean_audit"
+                | "audit_retention"
+                | "notice_retry_policy"
+                | "retry_policy"
+                | "retry_now"
+                | "cancel_retry"
+                | "notice_recipient"
+                | "test_notice"
+        )
     ) {
         return Err(INVALID);
     }
@@ -167,23 +197,60 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
         allowed(linux_enabled())?;
         let scope = match user.role.as_str() {
             "admin" => "*".to_owned(),
-            "customer" => guard.0.query_row("SELECT domain FROM mail_domains WHERE owner=?",
-                [user.id], |row| row.get::<_, String>(0)).optional().map_err(|_| ERR)?.ok_or(DENY)?,
+            "customer" => guard
+                .0
+                .query_row(
+                    "SELECT domain FROM mail_domains WHERE owner=?",
+                    [user.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|_| ERR)?
+                .ok_or(DENY)?,
             _ => return Err(DENY),
         };
         if scope != "*" {
             allowed(request["action"] != "offsite" && request["action"] != "test_s3")?;
-            if matches!(request["action"].as_str(), Some("schedule" | "cleanup_retention" | "audit_cleanup_history" | "preview_cleanup_history" | "clean_cleanup_history" | "preview_audit_cleanup" | "clean_audit" | "audit_retention" | "notice_retry_policy" | "retry_policy" | "notice_recipient" | "test_notice")) {
+            if matches!(
+                request["action"].as_str(),
+                Some(
+                    "schedule"
+                        | "cleanup_retention"
+                        | "audit_cleanup_history"
+                        | "preview_cleanup_history"
+                        | "clean_cleanup_history"
+                        | "preview_audit_cleanup"
+                        | "clean_audit"
+                        | "audit_retention"
+                        | "notice_retry_policy"
+                        | "retry_policy"
+                        | "notice_recipient"
+                        | "test_notice"
+                )
+            ) {
                 allowed(request["domain"] == scope)?;
             }
-            if matches!(request["action"].as_str(), Some("notice_recipient" | "test_notice")) {
+            if matches!(
+                request["action"].as_str(),
+                Some("notice_recipient" | "test_notice")
+            ) {
                 if let Some(value) = request["recipient"].as_str().filter(|v| !v.is_empty()) {
-                    allowed(value.trim().to_ascii_lowercase().ends_with(&format!("@{scope}")))?;
+                    allowed(
+                        value
+                            .trim()
+                            .to_ascii_lowercase()
+                            .ends_with(&format!("@{scope}")),
+                    )?;
                 }
             }
             for field in ["address", "target"] {
                 if let Some(value) = request.get(field).and_then(Value::as_str) {
-                    allowed(value.trim().to_ascii_lowercase().ends_with(&format!("@{scope}")))?;
+                    allowed(
+                        value
+                            .trim()
+                            .to_ascii_lowercase()
+                            .ends_with(&format!("@{scope}")),
+                    )?;
                 }
             }
         }
@@ -191,6 +258,9 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
     };
     mail_broker(user).await
 }
+
+#[cfg(target_os = "linux")]
+const MAIL_REPLY_LIMIT: u64 = 4 * 1024 * 1024;
 
 #[cfg(not(target_os = "linux"))]
 async fn mail_broker(_: Value) -> Result<Json<Value>> {
@@ -204,19 +274,31 @@ async fn mail_broker(request: Value) -> Result<Json<Value>> {
         net::UnixStream,
         time::{timeout, Duration},
     };
-    let unavailable = (Code::SERVICE_UNAVAILABLE, "Layanan pengelolaan email tidak tersedia.");
+    let unavailable = (
+        Code::SERVICE_UNAVAILABLE,
+        "Layanan pengelolaan email tidak tersedia.",
+    );
     let reply = timeout(Duration::from_secs(1850), async {
         let mut socket = UnixStream::connect("/run/hera-mail-admin/control.sock").await?;
         socket.write_all(request.to_string().as_bytes()).await?;
         socket.write_all(b"\n").await?;
         socket.shutdown().await?;
         let mut reply = Vec::new();
-        socket.take(128 * 1024).read_to_end(&mut reply).await?;
+        socket
+            .take(MAIL_REPLY_LIMIT + 1)
+            .read_to_end(&mut reply)
+            .await?;
         Ok::<_, std::io::Error>(reply)
     })
     .await
     .map_err(|_| unavailable)?
     .map_err(|_| unavailable)?;
+    if reply.len() as u64 > MAIL_REPLY_LIMIT {
+        return Err((
+            Code::BAD_GATEWAY,
+            "Balasan layanan email melebihi batas 4 MiB.",
+        ));
+    }
     let value: Value = serde_json::from_slice(&reply).map_err(|_| unavailable)?;
     Ok(Json(value))
 }
@@ -224,7 +306,16 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
     let sites=rows(db,"SELECT json_object('id',s.id,'domain',s.domain,'owner',m.name,'ownerId',m.id,'app',s.app,'mode',s.mode,'paused',p.site IS NOT NULL,'blocked',m.blocked,'state',d.state,'detail',d.message,'cpu',d.cpu,'ram',d.ram,'tasks',d.tasks,'volume',d.disk)
  FROM sites s JOIN members m ON s.owner=m.id LEFT JOIN paused p ON s.id=p.site LEFT JOIN deployments d ON d.site=s.id
  WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY s.id",a)?;
-    let mail = linux_enabled() && (a.role == "admin" || a.role == "customer" && db.query_row("SELECT EXISTS(SELECT 1 FROM mail_domains WHERE owner=?)", [a.id], |r| r.get::<_, bool>(0)).map_err(|_| ERR)?);
+    let mail = linux_enabled()
+        && (a.role == "admin"
+            || a.role == "customer"
+                && db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM mail_domains WHERE owner=?)",
+                        [a.id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(|_| ERR)?);
     let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked)
  FROM members m WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
