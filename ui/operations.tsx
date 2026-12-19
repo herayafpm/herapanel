@@ -1,4 +1,5 @@
 import { t, stamp } from "./i18n";
+import { GitHook } from "./webhook";
 import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
@@ -421,6 +422,7 @@ export function Operations({
                     {t("Kembali ke rilis sebelumnya")}
                   </button>
                 )}
+                <GitHook site={site.id} branch={branch} />
               </>
             )}
           </>

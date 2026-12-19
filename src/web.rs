@@ -340,6 +340,7 @@ async fn protect(
         });
     if !host_ok
         || (req.method() == "POST"
+            && !req.uri().path().starts_with("/hook/")
             && headers.get("x-hera").and_then(|v| v.to_str().ok()) != Some("1"))
     {
         return Code::FORBIDDEN.into_response();
@@ -424,6 +425,12 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/me", get(crate::management::me))
                 .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/manage", post(crate::management::manage))
+                .route("/api/hook", post(crate::management::hooks::configure))
+                .route(
+                    "/hook/{site}",
+                    post(crate::management::hooks::receive)
+                        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+                )
                 .route(
                     "/api/mail",
                     get(crate::management::mail_list).post(crate::management::mail_change),

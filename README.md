@@ -69,6 +69,10 @@ Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya u
 Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan Node membaca `HERA_BIND` yang sama (bawaan 8787), jadi jalankan dengan variabel itu bila port lain dipakai. Uji pengaturan dengan `node tests/config.cjs` dan mode HTTPS dengan `node tests/https.cjs`.
 
 
+## Deploy otomatis dari GitHub
+
+Admin dapat mengaktifkan per situs agar push ke cabang terpilih menerbitkan commit terbarunya, dengan pemulihan ke rilis sebelumnya bila situs gagal diperiksa. Tanda tangan HMAC, filter repositori dan cabang, serta batas laju diuraikan di [deploy/WEBHOOK.md](deploy/WEBHOOK.md). Hanya GitHub yang didukung dan belum dicoba dengan GitHub atau mirror Git asli. Staging belum ada.
+
 ## Tema dan bahasa
 
 Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (mengikuti sistem), Terang atau Gelap, serta bahasa Indonesia atau English. Pilihan disimpan di peramban ini (`localStorage`), bukan di akun.

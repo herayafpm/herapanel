@@ -28,10 +28,13 @@ assert.deepEqual(problems, [], problems.join("\n"));
 // Words only used through a lookup (t(titles[kind])) cannot be seen as call sites.
 const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang", "Gelap"]);
 const serverMessages = new Set();
-for (const f of ["management.rs", "management/monitor.rs", "web.rs"]) {
-  const file = path.join(uiDir, "../src", f);
-  if (!fs.existsSync(file)) continue;
-  for (const m of fs.readFileSync(file, "utf8").matchAll(/"([A-Z][^"]{8,}\.)"/g)) serverMessages.add(m[1]);
+// Messages the panel and the agent store or return and the dashboard then shows.
+for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/web.rs", "lab/webhook.py"]) {
+  const file = path.join(uiDir, "..", f);
+  const quote = f.endsWith(".py") ? /'([A-Z][^'{}]{8,}\.)'/g : /"([A-Z][^"]{8,}\.)"/g;
+  const source = fs.readFileSync(file, "utf8");
+  for (const m of source.matchAll(quote)) serverMessages.add(m[1]);
+  for (const m of source.matchAll(/message='([^']+\.)'/g)) serverMessages.add(m[1]); // inside SQL
 }
 assert.ok(serverMessages.size >= 4, "server messages found in src/");
 for (const m of serverMessages) if (!/^HERA_/.test(m)) used.add(m);

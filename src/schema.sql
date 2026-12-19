@@ -84,3 +84,34 @@ END;
 CREATE TRIGGER IF NOT EXISTS deployment_busy BEFORE UPDATE OF generation ON deployments
 WHEN EXISTS(SELECT 1 FROM operations WHERE site=old.site AND state IN ('queued','running'))
 BEGIN SELECT RAISE(ABORT,'operation pending'); END;
+
+-- GitHub push webhooks (src/management/hooks.rs). The agent deploys `hook_pending` and records `hook_runs`.
+-- `secret` has to be kept as is because verifying an HMAC needs the key. The database is private to the panel user.
+CREATE TABLE IF NOT EXISTS hooks(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ secret TEXT NOT NULL,
+ repo TEXT NOT NULL,
+ branch TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS hook_deliveries(
+ delivery TEXT PRIMARY KEY,
+ site INTEGER NOT NULL,
+ received INTEGER NOT NULL DEFAULT (unixepoch())
+);
+-- At most one wanted deployment per site: a newer push replaces an older one that has not started.
+CREATE TABLE IF NOT EXISTS hook_pending(
+ site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+ commit_id TEXT NOT NULL,
+ delivery TEXT NOT NULL,
+ received INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS hook_runs(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+ time INTEGER NOT NULL DEFAULT (unixepoch()),
+ commit_id TEXT NOT NULL DEFAULT '',
+ outcome TEXT NOT NULL,
+ message TEXT NOT NULL DEFAULT ''
+);

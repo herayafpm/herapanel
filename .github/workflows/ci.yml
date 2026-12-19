@@ -31,6 +31,7 @@ jobs:
           node tests/login-limits.cjs
           node tests/config.cjs
           node tests/https.cjs
+          node tests/hooks.cjs
       - name: Uji domain email broker
         run: python3 -B tests/mail-domains.py
       - name: Uji penjadwal agen
@@ -41,6 +42,7 @@ jobs:
           python3 -B tests/site-purge.py
           python3 -B tests/boot-recovery.py
           python3 -B tests/reboot-checks.py
+          python3 -B tests/agent-hooks.py
       - name: Uji pengumpul monitoring
         run: |
           python3 -B tests/monitor.py

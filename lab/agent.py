@@ -10,6 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import siteops
+import webhook
 import apps
 import database
 import downloads
@@ -293,6 +294,14 @@ def backup_task(db,site):
     siteops.run_scheduled(site)
 
 
+def webhook_task(db,pending,site):
+    def reload(site):
+        routes(db)
+        time.sleep(.5)
+        probe(site)
+    webhook.run(db,pending,site,query,reload)
+
+
 def main():
     state.mkdir(mode=0o700,exist_ok=True)
     db = connect()
@@ -317,6 +326,7 @@ def main():
     pool.site = None
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
+    webhook.interrupted(db)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
     booted, probe_at, give_up = False, 0, time.time() + 180
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
@@ -348,6 +358,9 @@ def main():
         site = siteops.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if site:
             pool.submit(site['linux_user'],'heavy',backup_task,site,done=release_routes)
+        wanted = webhook.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
+        if wanted and webhook.claim(db,wanted[0]):
+            pool.submit(wanted[1]['linux_user'],'heavy',webhook_task,wanted[0],wanted[1],done=release_routes)
         time.sleep(.2)
 
 
