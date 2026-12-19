@@ -243,4 +243,15 @@ check(not any('f' * 40 in a for call in git_calls for a in call), 'the commit al
 info = siteops.staging_info(db, job, agent.query, agent.descriptor)
 check(info == {'site': 2, 'domain': 'staging.shop.test', 'release': STAGE + '-' + '1' * 10}, f'info tells production about its staging site: {info}')
 check(siteops.staging_info(db, {'site': 3}, agent.query, agent.descriptor) is None, 'and others about nothing')
+# An identity marker written before the staging flag existed must keep matching after an upgrade.
+marker = tmp / 'old.json'
+old = agent.descriptor(db.execute(agent.query + ' WHERE d.site=3').fetchone())
+legacy = {k: v for k, v in old.items() if k != 'staging'}
+marker.write_text(__import__('json').dumps(legacy))
+check(agent.marker_matches(marker, old), 'a marker without runtime flags still matches the site')
+check(agent.marker_matches(marker, dict(old, staging=True)), 'and the staging flag never counts as identity')
+marker.write_text(__import__('json').dumps(dict(legacy, domain='evil.test')))
+check(not agent.marker_matches(marker, old), 'a changed domain is still an identity mismatch')
+marker.write_text(__import__('json').dumps({'linux_user': old['linux_user']}))
+check(not agent.marker_matches(marker, old), 'and so is a marker with missing identity keys')
 print('agent staging OK')

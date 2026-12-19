@@ -54,6 +54,20 @@ def descriptor(row):
                 socket=f'/run/hera/{name}/php.sock', volume=f'/srv/hera/sites/{name}')
 
 
+# Keys that cannot change for a site once it was provisioned. Runtime-only flags (such as `staging`)
+# stay out of the marker, so an older marker never blocks a site after the agent is upgraded.
+IDENTITY = ('linux_user','site','domain','database','app','backend','socket','volume')
+
+
+def identity(site):
+    return {key: site[key] for key in IDENTITY}
+
+
+def marker_matches(marker, site):
+    stored = json.loads(marker.read_text())
+    return all(key in stored for key in IDENTITY) and identity(stored) == identity(site)
+
+
 def volume(site, size, uid, gid):
     name = site['linux_user']
     path = Path(site['volume'])
@@ -99,8 +113,8 @@ def setup(site,row):
         database.grant_sites([name])
         if site['app']!='PHP':
             apps.install(name,site['app'],site['domain'])
-        marker.write_text(json.dumps(site))
-    if json.loads(marker.read_text())!=site:
+        marker.write_text(json.dumps(identity(site)))
+    if not marker_matches(marker,site):
         raise RuntimeError('Identity mismatch')
     version = state/(name+'.v1')
     if not version.exists():
