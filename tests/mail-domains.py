@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
         return b''
 
     m.run = fake
+    # The broker runs as root and chowns its files. CI and developers are not root.
+    m.os.fchown = lambda *args: None
     m.CONFIG, m.POSTFIX = root, postfix
     m.DOMAINS_FILE, m.USERS, m.ALIASES = root / 'domains', root / 'users', postfix / 'aliases'
     m.USERS.write_text('alice@aksara.mail.test:x:1:1::/h::\n')
