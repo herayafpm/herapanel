@@ -1,5 +1,7 @@
 # Deploy otomatis dari GitHub
 
+Koneksi akun sementara pada [GitHub App](GITHUB-APP.md) tidak menyimpan kredensial untuk pengambilan otomatis. Webhook berikut tetap memerlukan mirror dan akses `git fetch` yang telah dikonfigurasi terpisah.
+
 Push ke cabang yang dipilih menerbitkan commit terbarunya ke situs. Fitur ini opt-in per situs dan hanya dapat diatur admin (tab **Git** pada dialog Kelola, bagian "Deploy otomatis dari GitHub"). Syaratnya mirror Git situs sudah dihubungkan di WSL seperti untuk penerbitan manual.
 
 ## Alur

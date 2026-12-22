@@ -3,8 +3,9 @@
 import * as ts from "../ui/node_modules/prettier/plugins/typescript.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const uiDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../ui");
+export const uiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../ui");
 export const sources = () => fs.readdirSync(uiDir).filter((f) => /\.tsx?$/.test(f) && !["en.ts", "i18n.ts"].includes(f)).sort();
 const TEXT_ATTRS = new Set(["placeholder", "aria-label", "title", "alt", "label"]);
 const hasLetters = (s) => /\p{L}/u.test(s);

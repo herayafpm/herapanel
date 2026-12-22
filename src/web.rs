@@ -295,8 +295,9 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
         .lock()
         .map_err(|_| ERR)?
         .0
-        .execute("DELETE FROM sessions WHERE digest=?", [key])
+        .execute("DELETE FROM sessions WHERE digest=?", [&key])
         .map_err(|_| ERR)?;
+    crate::management::github::forget(&key);
     Ok((
         [(
             header::SET_COOKIE,
@@ -406,6 +407,7 @@ pub fn serve() -> Result<(), String> {
     tokio::runtime::Runtime::new()
         .map_err(|e| e.to_string())?
         .block_on(async move {
+            tokio::spawn(crate::management::github::expire_flows());
             let app = Router::new()
                 .route(
                     "/",
@@ -426,6 +428,7 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/manage", post(crate::management::manage))
                 .route("/api/hook", post(crate::management::hooks::configure))
+                .route("/api/github", post(crate::management::github::handle))
                 .route("/api/staging", post(crate::management::staging::configure))
                 .route("/api/modules", post(crate::management::modules::configure))
                 .route(

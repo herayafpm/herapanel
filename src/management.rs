@@ -1,4 +1,5 @@
 pub mod dedicated;
+pub mod github;
 pub mod hooks;
 pub mod modules;
 pub mod monitor;
@@ -529,6 +530,26 @@ fn allowed(b: bool) -> Result<()> {
         Err(DENY)
     }
 }
+
+fn insert_site(db: &Connection, domain: &str, owner: i64, app: &str, mode: &str) -> Result<i64> {
+    let id: i64 = db
+        .query_row(
+            "SELECT max(coalesce((SELECT max(id) FROM sites),0),coalesce((SELECT max(id) FROM retired_site_ids),0))+1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| ERR)?;
+    if !(1..1_000_000_000_000).contains(&id) {
+        return Err((Code::CONFLICT, "ID situs habis; hubungi administrator."));
+    }
+    db.execute(
+        "INSERT INTO sites(id,domain,owner,app,mode) VALUES(?,?,?,?,?)",
+        params![id, domain, owner, app, mode],
+    )
+    .map_err(conflict)?;
+    Ok(id)
+}
+
 fn domain_ok(domain: &str) -> bool {
     domain.len() <= 253
         && domain.contains('.')
@@ -701,11 +722,7 @@ fn apply(
                 .map_err(conflict)?;
             } else {
                 allowed(admin || mode == "Container")?;
-                db.execute(
-                    "INSERT INTO sites(domain,owner,app,mode) VALUES(?,?,?,?)",
-                    params![domain, owner, app, mode],
-                )
-                .map_err(conflict)?;
+                insert_site(db, &domain, owner, &app, &mode)?;
             }
         }
         Change::Deploy {

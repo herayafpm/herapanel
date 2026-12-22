@@ -18,7 +18,9 @@ import siterestore as restore
 
 def exercise(root):
     name = 'hera_fixture'
-    site = dict(linux_user=name, database=name, app='PHP', volume=str(root/'volume'))
+    site = dict(linux_user=name, site='fixture.example', domain='fixture.example', database=name,
+                app='PHP', backend='systemd', socket=str(root/'php.sock'), volume=str(root/'volume'),
+                dbsock=str(root/'test.sock'))
     volume = Path(site['volume'])
     volume.mkdir()
     image = root / (name + '.ext4')
@@ -53,7 +55,8 @@ def exercise(root):
             command('mkfs.ext4', '-q', '-F', image)
             mount()
             volume.chmod(0o700)
-            sql = restore.sql
+            # Default arguments are bound at import time; explicitly use the temporary server.
+            sql = lambda query: restore.sql(query, str(endpoint))
             sql(f"""CREATE DATABASE {name}; CREATE DATABASE neighbor;
                 CREATE USER '{name}'@'localhost';
                 CREATE TABLE {name}.lab_check (id INT PRIMARY KEY) ENGINE=InnoDB;
@@ -96,7 +99,7 @@ def exercise(root):
                 assert (volume/'new.txt').exists() == (expected == 2)
                 assert sql(f'SELECT id FROM {name}.lab_check') == [str(expected)]
                 assert sql('SELECT id FROM neighbor.data') == ['88']
-                assert set(restore.tables(name)) == {'lab_check', 'child'} | (
+                assert set(restore.tables(name, str(endpoint))) == {'lab_check', 'child'} | (
                     {'current_only'} if expected == 2 else set())
             update()
             def fail(*_):

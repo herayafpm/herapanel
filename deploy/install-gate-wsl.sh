@@ -49,6 +49,8 @@ install -m644 deploy/gate/hera-gate.service /etc/systemd/system/
 install -d /etc/systemd/system/hera-panel.service.d
 printf '[Service]\nEnvironment=HERA_HTTPS=1\nEnvironment=HERA_HOSTS=%s\nEnvironment=HERA_HSTS_SECONDS=%s\n' "$hosts" "$hsts" \
     > /etc/systemd/system/hera-panel.service.d/https.conf
+# RuntimeDirectory is created by systemd at service start, but nginx -t also needs it.
+mkdir -p /run/hera-gate
 nginx -t -e stderr -c /etc/hera-gate/nginx.conf
 systemctl daemon-reload
 systemctl enable hera-gate

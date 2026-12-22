@@ -152,6 +152,8 @@ function Dashboard({
   set: (v: Session | null) => void;
 }) {
   const [tools,manageSite] = useState<Item|null>(null);
+  const [toolTab, setToolTab] = useState(0);
+  const [pickTab, setPickTab] = useState<number | null>(null);
   const [dbAccount,openDb] = useState<Item|null>(null);
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
@@ -256,16 +258,42 @@ function Dashboard({
     };
   }, [busy, edit, me.linux]);
   const add = (k: Kind) => form({ kind: k });
-  const quick = (name: string, ico: string, fn: () => void) => (
-    <button key={name} className="card" onClick={fn}>
-      <span className="tile">
-        <Icon name={ico} />
-      </span>
-      {name}
-    </button>
-  );
   const heading = page === "home" ? homeTitle : t(labels[page]);
   const q = filter.trim().toLowerCase();
+  const readySites = me.sites.filter((site) => site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase);
+  function openSiteTool(tab: number) {
+    if (!readySites.length) {
+      fail(t("Belum ada situs yang siap dikelola."));
+    } else if (readySites.length === 1) {
+      setToolTab(tab);
+      manageSite(readySites[0]);
+    } else {
+      setPickTab(tab);
+    }
+  }
+  const groups = [
+    { name: t("Situs dan domain"), items: [
+      { name: t("Situs web"), icon: "globe", run: () => nav("site") },
+      { name: t("Tambah situs"), icon: "home", run: () => add("site") },
+      ...(admin && me.linux ? [{ name: t("DNS & HTTPS"), icon: "dns", run: () => openSiteTool(4) }] : []),
+    ] },
+    ...(admin && me.linux ? [{ name: t("File dan deployment"), items: [
+      { name: t("File Manager"), icon: "file", run: () => openSiteTool(0) },
+      { name: t("Git"), icon: "code", run: () => openSiteTool(1) },
+      { name: t("Backup"), icon: "backup", run: () => openSiteTool(2) },
+      { name: t("Volume"), icon: "box", run: () => openSiteTool(3) },
+    ] }] : []),
+    ...(!customer ? [{ name: t("Akun dan paket"), items: [
+      { name: t("Akun hosting"), icon: "users", run: () => nav("account") },
+      { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
+    ] }] : []),
+    { name: t("Server dan layanan"), items: [
+      { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
+      ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
+      ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
+    ] },
+  ].map((group) => ({ ...group, items: group.items.filter((item) => !q || group.name.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) }))
+   .filter((group) => group.items.length > 0);
   const show = (k: Kind) => {
     const rows = lists[k].filter((x) =>
       [x.name, x.domain, x.app, x.mode, x.package, x.owner, x.by].some((s) =>
@@ -462,7 +490,7 @@ function Dashboard({
               type="search"
               aria-label={t("Cari")}
               ref={field}
-              placeholder={customer ? t("Cari domain") : t("Cari situs, akun, paket")}
+              placeholder={t("Cari alat atau situs")}
               value={filter}
               onChange={(e) => {
                 search(e.target.value);
@@ -495,42 +523,7 @@ function Dashboard({
             </div>
           )}
           {!edit && error && <div role="alert">{t(error)}</div>}
-          {page === "home" &&
-            !q &&
-            (customer ? (
-              <div className="account">
-                <div>
-                  <details open className="card">
-                    <summary>{t("Domain dan situs")}</summary>
-                    <div className="quick">
-                      {quick(t("Domain"), "globe", () => nav("site"))}
-                      {quick(t("Tambah situs"), "home", () => add("site"))}
-                      {quick(t("Paket saya"), "box", () =>
-                        document.getElementById("usage")?.scrollIntoView(),
-                      )}
-                    </div>
-                  </details>
-                  <details open className="card">
-                    <summary>{t("Perangkat lunak")}</summary>
-                    <div className="quick">
-                      {["WordPress", "Laravel", "PHP"].map((x) =>
-                        quick(x, "code", () => search(x)),
-                      )}
-                    </div>
-                  </details>
-                </div>
-                <div className="card content" id="usage">
-                  <h2>{t("Informasi umum")}</h2>
-                  <p>{t("Pengguna ·")} {me.name}</p>
-                  <p>{t("Paket ·")} {own?.package}</p>
-                  <p>{t("Alokasi disk ·")} {own?.disk} {t("GB")}</p>
-                  <p>
-                    {t("Situs ·")} {own?.used} / {own?.slots}
-                  </p>
-                  <progress max={own?.slots} value={own?.used} />
-                </div>
-              </div>
-            ) : (
+          {page === "home" && !q && !customer && (
               <>
                 <div className="metrics">
                   {kinds.map((k) => (
@@ -604,14 +597,43 @@ function Dashboard({
                     );
                   })}
                 </div>
-                <h2>{t("Akses cepat")}</h2>
-                <div className="quick">
-                  {kinds.map((k) =>
-                    quick(t("Tambah ") + t(titles[k]), icons[k], () => add(k)),
-                  )}
-                </div>
               </>
-            ))}
+            )}
+          {page === "home" && (
+            <div className="directory-layout">
+              <div className="tool-directory">
+                <div className="directory-heading">
+                  <div><h2>{t("Semua alat")}</h2><p>{t("Temukan dan buka alat yang tersedia untuk akun Anda.")}</p></div>
+                </div>
+                {groups.map((group) => (
+                  <section className="tool-group card" key={group.name}>
+                    <h3>{group.name}</h3>
+                    <div className="tool-grid">
+                      {group.items.map((item) => (
+                        <button key={item.name} className="tool-item" onClick={item.run}>
+                          <span className="tool-icon"><Icon name={item.icon} /></span>
+                          <span>{item.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+                {q && groups.length === 0 && <p className="content card">{t("Tidak ada alat yang cocok.")}</p>}
+              </div>
+              {customer && own && !q && (
+                <section className="account-summary card content" id="usage">
+                  <h2>{t("Informasi umum")}</h2>
+                  <dl>
+                    <div><dt>{t("Pengguna")}</dt><dd>{me.name}</dd></div>
+                    <div><dt>{t("Paket")}</dt><dd>{own.package}</dd></div>
+                    <div><dt>{t("Alokasi disk")}</dt><dd>{own.disk} {t("GB")}</dd></div>
+                    <div><dt>{t("Situs web")}</dt><dd>{own.used} / {own.slots}</dd></div>
+                  </dl>
+                  <progress aria-label={t("Penggunaan slot situs")} max={own.slots} value={own.used} />
+                </section>
+              )}
+            </div>
+          )}
           {(page === "home" ? (q ? kinds : (["site"] as Kind[])) : [page]).map(
             show,
           )}
@@ -621,7 +643,8 @@ function Dashboard({
         </div>
       </main>
       {dbAccount && <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />}
-      {tools && <Operations site={tools} close={()=>{manageSite(null);request("me")}} refresh={()=>request("me")}/>}
+      {tools && <Operations site={tools} initialTab={toolTab} close={()=>{manageSite(null);setToolTab(0);request("me")}} refresh={()=>request("me")}/>}
+      {pickTab !== null && <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />}
       {modulesOpen && <Modules close={() => showModules(false)} />}
       {monitoring && <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />}
       {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
@@ -637,6 +660,19 @@ function Dashboard({
         />
       )}
     </div>
+  );
+}
+function SitePicker({ sites, close, choose }: { sites: Item[]; close: () => void; choose: (site: Item) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return (
+    <dialog ref={dialog} className="site-picker" onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="site-picker-title">
+      <div className="row between"><h2 id="site-picker-title">{t("Pilih situs")}</h2><button className="icon" onClick={close} aria-label={t("Tutup")}><Icon name="x" /></button></div>
+      <p>{t("Pilih situs yang ingin dikelola.")}</p>
+      <div className="site-picker-list">
+        {sites.map((site) => <button key={site.id} onClick={() => choose(site)}><span><b>{site.domain}</b><small>{site.app} · {site.mode}</small></span><Icon name="chev" /></button>)}
+      </div>
+    </dialog>
   );
 }
 function Editor({

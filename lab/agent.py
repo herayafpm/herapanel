@@ -17,6 +17,7 @@ import apps
 import database
 import dbmove
 import downloads
+import github_bridge
 import isolation as linux
 import modules
 import siterestore
@@ -68,6 +69,35 @@ def marker_matches(marker, site):
     return siteid.same(json.loads(marker.read_text()), site)
 
 
+def check_site_artifacts(site):
+    """Do not attach retained material from an earlier site to a reused legacy ID."""
+    name = site['linux_user']
+    marker = state / (name + '.json')
+    if marker.exists():
+        if not marker_matches(marker, site):
+            raise RuntimeError('Identity mismatch')
+        return
+    retained = [siteops.BACKUPS / name]
+    retained += [siteops.CONFIG / (name + suffix) for suffix in
+                 ('.repository', '.password', '.json', '.ini', '.key', '.fetch')]
+    if any(path.exists() or path.is_symlink() for path in retained):
+        raise RuntimeError('Sisa backup atau konfigurasi untuk ID situs ini harus diperiksa admin.')
+
+
+def reserve_retained_ids(db):
+    """Migrate locally retained legacy IDs before the agent provisions new sites."""
+    for root, pattern in (
+        (siteops.BACKUPS, r'hp_panel_([1-9][0-9]{0,11})'),
+        (siteops.CONFIG, r'hp_panel_([1-9][0-9]{0,11})\.(?:repository|password|json|ini|key|fetch)'),
+    ):
+        if not root.exists():
+            continue
+        for path in root.iterdir():
+            match = re.fullmatch(pattern, path.name)
+            if match:
+                db.execute('INSERT OR IGNORE INTO retired_site_ids(id) VALUES(?)', (int(match.group(1)),))
+
+
 def volume(site, size, uid, gid):
     name = site['linux_user']
     path = Path(site['volume'])
@@ -105,6 +135,7 @@ WantedBy=local-fs.target""")
 
 def setup(site,row):
     name = site['linux_user']
+    check_site_artifacts(site)
     uid,gid = linux.account(name)
     volume(site,row['disk'],uid,gid)
     web.sockets([site],name)
@@ -336,6 +367,7 @@ def webhook_task(db,pending,site):
 def main():
     state.mkdir(mode=0o700,exist_ok=True)
     db = connect()
+    reserve_retained_ids(db)
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
     for row in db.execute(query).fetchall():
         site = descriptor(row)
@@ -360,6 +392,7 @@ def main():
     webhook.interrupted(db)
     dbmove.recover(db,query,descriptor)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
+    github_bridge.start(dbpath, query, descriptor)
     booted, probe_at, give_up = False, 0, time.time() + 180
     catalog, refreshed = modules.load_catalog(), 0
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow

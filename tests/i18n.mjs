@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { buildSync } from "../ui/node_modules/esbuild/lib/main.js";
 import { sources, scan, uiDir } from "./i18n-lib.mjs";
 
 const bundle = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "hera-i18n-")), "i18n.mjs");
 buildSync({ entryPoints: [path.join(uiDir, "i18n.ts")], bundle: true, format: "esm", outfile: bundle, logLevel: "silent" });
-const i18n = await import(bundle);
+const i18n = await import(pathToFileURL(bundle).href);
 // The dictionary is read from the bundle through t() itself, and from source for the key audit.
 const dictSource = fs.readFileSync(path.join(uiDir, "en.ts"), "utf8");
 const dict = new Map([...dictSource.matchAll(/^  ("(?:[^"\\]|\\.)*"): ("(?:[^"\\]|\\.)*"),$/gm)].map((m) => [JSON.parse(m[1]), JSON.parse(m[2])]));
@@ -32,7 +33,7 @@ const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang
   "Staging belum punya rilis dari Git.", "Commit tidak valid."]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
-for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/dedicated.rs", "src/web.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs"]) {
+for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs"]) {
   const file = path.join(uiDir, "..", f);
   const quote = f.endsWith(".py") ? /'([A-Z][^'{}]{8,}\.)'/g : /"([A-Z][^"]{8,}\.)"/g;
   const source = fs.readFileSync(file, "utf8");

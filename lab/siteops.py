@@ -1,5 +1,6 @@
 """Bounded, site-scoped WSL operations for the provisioning agent."""
 import json
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import traceback
 import time
+from contextlib import contextmanager
 
 import siteid
 from sitefiles import require, safe
@@ -121,7 +123,7 @@ def active(name):
 
 def check_volume(site):
     name = site['linux_user']
-    require(Path(site['volume']).is_mount() and json.loads((ROOT/(name+'.json')).read_text())==site,
+    require(Path(site['volume']).is_mount() and siteid.same(json.loads((ROOT/(name+'.json')).read_text()), site),
             'Volume atau identitas tidak cocok.')
 
 
@@ -131,7 +133,19 @@ def git(name, *args):
     return cmd('runuser','-u','hera-git','--','git','--git-dir='+str(repo),*args)
 
 
+@contextmanager
+def git_lock(name):
+    with (ROOT/(name+'.gitlock')).open('ab') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 def publish(site,kind,args,reload,auth):
+    with git_lock(site['linux_user']):
+        return _publish(site,kind,args,reload,auth)
+
+
+def _publish(site,kind,args,reload,auth):
     name=site['linux_user']
     current=active(name)
     history=ROOT/(name+'.previous')
@@ -223,6 +237,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
             snaps=[dict(id=s['id'],time=s['time'],copied=(BACKUPS/name/('copied-'+s['id'])).exists()) for s in json.loads(restic(name,'snapshots','--json','--tag',name))[-20:]]
         return dict(snapshots=snaps,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
                     schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
+                    git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor))
     if kind in ('list','read','write','mkdir','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())

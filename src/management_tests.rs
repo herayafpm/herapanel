@@ -33,6 +33,61 @@ fn fixture() -> Db {
 }
 
 #[test]
+fn deleted_site_ids_are_not_reused() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let db = fixture();
+        {
+            let guard = db.lock().unwrap();
+            guard.0.execute("DELETE FROM sites WHERE id=2", []).unwrap();
+        }
+        let change = Change::Site {
+            id: None,
+            domain: "replacement.test".into(),
+            owner: 5,
+            app: "PHP".into(),
+            mode: "Container".into(),
+        };
+        let _ = manage(State(db.clone()), session(1), Json(change))
+            .await
+            .unwrap();
+        let guard = db.lock().unwrap();
+        let id: i64 = guard
+            .0
+            .query_row(
+                "SELECT id FROM sites WHERE domain='replacement.test'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(id, 3);
+        assert_eq!(
+            guard
+                .0
+                .query_row("SELECT id FROM retired_site_ids WHERE id=2", [], |row| row
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            2
+        );
+    });
+}
+
+#[test]
+fn site_id_exhaustion_is_rejected() {
+    let db = fixture();
+    let guard = db.lock().unwrap();
+    guard
+        .0
+        .execute("INSERT INTO retired_site_ids(id) VALUES(999999999999)", [])
+        .unwrap();
+    assert_eq!(
+        insert_site(&guard.0, "another.test", 5, "PHP", "Container"),
+        Err((Code::CONFLICT, "ID situs habis; hubungi administrator."))
+    );
+}
+
+#[test]
 fn reseller_boundaries_and_session_revocation() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let db = fixture();

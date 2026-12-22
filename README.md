@@ -1,8 +1,34 @@
 # HeraPanel
 
+HeraPanel adalah pilot panel hosting untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen Linux terpisah menjalankan operasi server yang diizinkan.
+
+> **Status:** proyek ini masih dalam tahap pilot. Jangan membuka panel ke internet atau menggunakannya untuk pelanggan produksi sebelum pengujian dan audit yang tercantum dalam [hasil pilot](deploy/PILOT.md) dan [persiapan server uji](deploy/SERVER-UJI.md) selesai. GitHub App dan Cloudflare nyata belum diuji.
+
+![Direktori alat pada dashboard HeraPanel](docs/screenshots/dashboard.png)
+
+*Screenshot memakai akun dan data contoh dengan API tiruan; angka dan status bukan keadaan server nyata.*
+
+## Mulai di sini
+
+1. Baca [panduan setiap fitur](docs/PANDUAN.md) untuk mengenal menu dan alur penggunaan.
+2. Untuk mencoba dashboard lokal, ikuti [Menjalankan panel lokal](#menjalankan-panel-lokal). Dashboard demo tidak otomatis memasang layanan hosting.
+3. Untuk lab Linux, baca [Dashboard WSL](#tahap-2--dashboard-wsl), persyaratannya, dan [operasi situs](deploy/OPERASI.md) sebelum memasang agen.
+4. Untuk fitur GitHub, daftarkan aplikasi dan atur akses baca sesuai [panduan GitHub App](deploy/GITHUB-APP.md). Pengujian layanan GitHub sebenarnya masih diperlukan.
+
+| Fitur | Panduan |
+| --- | --- |
+| Situs, file, Git, backup, volume dan DNS | [Panduan pengguna](docs/PANDUAN.md) · [Operasi situs](deploy/OPERASI.md) |
+| Akun, paket dan database khusus | [Akun dan paket](docs/PANDUAN.md#akun-dan-paket) · [Database khusus](deploy/DEDICATED-DB.md) |
+| GitHub dan staging | [GitHub App](deploy/GITHUB-APP.md) · [Webhook](deploy/WEBHOOK.md) · [Staging](deploy/STAGING.md) |
+| DNS dan HTTPS | [Cloudflare](deploy/CLOUDFLARE.md) · [HTTPS panel](deploy/HTTPS.md) |
+| Layanan server | [Monitoring](deploy/MONITORING.md) · [Module Manager](deploy/MODULES.md) · [Email](deploy/EMAIL-INTERNAL.md) |
+| Pengoperasian dan pengujian | [Pilot](deploy/PILOT.md) · [Reboot](deploy/REBOOT.md) · [Penghapusan](deploy/PENGHAPUSAN.md) · [Audit](deploy/AUDIT-SCOPE.md) |
+
 [Hasil pengujian enam tahap dan batas pilot](./deploy/PILOT.md) · [Operasi situs dan konfigurasi DNS](./deploy/OPERASI.md)
 
 [Rancangan](./RANCANGAN.md) · [Demo dashboard](./dashboard.html) · [Contoh dua akun dan tiga situs](./examples/sites.json)
+
+[Pengaturan koneksi GitHub App](./deploy/GITHUB-APP.md) menjelaskan pendaftaran aplikasi dan pemilihan repositori dari panel. Integrasi GitHub asli masih perlu diuji.
 
 [Pilot email internal Tahap 3](./deploy/EMAIL-INTERNAL.md) mencakup Postfix, Dovecot, Roundcube, pengelolaan per pelanggan, indikator kuota, serta backup manual, jadwal harian, retensi per pelanggan, backup offsite S3-compatible, uji koneksi, riwayat, batas dan jeda retry, kontrol retry manual, email batas retry dan pemulihan dengan penerima per domain serta email uji, peringatan kegagalan dan restore mailbox dari dashboard.
 

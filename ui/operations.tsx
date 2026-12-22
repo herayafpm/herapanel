@@ -1,5 +1,6 @@
 import { t, stamp } from "./i18n";
 import { GitHook } from "./webhook";
+import { GitHubConnect } from "./github";
 import { Staging } from "./staging";
 import { CloudflareDns } from "./cloudflare";
 import React, { useEffect, useRef, useState } from "react";
@@ -10,6 +11,7 @@ type Site = { id: number; domain?: string; app?: string; volume?: number; stagin
 type Info = {
   public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; zone?: string; proxied?: boolean; tls: string; expires?: string };
   git: boolean;
+  git_fetch?: boolean;
   staging?: { site: number; domain: string; release: string } | null;
   release: string;
   rollback: boolean;
@@ -56,13 +58,15 @@ export function Operations({
   site,
   close,
   refresh,
+  initialTab = 0,
 }: {
   site: Site;
   close: () => void;
   refresh: () => void;
+  initialTab?: number;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, select] = useState(0),
+  const [tab, select] = useState(initialTab),
     [busy, wait] = useState(false),
     [msg, notify] = useState(""),
     [error, fail] = useState(""),
@@ -138,7 +142,7 @@ export function Operations({
   }
   useEffect(() => {
     dialog.current?.showModal();
-    action(() => list(""));
+    action(initialTab === 0 ? () => list("") : reload);
   }, []);
   async function reload() {
     setInfo(await run("info"));
@@ -397,6 +401,7 @@ export function Operations({
           <>
             <h3>{t("Publikasi Git")}</h3>
             <p>{t("Rilis aktif ·")} {info?.release || t("Bawaan")}</p>
+            <GitHubConnect site={site.id} linked={!!info?.git} onBusy={wait} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
             {!info?.git ? (
               <p>{t("Mirror Git belum dikonfigurasi di WSL.")}</p>
             ) : (
@@ -425,7 +430,8 @@ export function Operations({
                     {t("Kembali ke rilis sebelumnya")}
                   </button>
                 )}
-                <GitHook site={site.id} branch={branch} />
+                {info.git_fetch ? <GitHook site={site.id} branch={branch} /> :
+                  <p>{t("Deploy otomatis belum tersedia untuk mirror ini. Perbarui mirror melalui GitHub sebelum meninjau commit.")}</p>}
               </>
             )}
             <Staging

@@ -18,6 +18,8 @@ import dbmove  # noqa: E402
 tmp = Path(tempfile.mkdtemp())
 agent.dbpath = str(tmp / 'hera.db')
 agent.state = tmp / 'state'
+siteops.BACKUPS = tmp / 'backups'
+siteops.CONFIG = tmp / 'config'
 db = sqlite3.connect(agent.dbpath, isolation_level=None)
 db.executescript((LAB.parent / 'src/schema.sql').read_text())
 db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'cust','customer','-');
@@ -50,6 +52,7 @@ siterestore.recover = lambda *a: None
 agent.bootcheck.settled = lambda: True
 agent.bootcheck.drift = lambda site, prefix: 'volume tidak terpasang' if site['linux_user'] == 'hp_panel_5' else None
 downloads.start = lambda *a: None
+agent.github_bridge.start = lambda *a: None
 def perform(db, job, *a):
     tracked(job['kind'], f"hp_panel_{job['site']}", .4)
     return {'message': 'ok'}

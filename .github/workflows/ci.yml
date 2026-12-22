@@ -47,6 +47,7 @@ jobs:
           python3 -B tests/boot-recovery.py
           python3 -B tests/reboot-checks.py
           python3 -B tests/agent-hooks.py
+          python3 -B tests/github-bridge.py
           python3 -B tests/agent-staging.py
           python3 -B tests/agent-dedicated.py
           python3 -B tests/agent-cloudflare.py

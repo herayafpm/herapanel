@@ -603,6 +603,74 @@
       .content p {
         margin-top: 9px;
       }
+      .directory-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 20px;
+        margin: 8px 0 24px;
+      }
+      .tool-directory { min-width: 0; }
+      .directory-heading { margin: 0 0 14px; }
+      .directory-heading h2 { font-size: 19px; letter-spacing: -.25px; }
+      .directory-heading p { color: var(--muted); margin-top: 4px; font-size: 13px; }
+      .tool-group { margin-bottom: 14px; overflow: hidden; border-radius: 12px; }
+      .tool-group h3 {
+        margin: 0;
+        padding: 14px 19px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: .02em;
+      }
+      .tool-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+        padding: 12px;
+        gap: 5px;
+      }
+      .tool-item {
+        min-height: 92px;
+        padding: 12px 8px;
+        border-radius: 10px;
+        flex-direction: column;
+        gap: 8px;
+        text-align: center;
+        font-size: 12px;
+        line-height: 1.25;
+        font-weight: 600;
+      }
+      .tool-item:hover { background: var(--soft); }
+      .tool-icon {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: var(--light);
+        color: var(--blue);
+      }
+      .tool-item:nth-child(3n + 2) .tool-icon { background: var(--mint); color: var(--green); }
+      .tool-item:nth-child(3n) .tool-icon { background: var(--cream); color: var(--amber); }
+      .account-summary { width: 270px; position: sticky; top: 90px; }
+      .account-summary dl { margin: 14px 0; }
+      .account-summary dl div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+      .account-summary dt { color: var(--muted); }
+      .account-summary dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+      .site-picker > p { margin: 8px 0 16px; color: var(--muted); }
+      .site-picker-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+      .site-picker-list button { justify-content: space-between; text-align: left; padding: 12px; border: 1px solid var(--line); border-radius: 9px; }
+      .site-picker-list small { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; }
+      .github-connect { margin: 16px 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+      .github-connect h3 { margin: 0; }
+      .github-connect p { margin: 8px 0 12px; color: var(--muted); font-size: 13px; }
+      .github-connect .row { flex-wrap: wrap; }
+      .github-connect a { color: var(--blue); font-size: 13px; font-weight: 600; }
+      .github-actions, .github-code { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; }
+      .github-code p { flex-basis: 100%; margin: 0; }
+      .github-code code { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 18px; letter-spacing: .1em; }
+      .github-repo-label { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; font-weight: 600; }
+      .github-repo-label select { width: 100%; max-width: 100%; }
       @media (min-width: 861px) {
         body.slim {
           --nav: 76px;
@@ -672,6 +740,9 @@
         }
       }
       @media (max-width: 690px) {
+        .directory-layout { grid-template-columns: 1fr; }
+        .account-summary { width: auto; position: static; }
+        .tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .account {
           display: block;
         }

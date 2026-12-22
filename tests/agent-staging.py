@@ -254,4 +254,65 @@ marker.write_text(__import__('json').dumps(dict(legacy, domain='evil.test')))
 check(not agent.marker_matches(marker, old), 'a changed domain is still an identity mismatch')
 marker.write_text(__import__('json').dumps({'linux_user': old['linux_user']}))
 check(not agent.marker_matches(marker, old), 'and so is a marker with missing identity keys')
+
+# File operations use the same stable identity as provisioning, not runtime fields.
+from unittest.mock import patch
+volume_marker = siteops.ROOT / (old['linux_user'] + '.json')
+volume_marker.write_text(__import__('json').dumps(agent.siteid.identity(old)))
+with patch.object(Path, 'is_mount', return_value=True):
+    siteops.check_volume(dict(old, staging=True))
+    volume_marker.write_text(__import__('json').dumps(dict(agent.siteid.identity(old), domain='evil.test')))
+    try:
+        siteops.check_volume(old)
+        raise AssertionError('a different site must not pass the volume check')
+    except ValueError:
+        pass
+volume_marker.write_text(__import__('json').dumps(agent.siteid.identity(old)))
+with patch.object(Path, 'is_mount', return_value=False):
+    try:
+        siteops.check_volume(old)
+        raise AssertionError('an unmounted volume must not pass the volume check')
+    except ValueError:
+        pass
+
+# A legacy reused ID must not inherit a removed site's backup or external configuration.
+agent.state.mkdir(exist_ok=True)
+siteops.BACKUPS = tmp / 'backups'
+siteops.CONFIG = tmp / 'config'
+siteops.BACKUPS.mkdir()
+siteops.CONFIG.mkdir()
+agent.check_site_artifacts(old)
+retained = siteops.BACKUPS / old['linux_user']
+retained.mkdir()
+try:
+    agent.check_site_artifacts(old)
+    raise AssertionError('retained backup must block provisioning without a marker')
+except RuntimeError:
+    pass
+retained.rmdir()
+config = siteops.CONFIG / (old['linux_user'] + '.repository')
+config.touch()
+try:
+    agent.check_site_artifacts(old)
+    raise AssertionError('retained repository settings must block provisioning without a marker')
+except RuntimeError:
+    pass
+config.unlink()
+new_marker = agent.state / (old['linux_user'] + '.json')
+new_marker.write_text(__import__('json').dumps(dict(agent.siteid.identity(old), domain='evil.test')))
+try:
+    agent.check_site_artifacts(old)
+    raise AssertionError('a marker for a different domain must block provisioning')
+except RuntimeError:
+    pass
+new_marker.write_text(__import__('json').dumps(agent.siteid.identity(old)))
+retained.mkdir()
+agent.check_site_artifacts(old)
+legacy = siteops.BACKUPS / 'hp_panel_93'
+legacy.mkdir()
+(siteops.CONFIG / 'hp_panel_110.repository').touch()
+(siteops.CONFIG / 'hp_panel_999.unrelated').touch()
+agent.reserve_retained_ids(db)
+reserved = {row[0] for row in db.execute('SELECT id FROM retired_site_ids')}
+check({93, 110}.issubset(reserved) and 999 not in reserved, 'retained legacy IDs are reserved at startup')
 print('agent staging OK')

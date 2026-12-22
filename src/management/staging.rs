@@ -105,12 +105,7 @@ pub async fn configure(
                 if !domain_ok(&name) || name == domain {
                     return Err(INVALID);
                 }
-                db.execute(
-                    "INSERT INTO sites(domain,owner,app,mode) VALUES(?,?,?,?)",
-                    params![name, owner, app, mode],
-                )
-                .map_err(conflict)?;
-                let id = db.last_insert_rowid();
+                let id = insert_site(&db, &name, owner, &app, &mode)?;
                 db.execute(
                     "INSERT INTO deployments(site,cpu,ram,disk,tasks) VALUES(?,?,?,?,?)",
                     params![id, CPU, RAM, DISK, TASKS],
