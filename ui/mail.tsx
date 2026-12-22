@@ -1,7 +1,7 @@
 import { t, stamp } from "./i18n";
 import {cleanupCSV, cleanupSources, emptyCleanup, filterCleanups, type CleanupRecord, auditActions, auditResults, auditCSV, emptyFilters, filterAudit, type NoticeAudit} from "./noticeAudit";
 import {cleanupReasons, previewCSV, type CleanupDetail} from "./noticeAudit";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 
 type Mailbox = { address: string; quota: number; usedKiB: number | null };
 type Alias = { address: string; target: string };
@@ -622,7 +622,6 @@ export function MailSettings({
   request: (body?: object) => Promise<MailReply>;
 }) {
   const [auditVersion,refreshAudit] = useState(0);
-  const dialog = useRef<HTMLDialogElement>(null);
   const [data, setData] = useState<MailData>();
   const [mailbox, editMailbox] = useState<Mailbox>();
   const [alias, editAlias] = useState<Alias>();
@@ -679,7 +678,6 @@ export function MailSettings({
     }
   }
   useEffect(() => {
-    dialog.current?.showModal();
     void perform();
   }, []);
 
@@ -708,14 +706,7 @@ export function MailSettings({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="ops"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) close();
-      }}
-    >
+    <section className="ops workspace-card" aria-label={t("Email internal")}>
       <div className="row between">
         <h2>{t("Email internal")}</h2>
         <button disabled={busy} onClick={close}>{t("Tutup")}</button>
@@ -961,6 +952,6 @@ export function MailSettings({
           ))}
         </fieldset>
       )}
-    </dialog>
+    </section>
   );
 }

@@ -2,16 +2,18 @@
 
 Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran, status situs, serta layanan yang terpasang. Fitur operasi server memerlukan panel Linux dan agen yang disiapkan sesuai [README](../README.md); demo lokal saja belum memasang situs. Gambar dibuat dari API dan data contoh, bukan data server atau akun GitHub sebenarnya.
 
+**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Monitoring](#monitoring) · [Email](#email-internal)
+
 ## Navigasi dan pencarian
 
 ![Direktori alat di dashboard](screenshots/dashboard.png)
 
 1. Masuk ke panel menggunakan akun yang sudah dibuat. Pilih **Ringkasan** untuk melihat direktori alat.
 2. Ketik nama alat atau situs pada kotak pencarian; `Ctrl+K` memindahkan fokus ke pencarian. Alat dikelompokkan menurut fungsi.
-3. Jika alat memerlukan situs dan ada beberapa situs yang siap, pilih situs dalam dialog. Menu untuk akun customer lebih terbatas daripada menu admin.
+3. Jika alat memerlukan situs dan ada beberapa situs yang siap, pilih situs di halaman pemilihan. Menu untuk akun customer lebih terbatas daripada menu admin.
 4. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser.
 
-![Dialog pemilihan situs](screenshots/pilih-situs.png)
+![Halaman pemilihan situs](screenshots/pilih-situs.png)
 
 ## Akun dan paket
 
@@ -21,7 +23,7 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 2. Di **Akun hosting**, buat akun pelanggan atau reseller dan pilih paket. Reseller dapat membuat paket dan pelanggan sesuai alokasi yang dimilikinya.
 3. Gunakan tindakan akun atau paket yang tersedia untuk mengubah pengaturan. Penangguhan akun mencabut sesi akun terkait. Perhatikan dependensi sebelum menghapus akun atau paket.
 
-Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Perincian aturan peran dan alokasi ada pada [alur pengelolaan](../README.md#alur-pengelolaan).
+Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Perincian aturan peran dan alokasi ada pada [alur pengelolaan](REFERENSI.md#alur-pengelolaan).
 
 ## Membuat dan mengelola situs
 
@@ -29,7 +31,7 @@ Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Per
 
 1. Pilih **Tambah situs** atau buka **Situs web**. Isi domain tanpa protokol atau path, pilih pemilik, aplikasi, dan mode yang tersedia.
 2. Menyimpan situs mencatat permintaan di panel. Pada lab Linux, admin memilih **Terapkan di WSL** untuk menjalankan provisioning dan menunggu status siap.
-3. Buka **Kelola** pada situs siap untuk operasi file, Git, backup, volume dan DNS. **Kuota** mengatur sumber daya sesuai batas paket dan host.
+3. Buka **Kelola** pada situs siap untuk operasi file, Git, backup, volume dan DNS. Setiap alat memiliki halaman kerja sendiri, dengan menu situs di samping. **Kuota** mengatur sumber daya sesuai batas paket dan host.
 4. Untuk menghentikan atau menghapus situs, baca terlebih dahulu [prosedur penghapusan](../deploy/PENGHAPUSAN.md), termasuk masa tunggu, pembatalan, dan backup akhir.
 
 ## File Manager
@@ -55,7 +57,7 @@ Fitur ini tidak menulis ke repositori GitHub dan tidak mengaktifkan deploy otoma
 
 ## Staging
 
-1. Di tab **Git**, bagian **Staging**, tentukan domain staging atau gunakan domain bawaan, kemudian pilih **Buat staging**.
+1. Di halaman **Git**, bagian **Staging**, tentukan domain staging atau gunakan domain bawaan, kemudian pilih **Buat staging**.
 2. Simpan kata sandi yang ditampilkan dan tunggu provisioning. Staging memiliki database dan volume sendiri, memakai alokasi akun, dan mulai tanpa salinan data produksi.
 3. Setelah menguji rilis pada staging, admin dapat memilih **Promosikan ke produksi** bila commit memenuhi persyaratan.
 
@@ -63,7 +65,7 @@ Alur lengkap dan batas pengujiannya ada di [panduan staging](../deploy/STAGING.m
 
 ## Backup dan pemulihan
 
-![Tab backup dengan data contoh](screenshots/backup.png)
+![Halaman backup dengan data contoh](screenshots/backup.png)
 
 1. Buka **Backup**, pilih situs, dan buat snapshot atau atur jadwal yang tersedia. Periksa hasilnya pada daftar snapshot.
 2. Pilih snapshot untuk memulihkan satu berkas atau membuat salinan situs terverifikasi. **Pulihkan penuh** mengganti data situs aktif dan meminta konfirmasi kata sandi admin.

@@ -1,5 +1,7 @@
 // English text for the dashboard. Keys are the Indonesian source text; see i18n.ts and tests/i18n.mjs.
 export const en: Record<string, string> = {
+  "Alat situs": "Site tools",
+  "Kembali ke daftar": "Back to list",
   "Repositori tersambung. Tinjau commit sebelum menerbitkan.": "Repository connected. Review the commit before publishing.",
   "Hubungkan GitHub": "Connect GitHub",
   "Deploy otomatis belum tersedia untuk mirror ini. Perbarui mirror melalui GitHub sebelum meninjau commit.": "Automatic deployment is not available for this mirror. Update it through GitHub before reviewing a commit.",

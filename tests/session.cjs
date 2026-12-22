@@ -191,22 +191,22 @@ async function test() {
           p.getByRole("button", { name: text, exact: true }).first().click();
         const save = async () => {
           await button("Simpan");
-          await p.waitForSelector("dialog", {
+          await p.waitForSelector(".editor-page", {
             state: "detached",
             timeout: 5000,
           });
         };
         await button("Tambah paket");
-        await p.fill("dialog input[name=name]", "Browser");
+        await p.fill(".editor-page input[name=name]", "Browser");
         await save();
         await button("Tambah akun");
-        await p.fill("dialog [name=name]", "browseruser");
-        await p.fill("dialog [name=password]", "browser-test-only");
-        await p.selectOption("dialog [name=plan]", { index: 1 });
+        await p.fill(".editor-page [name=name]", "browseruser");
+        await p.fill(".editor-page [name=password]", "browser-test-only");
+        await p.selectOption(".editor-page [name=plan]", { index: 1 });
         await save();
         await button("Tambah situs");
         await p.fill("[name=domain]", "browser.example");
-        await p.selectOption("dialog [name=owner]", { label: "browseruser" });
+        await p.selectOption(".editor-page [name=owner]", { label: "browseruser" });
         await save();
         await p
           .locator("article")
@@ -219,7 +219,7 @@ async function test() {
         await p.waitForSelector("article");
         await button("Hapus new-browser.example");
         await button("Hapus");
-        await p.waitForSelector("dialog", { state: "detached" });
+        await p.waitForSelector(".editor-page", { state: "detached" });
         await button("Akun hosting");
         await p.setViewportSize({ width: 390, height: 844 });
         await screenshot("mobile");

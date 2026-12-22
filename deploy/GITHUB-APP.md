@@ -24,7 +24,7 @@ Ganti kedua nilai dengan milik aplikasi, simpan, kemudian jalankan `sudo systemc
 
 ## Gunakan
 
-1. Masuk sebagai admin dan buka situs yang sudah siap, lalu **Kelola → Git → Hubungkan akun GitHub**.
+1. Masuk sebagai admin dan buka situs yang sudah siap, lalu **Kelola → Git → Hubungkan akun GitHub**. Git ditampilkan sebagai halaman kerja situs.
 2. Buka tautan GitHub yang ditampilkan dan masukkan kode dari panel. Kembali ke panel setelah menyetujui akses.
 3. Pilih akses repositori pada GitHub bila belum terpasang, kemudian **Muat repositori**, pilih repositori, dan hubungkan. Panel membuat mirror lokal. Jika situs sudah memiliki mirror dengan origin berbeda, panel menolak menggantinya.
 4. Tinjau commit dan terbitkan lewat kontrol Git panel. Untuk mengambil perubahan berikutnya, hubungkan kembali jika sesi berakhir, lalu pilih **Perbarui mirror**.

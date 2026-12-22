@@ -65,7 +65,6 @@ export function Operations({
   refresh: () => void;
   initialTab?: number;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [tab, select] = useState(initialTab),
     [busy, wait] = useState(false),
     [msg, notify] = useState(""),
@@ -141,7 +140,6 @@ export function Operations({
     if (!busy && discard()) close();
   }
   useEffect(() => {
-    dialog.current?.showModal();
     action(initialTab === 0 ? () => list("") : reload);
   }, []);
   async function reload() {
@@ -172,26 +170,20 @@ export function Operations({
     });
   }
   return (
-    <dialog
-      ref={dialog}
-      className="ops"
-      onCancel={(e) => {
-        e.preventDefault();
-        exit();
-      }}
-    >
+    <section className="ops workspace-card" aria-label={site.domain}>
       <div className="ophead">
         <h2>{site.domain}</h2>
         <button disabled={busy} onClick={exit}>
-          {t("Tutup")}
+          {t("Kembali ke daftar")}
         </button>
       </div>
-      <div className="optabs">
+      <div className="site-layout">
+      <nav className="site-tools" aria-label={t("Alat situs")}>
         {tabs.map((name, i) => (
           <button
             key={name}
             disabled={busy}
-            aria-pressed={tab === i}
+            aria-current={tab === i ? "page" : undefined}
             onClick={() => {
               if (i === tab || !discard()) return;
               reset();
@@ -202,7 +194,9 @@ export function Operations({
             {t(name)}
           </button>
         ))}
-      </div>
+      </nav>
+      <div className="site-content">
+      <h1 className="tool-title">{t(tabs[tab])}</h1>
       {busy && <p role="status">{t("Memproses di WSL…")}</p>}
       {error && <p role="alert">{t(error)}</p>}
       {msg && <p role="status">{t(msg)}</p>}
@@ -638,6 +632,8 @@ export function Operations({
           </>
         )}
       </fieldset>
-    </dialog>
+      </div>
+      </div>
+    </section>
   );
 }

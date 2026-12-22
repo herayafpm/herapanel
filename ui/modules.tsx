@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { t, stamp } from "./i18n";
 
 type Info = {
@@ -46,7 +46,6 @@ function why(reason: string) {
 
 /** Admin-only. Plans module changes; applying them is a command the admin runs on the server. */
 export function Modules({ close }: { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<View>();
   const [profile, setProfile] = useState("");
   const [server, setServer] = useState("");
@@ -55,9 +54,6 @@ export function Modules({ close }: { close: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
   useEffect(() => {
     const load = () => call({ action: "get" }).then((v) => { setView(v); setError(""); }, (e: Error) => setError(e.message));
     void load();
@@ -87,7 +83,7 @@ export function Modules({ close }: { close: () => void }) {
   const groups = [...new Set(view?.modules.map((m) => m.group))];
   const plan = view?.plan?.state === "done" ? view.plan.result : undefined;
   return (
-    <dialog ref={dialog} className="ops" onCancel={(event) => { event.preventDefault(); close(); }}>
+    <section className="ops workspace-card" aria-label={t("Module Manager")}>
       <div className="row between">
         <h2>{t("Module Manager")}</h2>
         <button onClick={close}>{t("Tutup")}</button>
@@ -185,6 +181,6 @@ export function Modules({ close }: { close: () => void }) {
           )}
         </>
       )}
-    </dialog>
+    </section>
   );
 }

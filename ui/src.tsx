@@ -412,6 +412,14 @@ function Dashboard({
       </section>
     );
   };
+  const workspace = (content: React.ReactNode) => <main className="workspace"><div className="workspace-brand"><Logo /></div>{content}</main>;
+  if (dbAccount) return workspace(<DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />);
+  if (tools) return workspace(<Operations site={tools} initialTab={toolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);
+  if (pickTab !== null) return workspace(<SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />);
+  if (modulesOpen) return workspace(<Modules close={() => showModules(false)} />);
+  if (monitoring) return workspace(<Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />);
+  if (mail && me.mail) return workspace(<MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />);
+  if (edit) return workspace(<Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />);
   return (
     <div className={customer ? "customer" : ""}>
       <button
@@ -642,37 +650,18 @@ function Dashboard({
           </p>
         </div>
       </main>
-      {dbAccount && <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />}
-      {tools && <Operations site={tools} initialTab={toolTab} close={()=>{manageSite(null);setToolTab(0);request("me")}} refresh={()=>request("me")}/>}
-      {pickTab !== null && <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />}
-      {modulesOpen && <Modules close={() => showModules(false)} />}
-      {monitoring && <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />}
-      {mail && me.mail && <MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />}
-      {edit && (
-        <Editor
-          key={edit.kind}
-          edit={edit}
-          me={me}
-          busy={busy}
-          error={error}
-          close={() => form(null)}
-          submit={(data) => request("manage", data)}
-        />
-      )}
     </div>
   );
 }
 function SitePicker({ sites, close, choose }: { sites: Item[]; close: () => void; choose: (site: Item) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
   return (
-    <dialog ref={dialog} className="site-picker" onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="site-picker-title">
+    <section className="site-picker workspace-card" aria-labelledby="site-picker-title">
       <div className="row between"><h2 id="site-picker-title">{t("Pilih situs")}</h2><button className="icon" onClick={close} aria-label={t("Tutup")}><Icon name="x" /></button></div>
       <p>{t("Pilih situs yang ingin dikelola.")}</p>
       <div className="site-picker-list">
         {sites.map((site) => <button key={site.id} onClick={() => choose(site)}><span><b>{site.domain}</b><small>{site.app} · {site.mode}</small></span><Icon name="chev" /></button>)}
       </div>
-    </dialog>
+    </section>
   );
 }
 function Editor({
@@ -690,10 +679,6 @@ function Editor({
   close: () => void;
   submit: (data: object) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
   const { kind, item: x, remove } = edit;
   const plans = me.plans.filter((p) => p.manager === (x?.manager ?? me.id));
   const owners = me.accounts.filter(
@@ -745,13 +730,7 @@ function Editor({
   }
   const active = owners.find((a) => a.id === owner);
   return (
-    <dialog
-      ref={dialog}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
-    >
+    <section className="workspace-card editor-page">
       <form onSubmit={send}>
         <h2>
           {edit.deploy ? t("Terapkan") : remove ? t("Hapus") : x ? t("Edit") : t("Tambah")} {t(titles[kind])}
@@ -933,7 +912,7 @@ function Editor({
           )}
         </div>
       </form>
-    </dialog>
+    </section>
   );
 }
 createRoot(document.querySelector("#root")!).render(<App />);

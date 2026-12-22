@@ -1,6 +1,8 @@
 # HeraPanel
 
-HeraPanel adalah pilot panel hosting untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen Linux terpisah menjalankan operasi server yang diizinkan.
+HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen Linux terpisah menjalankan operasi server yang diizinkan.
+
+**[Panduan pengguna](docs/PANDUAN.md)** · **[Kontribusi](CONTRIBUTING.md)** · **[Keamanan](SECURITY.md)** · **[Lisensi Apache 2.0](LICENSE)**
 
 > **Status:** proyek ini masih dalam tahap pilot. Jangan membuka panel ke internet atau menggunakannya untuk pelanggan produksi sebelum pengujian dan audit yang tercantum dalam [hasil pilot](deploy/PILOT.md) dan [persiapan server uji](deploy/SERVER-UJI.md) selesai. GitHub App dan Cloudflare nyata belum diuji.
 
@@ -8,11 +10,22 @@ HeraPanel adalah pilot panel hosting untuk mengelola situs, akun, paket, dan lay
 
 *Screenshot memakai akun dan data contoh dengan API tiruan; angka dan status bukan keadaan server nyata.*
 
+### Yang dapat dicoba
+
+- Membuat akun, paket dan situs, serta meninjau status dan alokasi.
+- Mengelola file situs, rilis Git, backup, volume, dan DNS melalui halaman alat terpisah pada instalasi Linux yang sesuai.
+- Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
+- Meninjau monitoring, rencana modul, dan email internal ketika layanan terkait tersedia.
+
+### Untuk kontributor
+
+Perubahan dokumentasi, perbaikan bug dan pengujian diterima. Mulai dari [CONTRIBUTING.md](CONTRIBUTING.md) untuk persiapan, pemeriksaan dan cara mengirim perubahan. Laporkan kerentanan mengikuti [SECURITY.md](SECURITY.md). Kode HeraPanel dilisensikan dengan [Apache License 2.0](LICENSE); dependensi dan aset pihak ketiga tetap mengikuti lisensi masing-masing.
+
 ## Mulai di sini
 
 1. Baca [panduan setiap fitur](docs/PANDUAN.md) untuk mengenal menu dan alur penggunaan.
 2. Untuk mencoba dashboard lokal, ikuti [Menjalankan panel lokal](#menjalankan-panel-lokal). Dashboard demo tidak otomatis memasang layanan hosting.
-3. Untuk lab Linux, baca [Dashboard WSL](#tahap-2--dashboard-wsl), persyaratannya, dan [operasi situs](deploy/OPERASI.md) sebelum memasang agen.
+3. Untuk lab Linux, baca [Dashboard WSL](docs/REFERENSI.md#tahap-2--dashboard-wsl), persyaratannya, dan [operasi situs](deploy/OPERASI.md) sebelum memasang agen.
 4. Untuk fitur GitHub, daftarkan aplikasi dan atur akses baca sesuai [panduan GitHub App](deploy/GITHUB-APP.md). Pengujian layanan GitHub sebenarnya masih diperlukan.
 
 | Fitur | Panduan |
@@ -24,249 +37,28 @@ HeraPanel adalah pilot panel hosting untuk mengelola situs, akun, paket, dan lay
 | Layanan server | [Monitoring](deploy/MONITORING.md) · [Module Manager](deploy/MODULES.md) · [Email](deploy/EMAIL-INTERNAL.md) |
 | Pengoperasian dan pengujian | [Pilot](deploy/PILOT.md) · [Reboot](deploy/REBOOT.md) · [Penghapusan](deploy/PENGHAPUSAN.md) · [Audit](deploy/AUDIT-SCOPE.md) |
 
-[Hasil pengujian enam tahap dan batas pilot](./deploy/PILOT.md) · [Operasi situs dan konfigurasi DNS](./deploy/OPERASI.md)
-
-[Rancangan](./RANCANGAN.md) · [Demo dashboard](./dashboard.html) · [Contoh dua akun dan tiga situs](./examples/sites.json)
-
-[Pengaturan koneksi GitHub App](./deploy/GITHUB-APP.md) menjelaskan pendaftaran aplikasi dan pemilihan repositori dari panel. Integrasi GitHub asli masih perlu diuji.
-
-[Pilot email internal Tahap 3](./deploy/EMAIL-INTERNAL.md) mencakup Postfix, Dovecot, Roundcube, pengelolaan per pelanggan, indikator kuota, serta backup manual, jadwal harian, retensi per pelanggan, backup offsite S3-compatible, uji koneksi, riwayat, batas dan jeda retry, kontrol retry manual, email batas retry dan pemulihan dengan penerima per domain serta email uji, peringatan kegagalan dan restore mailbox dari dashboard.
-
-CLI menyediakan pemeriksaan awal host dan simulasi isolasi. Dashboard React memakai API Axum dan SQLite untuk mengelola akun, paket dan situs. Di WSL, agen provisioning terpisah menerapkan permintaan admin pada layanan Linux lokal.
-
-## Tahap 2 • Dashboard WSL
-
-Buka [HeraPanel](http://127.0.0.1:8787) di Windows saat Ubuntu 24.04 WSL aktif. Hindari menjalankan server Windows di port yang sama. Akun demo WSL terpisah dari data Windows. Ambil hanya baris admin di terminal pribadi.
-
-```powershell
-wsl -d Ubuntu-24.04 -u root -- grep "^admin " /root/hera-panel-login
-```
-
-Di **Situs web**, buat situs di bawah pelanggan aktif dan pilih aplikasi serta mode. Admin memilih **Terapkan di WSL** untuk membuat layanan nyata. Tombol **Kuota** mengubah CPU, RAM dan jumlah tugas atau mencoba ulang pekerjaan gagal. Agen memproses beberapa situs sekaligus: maksimal empat pekerjaan, satu per situs, dengan batas dua instalasi awal, dua backup atau restore berat, dan satu restore penuh pada saat yang sama. Pekerjaan lain untuk situs yang sedang sibuk menunggu gilirannya. **Berjalan** adalah hasil pemeriksaan saat penerapan terakhir. Panel memuat ulang data setiap empat detik. Pemeriksaan kesehatan kontinu belum tersedia.
-
-- `hera-panel.service` berjalan sebagai pengguna hera-panel dengan SQLite di `/var/lib/hera-panel/data/hera.db`. Opsi `HERA_PROVISION=1` mengaktifkan aksi admin Deploy. `hera-agent.service` berjalan sebagai root dari salinan kode tepercaya di `/opt/hera/lab`. Jangan membuka akses panel atau situs ini ke internet.
-- Nginx `hera-sites.service` menggunakan HTTP 127.0.0.1:18788 dan HTTPS 127.0.0.1:18443 untuk situs bersertifikat. Gunakan Host sesuai nama domain. Port 18787 tetap untuk benchmark. Tiga situs demo yang sudah diterapkan bisa diuji dari PowerShell.
-
-```powershell
-curl.exe -H "Host: aksara.example:18788" http://127.0.0.1:18788/
-curl.exe -H "Host: toko.aksara.example:18788" http://127.0.0.1:18788/
-curl.exe -H "Host: selaras.example:18788" http://127.0.0.1:18788/
-```
-
-- Satu UID, database, soket PHP dan volume ext4 khusus per situs. CPU 100% setara satu inti. Batas 10–200%, RAM 256–2.048 MiB, tugas 32–512. Anggaran alokasi RAM panel 4.096 MiB di luar layanan lab lain. Volume 1–10 GiB dapat diperbesar, dihitung terhadap disk paket. Angka disk paket diperlakukan sebagai GiB. Berkas image bersifat sparse tanpa reservasi fisik. Metadata ext4 mengurangi ruang efektif. Data MariaDB, image container dan log host berada di luar volume.
-- Penangguhan mengeluarkan rute dan menghentikan runtime. Pengaktifan ulang memakai data yang sama. Domain, aplikasi dan mode terkunci setelah permintaan pertama. Penghapusan situs terkelola ditolak untuk menjaga data. Jika instalasi awal berhenti di tengah penyalinan, periksa volume sebelum pemulihan manual.
-- Ini pilot HTTP untuk halaman utama aplikasi. PHP menggunakan halaman diagnostik. WordPress dan Laravel memakai paket lab. Buka [panduan Kelola](deploy/OPERASI.md) untuk unduhan File Manager, Git, backup dan restore penuh, volume, DNS dan HTTPS. Penghapusan permanen dan pemulihan otomatis instalasi parsial belum tersedia.
-- Prasyarat instalasi ulang adalah lab Ubuntu di bawah ini, layanan MariaDB dan frontend lab, dukungan loop ext4, rilis tepercaya WordPress dan Laravel dengan vendor di `/opt/hera/releases/wordpress` dan `/opt/hera/releases/laravel`. Bangun UI dan binary Linux dahulu. Jalankan `sudo bash deploy/install-wsl.sh target/debug/hera` saat tidak ada pekerjaan aktif. Installer memulai ulang dashboard dan agen. Unit systemd diaktifkan saat distro mulai.
-- Periksa `sudo journalctl -u hera-agent -n 50` untuk kegagalan. Jalankan `sudo python3 -B tests/wsl-panel.py` untuk memeriksa tiga situs demo aktif. Jangan jalankan benchmark bersama provisioning jika ingin mengukur penggunaan RAM lab secara terpisah.
-
 ## Menjalankan panel lokal
 
-Bangun dahulu dengan `cargo build --locked` (lihat [Menjalankan dari source](#menjalankan-dari-source)). Perintah berikut berlaku di Linux dan macOS.
+Untuk mencoba dashboard dengan data demo pada mesin pengembangan:
 
 ```sh
+npm --prefix ui ci
+npm --prefix ui run build
+cargo build --locked
 ./target/debug/hera init-demo
 ./target/debug/hera serve
 ```
 
-Di Windows gunakan jalur `.\target\debug\hera.exe`.
-
-```powershell
-.\target\debug\hera.exe init-demo
-.\target\debug\hera.exe serve
-```
-
-Jalankan `init-demo` sekali dan simpan sandi acak yang dicetak di terminal pribadi. Untuk sesi berikutnya cukup jalankan `serve`. Buka [panel lokal](http://127.0.0.1:8787) dengan akun admin, studio (reseller), aksara, selaras atau bumi (pelanggan). Hentikan server dengan Ctrl+C. Gunakan direktori kerja yang sama agar database tetap berada di `data/hera.db`.
-
-Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya untuk pengembangan. Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasikan lewat proxy. Sesi berumur satu jam dan diperpanjang setiap ada aksi yang berhasil (polling tidak menghitung). Login dibatasi 8 kegagalan per menit untuk setiap nama akun. Saat startup, akun demo versi sebelumnya otomatis mendapat paket awal. Situs awal adalah data contoh. Perubahan formulir disimpan permanen di SQLite. Prototipe lengkap di dashboard.html tetap terpisah.
-
-### Pengaturan lewat variabel lingkungan
-
-| Variabel | Bawaan | Fungsi |
-| --- | --- | --- |
-| `HERA_BIND` | `127.0.0.1:8787` | Alamat dan port yang didengarkan panel. |
-| `HERA_DATA` | `data` (relatif terhadap folder kerja) | Folder database `hera.db`. Gunakan jalur absolut agar tidak bergantung pada folder tempat panel dijalankan. |
-| `HERA_HOSTS` | kosong | Nama Host tambahan yang diterima, dipisah koma. Bawaan hanya alamat bind dan `localhost:<port>`. |
-| `HERA_METRICS` | `<HERA_DATA>/metrics.db` | Database yang ditulis pengumpul monitoring. Panel hanya membacanya. |
-| `HERA_WEBMAIL` | `https://127.0.0.1:19443/` | Alamat webmail pada dialog Email internal. Harus `http://` atau `https://`. |
-| `HERA_DB_BUDGET` | `1024` | Total RAM (MiB) yang boleh dipesan semua instance MariaDB khusus akun. |
-| `HERA_ALLOW_REMOTE` | kosong | Setel `1` agar `HERA_BIND` boleh bukan loopback. Panel hanya melayani HTTP, jadi pasang di belakang gerbang HTTPS dan jangan buka ke internet. |
-| `HERA_HTTPS` | kosong | Setel `1` bila panel dijangkau lewat gerbang TLS di loopback ([deploy/HTTPS.md](deploy/HTTPS.md)). Cookie diberi `Secure` hanya untuk permintaan yang benar-benar lewat gerbang. Tidak boleh dikombinasikan dengan bind non-loopback. |
-| `HERA_HSTS_SECONDS` | `0` | Umur HSTS (0 sampai 63072000), hanya dikirim lewat gerbang. Bawaan mati karena CA pilot plus HSTS dapat mengunci peramban. |
-
-Tanpa variabel ini perilaku sama seperti sebelumnya. Alamat bind yang salah atau bukan loopback tanpa `HERA_ALLOW_REMOTE=1` menghentikan panel sebelum database dibuka. Agen WSL membaca `HERA_DATA` yang sama untuk menemukan database. Skrip uji Python dan Node membaca `HERA_BIND` yang sama (bawaan 8787), jadi jalankan dengan variabel itu bila port lain dipakai. Uji pengaturan dengan `node tests/config.cjs` dan mode HTTPS dengan `node tests/https.cjs`.
-
-
-## Deploy otomatis dari GitHub
-
-Admin dapat mengaktifkan per situs agar push ke cabang terpilih menerbitkan commit terbarunya, dengan pemulihan ke rilis sebelumnya bila situs gagal diperiksa. Tanda tangan HMAC, filter repositori dan cabang, serta batas laju diuraikan di [deploy/WEBHOOK.md](deploy/WEBHOOK.md). Hanya GitHub yang didukung dan belum dicoba dengan GitHub atau mirror Git asli. Admin juga dapat membuat satu situs staging per situs produksi dan mempromosikan commit-nya ke produksi ([deploy/STAGING.md](deploy/STAGING.md)); belum dicoba di lab WSL. Admin dapat menghubungkan situs ke zona Cloudflare dan mengelola record DNS dari panel ([deploy/CLOUDFLARE.md](deploy/CLOUDFLARE.md)); belum dicoba dengan Cloudflare nyata. Admin juga dapat memberi satu akun instance MariaDB sendiri dengan batas RAM dan pemindahan terverifikasi ([deploy/DEDICATED-DB.md](deploy/DEDICATED-DB.md)); belum dicoba di lab WSL.
-
-## Tema dan bahasa
-
-Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (mengikuti sistem), Terang atau Gelap, serta bahasa Indonesia atau English. Pilihan disimpan di peramban ini (`localStorage`), bukan di akun.
-
-- Teks sumber memakai bahasa Indonesia dan sekaligus menjadi kunci terjemahan: `t("Simpan")` di `ui/*.tsx`, kamus Inggris di `ui/en.ts`. Teks baru harus dibungkus `t()` dan diberi entri di `ui/en.ts`, kalau tidak `node tests/i18n.mjs` gagal (CI memeriksa teks mentah, entri yang hilang atau tak terpakai, dan placeholder `{nama}`).
-- Pesan galat dari API yang ada di `src/*.rs` ikut diterjemahkan. Pesan dinamis dari agen Python dan broker email tampil apa adanya (Indonesia) bila tidak ada di kamus.
-- Ekspor CSV tetap berbahasa Indonesia agar berkas dari pengguna berbeda sebanding.
-- Teks yang hanya tampil di dialog yang butuh lab (File Manager, backup, email internal) diperiksa oleh pemindai statis, belum dilihat satu per satu di peramban.
-
-## Module Manager
-
-Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan sehat, lalu menyusun rencana perubahan dari profil Minimal, Web Hosting atau Full Hosting. Dashboard hanya merencanakan: ia menunjukkan dependensi, konflik, paket dan perintah `sudo python3 /opt/hera/lab/modules.py apply …` yang dijalankan admin di server. Katalog ada di `lab/modules.json`. Cakupan dan hal yang belum teruji ada di [deploy/MODULES.md](deploy/MODULES.md). Web server dipilih saat instalasi baru: Nginx (bawaan) atau OpenLiteSpeed eksperimental ([deploy/OPENLITESPEED.md](deploy/OPENLITESPEED.md)). Uji tanpa server: `python3 -B tests/modules.py` dan `node tests/modules.cjs`.
-
-## Monitoring
-
-Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
-
-## Setelah reboot WSL
-
-Setelah boot agen menunggu systemd tenang, lalu mengantrekan ulang situs `ready` yang volume, unit, atau soketnya tidak kembali. Cara membuktikannya di lab dengan `tests/wsl-reboot.py` ada di [deploy/REBOOT.md](deploy/REBOOT.md).
-
-## Menghapus situs
-
-Situs yang sudah dipasang dihentikan dulu dan datanya dihapus permanen setelah 7 hari, dengan backup akhir. Selama menunggu, penghapusan bisa dibatalkan. Instalasi yang gagal diulang otomatis tiga kali. Rincian, hal yang tidak ikut dihapus, dan bagian yang belum diuji di lab ada di [deploy/PENGHAPUSAN.md](deploy/PENGHAPUSAN.md).
-
-## Alur pengelolaan
-
-1. Admin membuat paket berisi jumlah slot situs dan alokasi disk dalam GB. Gunakan paket itu saat membuat akun pelanggan langsung atau reseller.
-2. Reseller membuat paket sendiri dan akun pelanggan. Total slot dan disk yang dialokasikan ke pelanggan, termasuk yang ditangguhkan, tidak boleh melebihi paket induk. Alokasi disk belum mengukur isi disk aktual.
-3. Admin, reseller atau pelanggan membuat situs pada akun pelanggan yang diizinkan. Gunakan nama domain tanpa protokol atau jalur. Hanya admin dapat memilih Native. Pembuatan catatan terpisah dari tindakan penerapan admin WSL.
-4. Penangguhan akun mencabut sesi akun serta pelanggan turunannya. Situs yang belum diterapkan hanya berubah status di panel. Hapus situs sebelum menghapus akun dan pindahkan pelanggan dari paket sebelum menghapus paket. Hapus paket milik reseller sebelum menghapus reseller.
-
-API menerima sesi melalui cookie. GET `/api/me` mengirim ringkasan sesuai peran. POST `/api/manage` memakai JSON dengan field `action` dan header `X-Hera: 1`. Lihat [contoh uji API](tests/session.cjs) untuk operasi Plan, Account, Site, Pause, Suspend dan Delete. Setiap mutasi memeriksa ulang sesi, izin dan kuota dalam transaksi.
-
-Untuk memperbarui bundle setelah mengubah React, jalankan `npm --prefix ui ci` lalu `npm --prefix ui run build` sebelum membangun Rust. Bundle yang sudah dibuat disertakan di binary. Uji integrasi dengan `node tests/session.cjs` setelah build saat port 8787 kosong. Uji batas login dan perpanjangan sesi dengan `node tests/login-limits.cjs`. Setel TEST_BROWSER=1 bila Playwright dan Chrome tersedia.
-
-## Menjalankan dari source
-
-Gunakan Rust stable dan Cargo dari direktori proyek. Linux dan macOS memakai SQLite bundled dan memerlukan compiler C. Tidak ada langkah tambahan. Urutan yang sama dijalankan CI di [workflow](.github/workflows/ci.yml): format, clippy, test, typecheck UI, build UI lalu uji integrasi.
-
-```sh
-cargo test --locked
-cargo run --locked -- plan examples/sites.json
-cargo run --locked -- doctor
-```
-
-### Build Windows GNU dengan toolchain lokal (opsional)
-
-Target `x86_64-pc-windows-gnu` memakai `winsqlite3.dll` bawaan Windows, bukan SQLite bundled. Linker membutuhkan import library `.tools/libsqlite3.a` di root proyek, misalnya hasil `gendef` dan `dlltool` dari MinGW. Berkas itu dan toolchain portabel di `.tools/` tidak disertakan dalam source (folder itu ada di `.gitignore`). Bila berkasnya tidak ada, `build.rs` menghentikan build dengan pesan yang menjelaskan hal ini. Toolchain portabel dan npm lokal dapat diarahkan lewat sesi PowerShell.
-
-```powershell
-$env:CARGO_HOME = "$PWD\.tools\cargo"
-$env:RUSTUP_HOME = "$PWD\.tools\rustup"
-$env:Path = "$PWD\.tools\mingw64\bin;$env:CARGO_HOME\bin;$env:Path"
-cargo test --locked
-node .tools/package/bin/npm-cli.js --prefix ui run build
-.\target\debug\hera.exe plan .\examples\sites.json
-```
-
-## Aturan simulasi
-
-- Masukan merupakan konfigurasi operator tepercaya. ID akun dan situs memakai 1–12 huruf kecil ASCII atau angka. ID situs harus unik di dalam akun.
-- Akses `internal` mengizinkan mode `native` atau `container`. Akses `managed` memerlukan Container. Akses `public` ditolak selama pilot.
-- CPU 100% setara satu inti. Jumlah alokasi CPU dan RAM situs tidak boleh melebihi anggaran akun. RAM server harus mencakup reservasi sistem dan seluruh anggaran akun. Nilai 128 tugas per situs adalah usulan awal.
-- Rencana yang valid menghasilkan JSON dengan `dry_run`. Kesalahan membatalkan seluruh keluaran dan mengembalikan kode 1. Nilai contoh 4096 MiB menyisakan 512 MiB di luar reservasi dan alokasi akun.
-
-## Matriks isolasi tahap 1
-
-Jalankan `cargo run --locked -- matrix examples/lab.json`. Contoh ini menempatkan WordPress A di Container dan Laravel di Native pada akun aksara. WordPress B berada di Native pada akun selaras. Nama situs mewakili beban uji tanpa memasang aplikasi.
-
-Masukan memakai format `plan` dan harus memuat kedua mode. Semua situs wajib berakses `internal` karena setiap situs akan disimulasikan di Native. Keluaran JSON memuat tiga rencana terpisah. `hybrid` mengikuti masukan, sedangkan `native` dan `container` hanya mengganti backend. Kuota, identitas dan jalur tetap sama untuk perbandingan. Jalankan skenario secara bergantian saat lab tersedia.
-
-Perintah ini hanya menghasilkan rencana. Pengukuran latensi dan verifikasi isolasi di Linux masih perlu dilakukan.
-
-## Lab isolasi nyata di Ubuntu 24.04
-
-Gunakan distro WSL khusus lab dengan systemd dan cgroup v2. Jalankan dari root proyek yang tepercaya. Skrip bekerja sebagai root dan khusus untuk contoh bawaan. Gunakan nama akun dan jalur baru tanpa data sebelumnya. Skrip mengelola akun Linux `hp_aksara_wpa`, `hp_aksara_laravel`, `hp_selaras_wpb`, home di `/var/lib/hera-lab/homes`, serta kepemilikan dan mode 0700 volume di `/srv/hera/sites/<akun Linux>`.
-
-```sh
-sudo apt-get install podman uidmap slirp4netns fuse-overlayfs nginx php8.3-fpm php8.3-opcache tzdata mariadb-server-core mariadb-client-core php8.3-mysql php8.3-xml php8.3-mbstring php8.3-curl composer unzip
-cargo build --locked
-sudo python3 -B lab/isolation.py target/debug/hera hybrid
-sudo python3 -B lab/isolation.py target/debug/hera hybrid --verify
-```
-
-Ganti `hybrid` dengan `native` atau `container` untuk skenario lain. Tanpa `--verify`, skrip menghentikan skenario sebelumnya, mempertahankan volume, memasang unit baru dan memeriksa proses. Jika gagal di tengah jalan, periksa log dan jalankan ulang. Tidak ada rollback otomatis. Unit aktif diatur untuk startup melalui systemd. WSL dapat menghentikan distro saat tidak digunakan.
-
-- Native memakai unit sistem `hera-<akun Linux>.service` dengan root filesystem minimal, volume sendiri di `/data`, dan jaringan privat.
-- Container memakai Quadlet di `/etc/containers/systemd/users/<UID>`, image PHP-FPM lokal berdasarkan ID, jaringan none, serta UID non-root. Skrip mengaktifkan linger dan batas `user-<UID>.slice` untuk akun Container. Pengaturan akun ini tetap ada setelah beralih ke Native.
-- Nginx lab berjalan sebagai `hera-nginx` pada `127.0.0.1:18787`. Instans ini memakai konfigurasi sendiri di `/var/lib/hera-lab/nginx.conf`. Hentikan dengan `sudo systemctl disable --now hera-nginx`. Lab tidak memerlukan pool PHP bawaan.
-- Uji dengan `curl -H 'Host: wpa.hera.test:18787' http://127.0.0.1:18787/`. Host lainnya adalah `laravel.hera.test` dan `wpb.hera.test`. Sebelum aplikasi dipasang, rute `/` menjalankan pemeriksaan. Setelah pemasangan, pemeriksaan pindah ke `/__hera` dan halaman aplikasi tersedia di `/`.
-- PHP-FPM berjalan tanpa php.ini dengan maksimal tiga worker per situs. Setiap soket berada di direktori 0710 khusus situs dan grup frontend. Skrip PHP menulis file uji `own` dan memeriksa jalur host. Verifikasi memeriksa HTTP, penolakan rute lain, UID, seccomp, namespace jaringan, kuota dan izin antarvolume serta soket. Jalankan ulang penerapan setelah paket PHP atau pustaka diperbarui untuk menyalin dependensi terbaru.
-- Untuk menghentikan Native gunakan `sudo systemctl disable --now hera-<akun Linux>.service`. Untuk Container hentikan unit yang sama melalui systemd pengguna dan pindahkan berkas Quadlet lab keluar dari direktori generator sebelum memuat ulang. Akun, image, konfigurasi dan data tetap ada.
-
-### WordPress dan Laravel di lab
-
-Instalasi awal ini khusus untuk lab dengan volume baru tanpa direktori `www`. Jalankan penerapan hybrid di atas terlebih dahulu untuk membuat akun, volume dan database. Di WSL yang sudah terpasang, cukup jalankan verifikasi berikut dari direktori proyek.
-
-```sh
-sudo python3 -B lab/isolation.py /var/cache/hera-build/debug/hera hybrid --verify
-curl --resolve wpa.hera.test:18787:127.0.0.1 http://wpa.hera.test:18787/
-curl --resolve wpb.hera.test:18787:127.0.0.1 http://wpb.hera.test:18787/
-curl --resolve laravel.hera.test:18787:127.0.0.1 http://laravel.hera.test:18787/
-```
-
-Untuk mereproduksi di lab kosong setelah penerapan awal, siapkan rilis resmi WordPress 7.2 dan proyek Laravel 12. Periksa integritas arsip sebelum mengekstrak. Dependensi Composer dapat berubah pada instalasi baru.
-
-```sh
-sudo install -d /var/cache/hera-apps
-sudo tar -xzf wordpress-7.2.tar.gz -C /var/cache/hera-apps
-sudo install -d -o hp_aksara_laravel /var/cache/hera-apps/build
-sudo -Hu hp_aksara_laravel /usr/bin/composer create-project laravel/laravel /var/cache/hera-apps/build/laravel '^12.0' --no-dev --no-scripts --no-plugins --prefer-dist --no-interaction
-sudo python3 -B lab/apps.py hp_aksara_wpa hp_selaras_wpb hp_aksara_laravel
-sudo python3 -B lab/isolation.py target/debug/hera hybrid
-```
-
-Skrip memasang aplikasi di volume masing-masing, memberikan izin perubahan skema sementara dan mencabutnya setelah instalasi. Laravel memakai sesi MariaDB dan memeriksa tabel users sebelum merender halaman welcome. WordPress memakai akun lab dengan kata sandi acak yang tidak disimpan dalam bentuk terbaca. Cron, pembaruan WordPress dan permintaan HTTP eksternal WordPress dimatikan. Nginx hanya membuka halaman utama, aset statis tertentu dari rilis WordPress dan pemeriksaan lab. Halaman admin, login, rute aplikasi tambahan dan unggahan tidak tersedia. Jangan hapus direktori rilis WordPress selama dipakai untuk aset statis.
-
-### MariaDB bersama di lab
-
-Penerapan lab juga mengaktifkan `hera-db.service`. Data berada di `/var/lib/hera-lab-db`. MariaDB hanya memakai soket Unix `/run/hera-db/mariadb.sock`, terlihat sebagai `/run/db/mariadb.sock` dalam sandbox. PHP memakai mysqli dan mysqlnd. Autentikasi `unix_socket` memetakan UID host ke pengguna database bernama sama. Setiap proses dengan UID tersebut memiliki izin yang sama. Pertahankan pemetaan keep-id pada Podman.
-
-Setiap situs mendapat empat koneksi dan hak SELECT, INSERT, UPDATE serta DELETE hanya pada database sendiri. Penerapan ulang menyetel kembali hak ketiga pengguna lab. Gunakan `--verify` untuk menghindari perubahan konfigurasi. Setiap GET ke rute uji memperbarui satu baris sintetis di tabel `lab_check`, membaca ulang penanda, lalu memeriksa penolakan SELECT dan UPDATE tanpa perubahan baris pada dua database lain. Nilai `denied: 4` menunjukkan keempat operasi ditolak. Jika MariaDB berhenti, ketiga situs terdampak.
-
-Untuk memeriksa status gunakan `sudo systemctl status hera-db`. Untuk administrasi lokal gunakan `sudo mariadb --no-defaults --socket=/run/hera-db/mariadb.sock`. Jangan gunakan instans lab ini untuk data produksi.
-
-## Pemeriksaan host
-
-`doctor` memeriksa Ubuntu 24.04 x86-64, systemd, pengendali cgroups v2 dan AppArmor. Status berkas Podman hanya informasi. Kode keluar 1 di Windows memang diharapkan. Pemeriksaan ini belum memvalidasi delegasi cgroup, jaringan, kuota disk, profil AppArmor per layanan, Quadlet, atau kesiapan Podman rootless.
-
-Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL (skrip verifikasi dan perbaikan otomatis sudah ada, [deploy/REBOOT.md](deploy/REBOOT.md), tetapi belum pernah dijalankan di lab), delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](deploy/PILOT.md), [lab/BENCHMARK.md](lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
-
-## Benchmark web WSL
-
-[Laporan dan data tiga mode isolasi](lab/BENCHMARK.md) mencakup RAM, CPU, latensi dan dampak lonjakan WordPress A pada dua situs lain.
-
-[Perbandingan sebelum dan sesudah OPcache](lab/OPCACHE.md). Lab mengaktifkan OPcache 64 MiB per situs di PHP-FPM Native dan Podman rootless.
-
-## Uji worker, penjadwalan, Composer dan SFTP
-
-Gunakan WSL Ubuntu 24.04 x86-64 dengan instalasi aplikasi lab, php8.3-cli, php8.3-intl, Composer paket Ubuntu, openssh-client dan openssh-sftp-server. Terapkan ulang mode pilihan melalui lab/isolation.py setelah memperbarui kode agar PHP-FPM Native berada di slice situs yang sama dengan proses tambahan. Jangan melakukan pergantian mode selama uji berjalan. Sesuaikan jalur binary dan mode dengan lab aktif.
-
-```sh
-sudo python3 -B lab/isolation.py /var/cache/hera-build/debug/hera hybrid --verify
-sudo python3 -B lab/jobs.py /var/cache/hera-build/debug/hera hybrid sftp worker composer cron
-```
-
-- Worker Laravel memproses satu job melalui koneksi database pada antrean acak. Pengujian memeriksa bahwa handler berjalan dan antrean itu kembali kosong.
-- Composer memvalidasi proyek Laravel secara offline tanpa plugin atau skrip. Uji ini belum mencakup unduhan dan pemasangan dependensi.
-- Cron memakai timer systemd sekali jalan untuk setiap situs. Tugas PHP memeriksa volume, identitas database serta penolakan baca dan tulis lintas situs. Pemeriksaan yang sama dijalankan oleh handler Laravel dan sebelum validasi Composer.
-- SFTP memakai klien OpenSSH dengan opsi -D dan sftp-server lokal lewat stdin/stdout. Untuk kedua mode, systemd menjalankan server sementara dengan UID situs di filesystem minimal yang hanya memasang satu volume data. Uji mengunggah, mengunduh dan menghapus berkas acak serta memastikan jalur volume situs lain tidak terlihat. Autentikasi SSH dan koneksi jaringan belum diuji.
-- Tugas PHP Native masuk slice hera_&lt;nama Linux&gt;.slice. Tugas PHP Podman memakai container sementara dari ID image situs, dengan jaringan none dan volume situs sendiri. SFTP dan tugas tambahan berbagi kuota situs dengan aplikasi. Pengujian ini tidak memasang worker atau jadwal permanen.
-
-## Uji jangka panjang dengan worker Laravel
-
-[Status pengujian](lab/long-20261217/status.json) · [Perbandingan otomatis](lab/long-20261217/report.md) · [Uji singkat terpisah](lab/pilot-1217/report.md)
-
-Rangkaian penuh menjalankan Native, Podman rootless dan hibrida secara berurutan. Setiap pergantian mode menghentikan situs lab sementara. Jangan menjalankan deployment lain pada saat bersamaan. Pemeriksaan layanan dilakukan sebelum 15 menit sepi per mode. Masing-masing mode mendapat tiga pasang profil dengan dan tanpa worker. Setiap profil mencakup 30 menit normal (5 permintaan/detik) dan 5 menit lonjakan (10 permintaan/detik). Total waktu minimal 11 jam 15 menit. Proses terakhir memverifikasi kembali hibrida.
-
-Saat aktif, satu proses PHP CLI mempertahankan Laravel yang sudah dimuat dan menjalankan queue:work --once setiap lima detik pada antrean MariaDB terpisah. Pekerjaan memeriksa volume dan izin database. Waktu yang dicatat mencakup pengiriman, eksekusi dan konfirmasi antrean kosong. Ini bukan uji antrean yang menerima banyak pekerjaan serentak. Profil tanpa worker memakai trafik HTTP yang sama. Tidak ada simulasi email atau backup.
-
-Status berubah setiap sepuluh detik selama fase sepi dan beban. Setelah tiap profil, direktori keluaran berisi berkas JSON terkompresi, summary.csv dan report.md. Laporan lengkap memiliki 18 profil dan status complete. CPU 100% setara satu inti. RAM host memakai MemTotal dikurangi MemAvailable. Proyeksi mengurangi RAM p95 normal terburuk dengan worker dari kapasitas nominal. Kolom margin dalam CSV mengurangi pemakaian dari 75% kapasitas. Nilai positif berarti cadangan 25% masih terpenuhi pada sampel itu. Beban aplikasi dijalankan pada satu host WSL tanpa mengganti batas RAM global. Hasil tidak membuktikan perilaku reclaim, swap atau OOM di VPS lain.
-
-Untuk pengulangan manual pada lab khusus dengan aplikasi yang sudah terpasang, pilih direktori keluaran baru. Tambahkan `--quick` untuk uji singkat dengan worker saja.
-
-```sh
-sudo python3 -B lab/endurance.py /var/cache/hera-build/debug/hera lab/ulang-panjang
-```
-
-[Hasil uji panjang 17 Desember 2026 dan rekomendasi VPS](lab/long-20261217/rekomendasi.md)
+Buka `http://127.0.0.1:8787`. Di Windows, gunakan `.\target\debug\hera.exe` sebagai nama binary. Jalankan `init-demo` sekali di direktori data baru dan simpan sandi acak yang dicetak di terminal pribadi. Dashboard demo tidak memasang atau menjalankan layanan hosting. Untuk pengaturan, variabel lingkungan dan Linux lab, baca [referensi instalasi](docs/REFERENSI.md).
+
+## Arsitektur
+
+| Direktori | Isi |
+| --- | --- |
+| `src/` | Panel dan API Rust/Axum, sesi dan SQLite |
+| `ui/` | Dashboard React/TypeScript dan bundle |
+| `lab/` | Agen dan alat provisioning Linux |
+| `deploy/` | Konfigurasi layanan dan panduan operasional |
+| `tests/` | Pengujian unit, integrasi, agen dan browser |
+
+Lihat [rancangan](RANCANGAN.md), [contoh konfigurasi](examples/sites.json), dan [referensi teknis](docs/REFERENSI.md). Screenshot pada dokumentasi memakai data contoh.

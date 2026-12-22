@@ -16,8 +16,8 @@ const dove = (args, input) =>
   linux(["doveadm", "-c", "/etc/hera-mail/dovecot.conf", ...args], input);
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const row = (page, addr) =>
-  page.locator("dialog section").filter({ hasText: addr });
-const ready = (p) => p.locator("dialog fieldset:enabled").waitFor();
+  page.locator(".ops section").filter({ hasText: addr });
+const ready = (p) => p.locator(".ops fieldset:enabled").waitFor();
 async function session(browser, user) {
   const password = linux([
     "grep",
@@ -33,7 +33,7 @@ async function session(browser, user) {
   await button(p, "Masuk").click();
   await p.getByTitle("Email internal").click();
   await ready(p);
-  const text = await p.locator("dialog").innerText();
+  const text = await p.locator(".ops").innerText();
   for (const domain of ["aksara", "selaras"])
     assert.equal(
       text.includes(domain + ".mail.test"),
@@ -45,14 +45,14 @@ async function session(browser, user) {
     user === "aksara" ? 0 : 1,
   );
   assert.equal(
-    await p.locator("dialog meter").count(),
-    await p.locator("dialog section").count(),
+    await p.locator(".ops meter").count(),
+    await p.locator(".ops section").count(),
   );
   console.log(
     "PASS",
     user,
     "mailbox visibility and quota meters",
-    await p.locator("dialog meter").count(),
+    await p.locator(".ops meter").count(),
   );
   return p;
 }
@@ -96,7 +96,7 @@ async function recover(p, user) {
   assert((await quota(p)) > initial);
   await button(r, "Backup").click();
   await ready(p);
-  const status = await p.locator("dialog [role=status]").innerText();
+  const status = await p.locator(".ops [role=status]").innerText();
   const id = status.match(/\(([0-9a-f]{12})\)/)?.[1];
   assert(id, status);
   save("after" + tag);
@@ -116,7 +116,7 @@ async function recover(p, user) {
   await ready(p);
   assert(confirmed);
   assert(
-    (await p.locator("dialog [role=status]").innerText()).includes(prefix),
+    (await p.locator(".ops [role=status]").innerText()).includes(prefix),
   );
   assert(search(prefix + "/INBOX", "before" + tag));
   assert(!search(prefix + "/INBOX", "after" + tag));
@@ -143,16 +143,16 @@ if (require.main === module) (async () => {
       [b, box],
     ]) {
       await button(p, "Tambah alias").click();
-      assert(!(await p.locator("dialog select").innerText()).includes(foreign));
-      await p.fill("dialog [name=address]", foreign);
-      await p.locator("dialog select").selectOption({ index: 1 });
+      assert(!(await p.locator(".ops select").innerText()).includes(foreign));
+      await p.fill(".ops [name=address]", foreign);
+      await p.locator(".ops select").selectOption({ index: 1 });
       const reply = p.waitForResponse(
         (res) =>
           res.url().endsWith("/api/mail") && res.request().method() === "POST",
       );
       await button(p, "Simpan").click();
       assert.equal((await reply).status(), 403);
-      await p.locator("dialog [role=alert]").waitFor();
+      await p.locator(".ops [role=alert]").waitFor();
       await button(p, "Batal").click();
       console.log("PASS foreign alias blocked", 403);
     }
@@ -161,7 +161,7 @@ if (require.main === module) (async () => {
     await button(b, "Perbarui pemakaian").click();
     await ready(b);
     assert(
-      !(await b.locator("dialog").innerText()).includes("aksara.mail.test"),
+      !(await b.locator(".ops").innerText()).includes("aksara.mail.test"),
     );
     for (const p of [admin, a, b]) {
       await button(p, "Tutup").click();

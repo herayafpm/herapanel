@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "./i18n";
 
 type View = {
@@ -26,7 +26,6 @@ const label = (mode: string) => (mode === "Dedicated" ? t("Khusus (instance send
 
 /** Admin-only: choose the MariaDB mode of a hosting account. The agent does the move and reports progress. */
 export function DedicatedDb({ account, name, close }: { account: number; name: string; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<View>();
   const [ram, setRam] = useState("256");
   const [error, setError] = useState("");
@@ -45,9 +44,6 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
     }
   }
   useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-  useEffect(() => {
     void act({ action: "get" });
     // The agent moves the data in the background: follow it while this dialog is open.
     const timer = setInterval(() => void call({ owner: account, action: "get" }).then(setView, () => undefined), 4000);
@@ -57,7 +53,7 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
   const moving = view?.state === "running";
   const pending = view && view.mode !== view.wanted;
   return (
-    <dialog ref={dialog} className="ops" onCancel={(event) => { event.preventDefault(); close(); }}>
+    <section className="ops workspace-card" aria-label={t("Database")}>
       <div className="row between">
         <h2>{t("Database")} · {name}</h2>
         <button onClick={close}>{t("Tutup")}</button>
@@ -127,6 +123,6 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
           )}
         </>
       )}
-    </dialog>
+    </section>
   );
 }

@@ -31,7 +31,7 @@ async function save(p, s) {
   await button(form, "Simpan jadwal").click();
   await ready(p);
   assert(
-    (await p.locator("dialog [role=status]").innerText()).includes(domain),
+    (await p.locator(".ops [role=status]").innerText()).includes(domain),
   );
 }
 (async () => {
@@ -86,7 +86,7 @@ async function save(p, s) {
       ["save", "-u", box, "-m", "INBOX"],
       "Subject: " + marker + "\r\n\r\ntimer\r\n",
     );
-    await a.locator("dialog summary").click();
+    await a.locator(".ops summary").click();
     try {
       await save(a, settings);
       assert.equal(

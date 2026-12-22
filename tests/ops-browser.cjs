@@ -50,7 +50,7 @@ const { execFileSync } = require("node:child_process");
       "overflow",
       await p.locator(".ops").evaluate((el) => el.scrollWidth - el.clientWidth),
     );
-    await btn("Tutup").click();
+    await btn("Kembali ke daftar").click();
     await p.request.post(`${require("./bind.cjs").origin}/api/logout`, {headers:{"X-Hera":"1"}});
   } finally {
     await browser.close();

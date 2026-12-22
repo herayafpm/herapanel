@@ -1,5 +1,5 @@
 import { t, stamp } from "./i18n";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { segments, siteStatus } from "./monitoringLogic";
 import type { AlertRow, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
 export type { MonitorReply } from "./monitoringLogic";
@@ -44,14 +44,12 @@ function Chart({ metric, points, gap }: { metric: string; points: Point[]; gap: 
 }
 
 export function Monitoring({ close, load }: { close: () => void; load: (query: string) => Promise<MonitorReply | null> }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [data, setData] = useState<MonitorReply>();
   const [error, fail] = useState("");
   const [scope, pick] = useState<string>();
   const [range, setRange] = useState<"day" | "month">("day");
   const query = scope ? `?scope=${encodeURIComponent(scope)}&range=${range}` : "";
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     let active = true;
     async function refresh() {
@@ -73,10 +71,10 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
   const open = data?.alerts.filter((a) => a.resolved === null) ?? [];
   const collector = data?.collector;
   return (
-    <dialog ref={dialog} className="ops" onCancel={(event) => { event.preventDefault(); close(); }}>
+    <section className="ops workspace-card" aria-label={t("Monitoring")}>
       <div className="row between">
         <h2>{t("Monitoring")}</h2>
-        <button onClick={close}>{t("Tutup")}</button>
+        <button onClick={close}>{t("Kembali")}</button>
       </div>
       {error && <p role="alert">{t(error)}</p>}
       {!data && !error && <p role="status">{t("Memuat monitoring…")}</p>}
@@ -144,6 +142,6 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
           )}
         </>
       )}
-    </dialog>
+    </section>
   );
 }
