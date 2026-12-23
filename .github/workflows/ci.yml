@@ -66,3 +66,7 @@ jobs:
         run: |
           python3 -B tests/monitor.py
           node tests/monitoring-ui.mjs
+      - name: Uji pekerja berkas pada volume ext4 terisolasi
+        run: |
+          sudo install -d -m 0755 /srv/hera/sites
+          sudo unshare --mount --propagation private python3 -B tests/wsl-file-volume.py
