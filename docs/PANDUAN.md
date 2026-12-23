@@ -2,7 +2,7 @@
 
 Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran, status situs, serta layanan yang terpasang. Fitur operasi server memerlukan panel Linux dan agen yang disiapkan sesuai [README](../README.md); demo lokal saja belum memasang situs. Gambar dibuat dari API dan data contoh, bukan data server atau akun GitHub sebenarnya.
 
-**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Monitoring](#monitoring) · [Email](#email-internal) · [Verifikasi dua faktor](#verifikasi-dua-faktor)
+**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Pengalihan URL](#pengalihan-url) · [Monitoring](#monitoring) · [Email](#email-internal) · [Verifikasi dua faktor](#verifikasi-dua-faktor)
 
 ## Navigasi dan pencarian
 
@@ -141,6 +141,10 @@ Buka **Volume**, pilih situs, periksa ukuran dan pilih kapasitas baru untuk memp
 3. Periksa record dan propagasi sebelum meminta HTTPS otomatis. Sertifikat publik memerlukan domain dan konfigurasi yang valid.
 
 Jangan membagikan token dalam chat atau memasukkannya ke repositori. Integrasi Cloudflare dan penerbitan untuk domain nyata masih perlu diuji. Untuk sertifikat panel, lihat [HTTPS panel](../deploy/HTTPS.md).
+
+## Pengalihan URL
+
+Buka **Pengalihan** untuk situs yang siap. Panel menyimpan hingga 50 aturan pengalihan jalur persis. Isi jalur sumber yang diawali `/` (bukan `/` dan tanpa query), tujuan berupa jalur relatif atau URL `http(s)`, serta status 301 atau 302. Jalur sumber dicocokkan persis, bukan sebagai prefiks. Tujuan relatif atau URL tanpa query mempertahankan query string permintaan. Gunakan **Hapus** untuk menghapus aturan; perubahan langsung memuat ulang rute situs. Pengalihan saat ini hanya tersedia pada frontend Nginx, belum pada OpenLiteSpeed. Aturan disimpan sebagai berkas root 0600 di `/etc/hera/hp_panel_ID.redirects`.
 
 ## Database khusus
 
