@@ -1,7 +1,7 @@
 //! TOTP second factor, recovery codes and MFA endpoints.
 //! Uses the standard authenticator parameters: SHA-1, 6 digits, 30 seconds.
 use crate::web::{hash, random, token, Db, Failures, MAX_FAILURES, SESSION_SECONDS};
-use argon2::PasswordVerifier;
+use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use axum::{
     extract::State,
     http::{header, HeaderMap, HeaderValue, StatusCode as Code},
@@ -17,6 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const PERIOD: u64 = 30;
 const DIGITS: u32 = 1_000_000;
 const RECOVERY_COUNT: usize = 8;
+const RECOVERY_CHARS: usize = 20;
 const PENDING_SECONDS: i64 = 600;
 pub(crate) const CHALLENGE_SECONDS: i64 = 300;
 const WINDOW_STEPS: i64 = 1;
@@ -235,10 +236,10 @@ const RECOVERY_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 fn generate_recovery_codes() -> Vec<String> {
     (0..RECOVERY_COUNT)
         .map(|_| {
-            let bytes = random_bytes(10);
+            let bytes = random_bytes(RECOVERY_CHARS);
             let mut code = String::new();
-            for (i, byte) in bytes.iter().enumerate() {
-                if i == 5 {
+            for (index, byte) in bytes.iter().enumerate() {
+                if index > 0 && index % 5 == 0 {
                     code.push('-');
                 }
                 code.push(RECOVERY_ALPHABET[usize::from(*byte) & 31] as char);
@@ -299,13 +300,13 @@ pub(crate) fn verify_factor(
         // The code was already used, or the factor was disabled concurrently.
         return Ok(None);
     }
-    if normalize_recovery(trimmed).len() < 8 {
+    if normalize_recovery(trimmed).len() != RECOVERY_CHARS {
         return Ok(None);
     }
     let digest = recovery_digest(trimmed);
     let changed = db
         .execute(
-            "UPDATE mfa_recovery SET used=1 WHERE user_id=? AND digest=? AND used=0",
+            "DELETE FROM mfa_recovery WHERE user_id=? AND digest=? AND used=0",
             params![user_id, digest],
         )
         .map_err(db_err)?;
@@ -372,9 +373,68 @@ fn rate_key(prefix: &str, user_id: i64) -> String {
     format!("{prefix}:{user_id:020}:{}", "x".repeat(32))
 }
 
-fn setup(state: Db, key: String) -> Result<Json<Value>, Error> {
-    let guard = lock(&state)?;
-    let (user_id, name) = session_user(&guard.0, &key)?;
+async fn password_matches(digest: String, password: String) -> Result<bool, Error> {
+    if password.is_empty() || password.len() > 128 {
+        return Ok(false);
+    }
+    tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&digest).is_ok_and(|hash| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &hash)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(|_| ERR)
+}
+
+async fn setup(state: Db, key: String, password: String) -> Result<Json<Value>, Error> {
+    if password.len() > 128 {
+        return Err(INVALID);
+    }
+    let (user_id, name, digest, limit) = {
+        let mut guard = lock(&state)?;
+        let (user_id, name) = session_user(&guard.0, &key)?;
+        let enabled: Option<i64> = guard
+            .0
+            .query_row("SELECT enabled FROM mfa WHERE user_id=?", [user_id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db_err)?;
+        if enabled == Some(1) {
+            return Err((Code::CONFLICT, "Verifikasi dua faktor sudah aktif."));
+        }
+        let limit = rate_key("mfa-setup", user_id);
+        if let Err(error) = begin_attempt(&mut guard.1, &limit) {
+            crate::log::event(
+                "warn",
+                "security.mfa_setup_failed",
+                json!({"actor": user_id, "reason": "throttled"}),
+            );
+            return Err(error);
+        }
+        let digest: String = guard
+            .0
+            .query_row("SELECT digest FROM users WHERE id=?", [user_id], |r| {
+                r.get(0)
+            })
+            .map_err(db_err)?;
+        (user_id, name, digest, limit)
+    };
+    if !password_matches(digest, password).await? {
+        crate::log::event(
+            "warn",
+            "security.mfa_setup_failed",
+            json!({"actor": user_id, "reason": "password"}),
+        );
+        return Err((Code::FORBIDDEN, "Kata sandi saat ini salah."));
+    }
+    let mut guard = lock(&state)?;
+    let (still_user, _) = session_user(&guard.0, &key)?;
+    if still_user != user_id {
+        return Err(AUTH);
+    }
     let enabled: Option<i64> = guard
         .0
         .query_row("SELECT enabled FROM mfa WHERE user_id=?", [user_id], |r| {
@@ -398,6 +458,8 @@ fn setup(state: Db, key: String) -> Result<Json<Value>, Error> {
         )
         .map_err(db_err)?;
     let uri = otpauth_uri(&name, &secret);
+    guard.1.remove(&limit);
+    crate::log::event("info", "security.mfa_setup", json!({"actor": user_id}));
     Ok(Json(
         json!({"secret": secret, "uri": uri, "expires_in": PENDING_SECONDS}),
     ))
@@ -410,7 +472,14 @@ fn enable(state: Db, key: String, code: &str) -> Result<Json<Value>, Error> {
     let mut guard = lock(&state)?;
     let (user_id, _) = session_user(&guard.0, &key)?;
     let limit = rate_key("mfa-enable", user_id);
-    begin_attempt(&mut guard.1, &limit)?;
+    if let Err(error) = begin_attempt(&mut guard.1, &limit) {
+        crate::log::event(
+            "warn",
+            "security.mfa_enable_failed",
+            json!({"actor": user_id, "reason": "throttled"}),
+        );
+        return Err(error);
+    }
     let row: Option<(Option<String>, i64, i64)> = guard
         .0
         .query_row(
@@ -421,6 +490,11 @@ fn enable(state: Db, key: String, code: &str) -> Result<Json<Value>, Error> {
         .optional()
         .map_err(db_err)?;
     let Some((pending, expires, enabled)) = row else {
+        crate::log::event(
+            "warn",
+            "security.mfa_enable_failed",
+            json!({"actor": user_id, "reason": "no_pending"}),
+        );
         return Err((
             Code::CONFLICT,
             "Sesi pendaftaran dua faktor berakhir. Mulai ulang pendaftaran.",
@@ -435,6 +509,11 @@ fn enable(state: Db, key: String, code: &str) -> Result<Json<Value>, Error> {
         .filter(|_| expires >= now)
         .and_then(|secret| verify_totp(secret, code, 0, now))
     else {
+        crate::log::event(
+            "warn",
+            "security.mfa_enable_failed",
+            json!({"actor": user_id, "reason": "code"}),
+        );
         return Err(BAD_CODE);
     };
     let transaction = guard.0.transaction().map_err(db_err)?;
@@ -459,8 +538,32 @@ fn enable(state: Db, key: String, code: &str) -> Result<Json<Value>, Error> {
             )
             .map_err(db_err)?;
     }
+    let revoked: Vec<String> = {
+        let mut statement = transaction
+            .prepare("SELECT digest FROM sessions WHERE user_id=? AND digest<>?")
+            .map_err(db_err)?;
+        let rows = statement
+            .query_map(params![user_id, &key], |row| row.get(0))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)?
+    };
+    transaction
+        .execute(
+            "DELETE FROM sessions WHERE user_id=? AND digest<>?",
+            params![user_id, &key],
+        )
+        .map_err(db_err)?;
     transaction.commit().map_err(db_err)?;
     guard.1.remove(&limit);
+    drop(guard);
+    for session in &revoked {
+        crate::management::github::forget(session);
+    }
+    crate::log::event(
+        "info",
+        "security.mfa_enabled",
+        json!({"actor": user_id, "revoked_sessions": revoked.len()}),
+    );
     Ok(Json(json!({"recovery_codes": codes})))
 }
 
@@ -486,10 +589,22 @@ async fn disable(
             .optional()
             .map_err(db_err)?;
         if enabled != Some(1) {
+            crate::log::event(
+                "warn",
+                "security.mfa_disable_failed",
+                json!({"actor": user_id, "reason": "not_active"}),
+            );
             return Err((Code::CONFLICT, "Verifikasi dua faktor belum aktif."));
         }
         let limit = rate_key("mfa-disable", user_id);
-        begin_attempt(&mut guard.1, &limit)?;
+        if let Err(error) = begin_attempt(&mut guard.1, &limit) {
+            crate::log::event(
+                "warn",
+                "security.mfa_disable_failed",
+                json!({"actor": user_id, "reason": "throttled"}),
+            );
+            return Err(error);
+        }
         let digest: String = guard
             .0
             .query_row("SELECT digest FROM users WHERE id=?", [user_id], |r| {
@@ -498,24 +613,26 @@ async fn disable(
             .map_err(db_err)?;
         (user_id, digest, limit)
     };
-    if password.is_empty() {
-        return Err((Code::FORBIDDEN, "Kata sandi saat ini salah."));
-    }
-    let password_ok = tokio::task::spawn_blocking(move || {
-        argon2::PasswordHash::new(&digest).is_ok_and(|hash| {
-            argon2::Argon2::default()
-                .verify_password(password.as_bytes(), &hash)
-                .is_ok()
-        })
-    })
-    .await
-    .map_err(|_| ERR)?;
-    if !password_ok {
+    if !password_matches(digest, password).await? {
+        crate::log::event(
+            "warn",
+            "security.mfa_disable_failed",
+            json!({"actor": user_id, "reason": "password"}),
+        );
         return Err((Code::FORBIDDEN, "Kata sandi saat ini salah."));
     }
     let mut guard = lock(&state)?;
+    let (still_user, _) = session_user(&guard.0, &key)?;
+    if still_user != user_id {
+        return Err(AUTH);
+    }
     let transaction = guard.0.transaction().map_err(db_err)?;
     if verify_factor(&transaction, user_id, code, now_seconds())?.is_none() {
+        crate::log::event(
+            "warn",
+            "security.mfa_disable_failed",
+            json!({"actor": user_id, "reason": "code"}),
+        );
         return Err(BAD_CODE);
     }
     transaction
@@ -529,6 +646,8 @@ async fn disable(
         .map_err(db_err)?;
     transaction.commit().map_err(db_err)?;
     guard.1.remove(&limit);
+    drop(guard);
+    crate::log::event("info", "security.mfa_disabled", json!({"actor": user_id}));
     Ok(Json(json!({"enabled": false})))
 }
 
@@ -539,7 +658,10 @@ pub async fn manage(
 ) -> Result<Json<Value>, Error> {
     let key = token(&headers).map_err(|_| AUTH)?;
     match input["action"].as_str() {
-        Some("setup") => setup(state, key),
+        Some("setup") => {
+            let password = input["password"].as_str().unwrap_or("").to_owned();
+            setup(state, key, password).await
+        }
         Some("enable") => enable(state, key, input["code"].as_str().unwrap_or("")),
         Some("disable") => {
             disable(
@@ -583,7 +705,14 @@ pub async fn login_mfa(
     if input.code.len() > 64 {
         return Err(INVALID);
     }
-    let raw = mfa_token(&headers).ok_or(EXPIRED)?;
+    let Some(raw) = mfa_token(&headers) else {
+        crate::log::event(
+            "warn",
+            "security.mfa_login_failed",
+            json!({"reason": "challenge"}),
+        );
+        return Err(EXPIRED);
+    };
     let digest = hash(raw);
     let mut guard = lock(&state)?;
     let user_id: Option<i64> = guard
@@ -603,15 +732,35 @@ pub async fn login_mfa(
             .0
             .execute("DELETE FROM mfa_challenges WHERE expires<=unixepoch()", [])
             .map_err(db_err)?;
+        crate::log::event(
+            "warn",
+            "security.mfa_login_failed",
+            json!({"reason": "challenge"}),
+        );
         return Err(EXPIRED);
     };
     let limit = rate_key("mfa-login", user_id);
-    begin_attempt(&mut guard.1, &limit)?;
+    if let Err(error) = begin_attempt(&mut guard.1, &limit) {
+        crate::log::event(
+            "warn",
+            "security.mfa_login_failed",
+            json!({"actor": user_id, "reason": "throttled"}),
+        );
+        return Err(error);
+    }
     let now = now_seconds();
     let transaction = guard.0.transaction().map_err(db_err)?;
-    if verify_factor(&transaction, user_id, &input.code, now)?.is_none() {
-        return Err(BAD_CODE);
-    }
+    let factor = match verify_factor(&transaction, user_id, &input.code, now)? {
+        Some(factor) => factor,
+        None => {
+            crate::log::event(
+                "warn",
+                "security.mfa_login_failed",
+                json!({"actor": user_id, "reason": "code"}),
+            );
+            return Err(BAD_CODE);
+        }
+    };
     let raw_session = random();
     let created = transaction
         .execute(
@@ -627,6 +776,15 @@ pub async fn login_mfa(
         .map_err(db_err)?;
     transaction.commit().map_err(db_err)?;
     guard.1.remove(&limit);
+    drop(guard);
+    crate::log::event(
+        "info",
+        "security.login_success",
+        json!({
+            "actor": user_id,
+            "method": match factor { Verified::Totp => "totp", Verified::Recovery => "recovery" },
+        }),
+    );
     let mut response = Code::NO_CONTENT.into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
@@ -685,7 +843,8 @@ mod tests {
         assert_eq!(codes.len(), RECOVERY_COUNT);
         let mut digests = std::collections::HashSet::new();
         for code in &codes {
-            assert_eq!(code.len(), 11);
+            assert_eq!(code.len(), RECOVERY_CHARS + 3);
+            assert_eq!(normalize_recovery(code).len(), RECOVERY_CHARS);
             assert_eq!(recovery_digest(code), recovery_digest(&code.to_lowercase()));
             assert_eq!(
                 recovery_digest(code),

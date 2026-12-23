@@ -49,7 +49,10 @@ function wrongCode(...secrets) {
   const demo = spawnSync(exe, ["init-demo"], { cwd: work, env, encoding: "utf8" });
   assert.equal(demo.status, 0, demo.stderr);
   const pass = Object.fromEntries(demo.stdout.trim().split(/\r?\n/).map((line) => line.split(" ")));
+  const originalSecrets = Object.values(pass);
   const service = spawn(exe, ["serve"], { cwd: work, env });
+  let logs = "";
+  service.stderr.on("data", (chunk) => { logs += chunk.toString(); });
   try {
     await Promise.race([once(service.stdout, "data"), once(service, "exit").then(() => { throw Error("Panel failed to start"); })]);
 
@@ -95,7 +98,9 @@ function wrongCode(...secrets) {
     };
 
     // Without MFA enrollment, login behaves exactly as before.
+    assert.equal((await post("login", { name: "admin", password: "wrong-password" })).status, 401);
     const first = await login("admin");
+    const other = await login("admin");
     let current = await (await me(first)).json();
     assert.equal(current.mfa, false);
     assert.equal((await post("mfa", { action: "setup" })).status, 401);
@@ -105,10 +110,13 @@ function wrongCode(...secrets) {
     const noCsrf = await fetch(origin + "/api/mfa", {
       method: "POST",
       headers: { "content-type": "application/json", cookie: first },
-      body: JSON.stringify({ action: "setup" }),
+      body: JSON.stringify({ action: "setup", password: pass.admin }),
     });
     assert.equal(noCsrf.status, 403, "setup requires the CSRF header");
-    const setup = await post("mfa", { action: "setup" }, first);
+    assert.equal((await post("mfa", { action: "setup" }, first)).status, 403, "setup requires the current password");
+    assert.equal((await post("mfa", { action: "setup", password: "wrong-password" }, first)).status, 403, "setup rejects a wrong password");
+    assert.equal((await me(first)).status, 200, "failed setup keeps the session");
+    const setup = await post("mfa", { action: "setup", password: pass.admin }, first);
     assert.equal(setup.status, 200);
     const enrolled = await setup.json();
     assert.match(enrolled.secret, /^[A-Z2-7]{32}$/);
@@ -125,9 +133,13 @@ function wrongCode(...secrets) {
     const { recovery_codes: codes } = await enabled.json();
     assert.equal(codes.length, 8);
     assert.equal(new Set(codes).size, 8);
-    for (const code of codes) assert.match(code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+    for (const code of codes) {
+      assert.match(code, /^[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3}$/);
+      assert.equal(code.replaceAll("-", "").length, 20);
+    }
     assert.equal((await (await me(first)).json()).mfa, true);
-    assert.equal((await post("mfa", { action: "setup" }, first)).status, 409, "already active");
+    assert.equal((await me(other)).status, 401, "enabling MFA revokes other sessions");
+    assert.equal((await post("mfa", { action: "setup", password: pass.admin }, first)).status, 409, "already active");
 
     assert.equal((await post("logout", {}, first)).status, 204);
     assert.equal((await me(first)).status, 401, "logged out session is gone");
@@ -179,11 +191,12 @@ function wrongCode(...secrets) {
 
     // A pending login challenge is invalidated by changing the account password.
     const studio = await login("studio");
-    const studioSetup = await (await post("mfa", { action: "setup" }, studio)).json();
+    const studioSetup = await (await post("mfa", { action: "setup", password: pass.studio }, studio)).json();
     const studioCode = hotp(studioSetup.secret, step());
     assert.equal((await post("mfa", { action: "enable", code: studioCode }, studio)).status, 200);
     const pending = await freshChallenge("studio");
     const newStudioPassword = "studio-new-password-123";
+    assert.equal((await post("password", { current_password: "wrong-password", new_password: newStudioPassword }, studio)).status, 403);
     const changed = await post("password", { current_password: pass.studio, new_password: newStudioPassword }, studio);
     assert.equal(changed.status, 204);
     pass.studio = newStudioPassword;
@@ -203,6 +216,25 @@ function wrongCode(...secrets) {
       assert.equal((await completeMfa(throttleChallenge, wrongStudio)).status, 403, `attempt ${i + 1}`);
     }
     assert.equal((await completeMfa(throttleChallenge, hotp(studioSetup.secret, step() + 1))).status, 429);
+
+    // Security events are logged without passwords, TOTP secrets, recovery codes or sessions.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (const event of [
+      "security.login_failed", "security.login_success", "security.logout",
+      "security.mfa_setup_failed", "security.mfa_setup", "security.mfa_challenge",
+      "security.mfa_enable_failed", "security.mfa_enabled",
+      "security.mfa_login_failed", "security.mfa_disable_failed", "security.mfa_disabled",
+      "security.password_change_failed", "security.password_changed",
+    ]) {
+      assert.ok(logs.includes(`"event":"${event}"`), `audit event missing: ${event}`);
+    }
+    for (const secret of [...originalSecrets, pass.admin, newStudioPassword, enrolled.secret, studioSetup.secret, ...codes]) {
+      assert.ok(!logs.includes(secret), "audit log leaked a secret");
+    }
+    for (const token of [first, challenge, session, session2, studioSession]) {
+      const value = token.split("=")[1];
+      if (value) assert.ok(!logs.includes(value), "audit log leaked a session token");
+    }
     console.log("mfa OK");
   } finally {
     service.kill();

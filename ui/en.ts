@@ -999,6 +999,7 @@ export const en: Record<string, string> = {
   "Untuk menonaktifkan, masukkan kata sandi saat ini dan kode verifikasi atau kode pemulihan yang belum dipakai.": "To disable it, enter your current password and an unused verification or recovery code.",
   "Kode verifikasi atau kode pemulihan": "Verification or recovery code",
   "Tambahkan kode 6 digit dari aplikasi autentikator saat masuk. Kata sandi tetap diperlukan.": "Add a 6-digit code from an authenticator app when signing in. Your password is still required.",
+  "Masukkan kata sandi saat ini untuk mulai mendaftar. Kode 6 digit dari aplikasi autentikator tetap diperlukan saat masuk.": "Enter your current password to start enrollment. A 6-digit code from the authenticator app is still required when signing in.",
   "Buka aplikasi autentikator, lalu tambahkan akun dengan kunci berikut.": "Open the authenticator app, then add an account with the following key.",
   "Kunci rahasia": "Secret key",
   "Tautan otpauth": "otpauth link",

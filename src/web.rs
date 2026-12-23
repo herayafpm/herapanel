@@ -256,6 +256,11 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
             !q.is_empty()
         });
         if failures.get(&name).is_some_and(|q| q.len() >= MAX_FAILURES) {
+            crate::log::event(
+                "warn",
+                "security.login_failed",
+                serde_json::json!({"reason": "throttled"}),
+            );
             return Err(Code::TOO_MANY_REQUESTS);
         }
         guard
@@ -288,6 +293,15 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
         if guard.1.len() < 4096 || guard.1.contains_key(&name) {
             guard.1.entry(name).or_default().push_back(Instant::now());
         }
+        crate::log::event(
+            "warn",
+            "security.login_failed",
+            if known {
+                serde_json::json!({"actor": id, "reason": "credentials"})
+            } else {
+                serde_json::json!({"reason": "credentials", "known": false})
+            },
+        );
         return Err(Code::UNAUTHORIZED);
     }
     let raw = random();
@@ -322,6 +336,11 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
             header::SET_COOKIE,
             HeaderValue::from_static("hera=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"),
         );
+        crate::log::event(
+            "info",
+            "security.mfa_challenge",
+            serde_json::json!({"actor": id}),
+        );
         return Ok(response);
     }
     guard
@@ -341,6 +360,11 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     if changed != 1 {
         return Err(Code::UNAUTHORIZED);
     }
+    crate::log::event(
+        "info",
+        "security.login_success",
+        serde_json::json!({"actor": id, "method": "password"}),
+    );
     Ok((
         [(
             header::SET_COOKIE,
@@ -352,13 +376,31 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
 }
 async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code> {
     let key = token(&h)?;
-    state
-        .lock()
-        .map_err(|_| ERR)?
-        .0
-        .execute("DELETE FROM sessions WHERE digest=?", [&key])
-        .map_err(|_| ERR)?;
+    let user: Option<i64> = {
+        let guard = state.lock().map_err(|_| ERR)?;
+        let user = guard
+            .0
+            .query_row(
+                "SELECT user_id FROM sessions WHERE digest=?",
+                [&key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| ERR)?;
+        guard
+            .0
+            .execute("DELETE FROM sessions WHERE digest=?", [&key])
+            .map_err(|_| ERR)?;
+        user
+    };
     crate::management::github::forget(&key);
+    if let Some(actor) = user {
+        crate::log::event(
+            "info",
+            "security.logout",
+            serde_json::json!({"actor": actor}),
+        );
+    }
     Ok((
         [(
             header::SET_COOKIE,
@@ -403,6 +445,11 @@ async fn change_password(
             .is_some_and(|q| q.len() >= MAX_FAILURES)
             || (guard.1.len() >= 4096 && !guard.1.contains_key(&rate_key))
         {
+            crate::log::event(
+                "warn",
+                "security.password_change_failed",
+                serde_json::json!({"actor": user, "reason": "throttled"}),
+            );
             return Err(Code::TOO_MANY_REQUESTS);
         }
         // Reserve before hashing so concurrent requests also count against the limit.
@@ -434,8 +481,15 @@ async fn change_password(
         ))
     })
     .await
-    .map_err(|_| ERR)??
-    .ok_or(Code::FORBIDDEN)?;
+    .map_err(|_| ERR)??;
+    let Some(new_digest) = new_digest else {
+        crate::log::event(
+            "warn",
+            "security.password_change_failed",
+            serde_json::json!({"actor": user, "reason": "password"}),
+        );
+        return Err(Code::FORBIDDEN);
+    };
     let sessions = {
         let mut guard = state.lock().map_err(|_| ERR)?;
         let transaction = guard.0.transaction().map_err(|_| ERR)?;
@@ -465,9 +519,15 @@ async fn change_password(
         guard.1.remove(&rate_key);
         sessions
     };
+    let revoked = sessions.len();
     for session in sessions {
         crate::management::github::forget(&session);
     }
+    crate::log::event(
+        "info",
+        "security.password_changed",
+        serde_json::json!({"actor": user, "revoked_sessions": revoked}),
+    );
     Ok((
         [(
             header::SET_COOKIE,

@@ -79,8 +79,12 @@ function wrongCode(secret) {
     await login(pass.admin);
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
 
-    // Enroll from the account settings panel.
+    // Enroll from the account settings panel after re-entering the current password.
     await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
+    await page.getByLabel("Kata sandi saat ini").fill("wrong-password");
+    await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Kata sandi saat ini salah." }).waitFor();
+    await page.getByLabel("Kata sandi saat ini").fill(pass.admin);
     await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).click();
     await page.locator("p", { hasText: "Kunci rahasia" }).locator("code").waitFor();
     const secret = (await page.locator("p", { hasText: "Kunci rahasia" }).locator("code").textContent() || "").trim();
@@ -93,7 +97,10 @@ function wrongCode(secret) {
     const codes = await page.locator("main.workspace ul li code").allTextContents();
     assert.equal(codes.length, 8);
     assert.equal(new Set(codes).size, 8);
-    for (const code of codes) assert.match(code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+    for (const code of codes) {
+      assert.match(code, /^[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3}$/);
+      assert.equal(code.replaceAll("-", "").length, 20);
+    }
     await page.getByRole("button", { name: "Selesai", exact: true }).click();
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
 

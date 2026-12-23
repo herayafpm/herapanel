@@ -42,12 +42,14 @@ export function MfaSettings({
     return response.json();
   }
 
-  async function start() {
+  async function start(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (busy) return;
+    const password = String(new FormData(event.currentTarget).get("password") ?? "");
     setBusy(true);
     setError("");
     try {
-      const next = await call({ action: "setup" });
+      const next = await call({ action: "setup", password });
       if (next) setSetup(next as Setup);
     } catch (e) {
       setError((e as Error).message);
@@ -146,13 +148,18 @@ export function MfaSettings({
       <h1 id="mfa-title">{t("Verifikasi dua faktor")}</h1>
       <p>{t("Tambahkan kode 6 digit dari aplikasi autentikator saat masuk. Kata sandi tetap diperlukan.")}</p>
       {!setup ? (
-        <>
+        <form onSubmit={start}>
+          <p>{t("Masukkan kata sandi saat ini untuk mulai mendaftar. Kode 6 digit dari aplikasi autentikator tetap diperlukan saat masuk.")}</p>
+          <label>
+            {t("Kata sandi saat ini")}
+            <input type="password" name="password" autoComplete="current-password" maxLength={128} required />
+          </label>
           {error && <p role="alert">{t(error)}</p>}
           <div className="row end">
             <button type="button" className="secondary" disabled={busy} onClick={close}>{t("Batal")}</button>
-            <button className="primary" disabled={busy} onClick={start}>{busy ? t("Memproses…") : t("Aktifkan verifikasi dua faktor")}</button>
+            <button className="primary" disabled={busy}>{busy ? t("Memproses…") : t("Aktifkan verifikasi dua faktor")}</button>
           </div>
-        </>
+        </form>
       ) : (
         <form onSubmit={enable}>
           <p>{t("Buka aplikasi autentikator, lalu tambahkan akun dengan kunci berikut.")}</p>
