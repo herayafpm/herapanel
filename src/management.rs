@@ -540,6 +540,41 @@ pub enum Change {
     },
 }
 
+impl Change {
+    /// Safe audit fields: never include names, domains, addresses or passwords.
+    fn audit(&self) -> Value {
+        match self {
+            Change::Plan { id, .. } => json!({"action": "plan", "kind": "plan", "id": id}),
+            Change::Account { id, .. } => json!({"action": "account", "kind": "account", "id": id}),
+            Change::Site { id, .. } => json!({"action": "site", "kind": "site", "id": id}),
+            Change::Deploy { id, .. } => json!({"action": "deploy", "kind": "site", "id": id}),
+            Change::Suspend { id, value } => {
+                json!({"action": "suspend", "kind": "account", "id": id, "value": value})
+            }
+            Change::Pause { id, value } => {
+                json!({"action": "pause", "kind": "site", "id": id, "value": value})
+            }
+            Change::Delete { kind, id, now, .. } => json!({
+                "action": "delete",
+                "kind": match kind.as_str() {
+                    "site" => "site",
+                    "account" => "account",
+                    "plan" => "plan",
+                    _ => "other",
+                },
+                "id": id,
+                "now": now.unwrap_or(false),
+            }),
+            Change::CancelDelete { id } => {
+                json!({"action": "cancel_delete", "kind": "site", "id": id})
+            }
+            Change::RetryDelete { id } => {
+                json!({"action": "retry_delete", "kind": "site", "id": id})
+            }
+        }
+    }
+}
+
 /// Days a deployed site waits, stopped, before the agent removes its data.
 const DELETE_WAIT_DAYS: i64 = 7;
 fn allowed(b: bool) -> Result<()> {
@@ -963,9 +998,15 @@ pub async fn manage(
             .transaction()
             .map_err(|e| db_error("manage.transaction", e))?;
         let a = actor(&tx, &key)?;
+        let actor_id = a.id;
+        let mut audit = c.audit();
         apply(&tx, &a, c, digest, reauthed)?;
         let result = dashboard(&tx, &a)?;
         tx.commit().map_err(|e| db_error("manage.commit", e))?;
+        if let Some(fields) = audit.as_object_mut() {
+            fields.insert("actor".into(), actor_id.into());
+        }
+        crate::log::event("info", "security.management", audit);
         Ok(result)
     })
     .await

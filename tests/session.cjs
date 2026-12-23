@@ -18,6 +18,10 @@ async function test() {
       .map((l) => l.split(" ")),
   );
   const service = spawn(exe, ["serve"], { cwd });
+  let logs = "";
+  service.stderr.on("data", (chunk) => {
+    logs += chunk.toString();
+  });
   try {
     await Promise.race([
       require("node:events").once(service.stdout, "data"),
@@ -152,6 +156,10 @@ async function test() {
     assert.equal((await me(customer)).status, 401);
     await change(admin, "Suspend", { id: 2, value: false });
     console.log("management OK");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(logs.includes('"event":"security.management"'), "management audit event missing");
+    assert.ok(logs.includes('"action":"account"') && logs.includes('"action":"site"'), "management actions missing from audit log");
+    for (const password of Object.values(passwords)) assert.ok(!logs.includes(password), "management audit log leaked a password");
     if (process.env.TEST_BROWSER) {
       const b = await require("playwright").chromium.launch({
         channel: "chrome",

@@ -68,6 +68,11 @@ function wrongCode(secret) {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    const assertMobile = async (label) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label} overflows horizontally on mobile`);
+      await page.setViewportSize({ width: 1280, height: 850 });
+    };
     const login = async (password) => {
       await page.getByRole("heading", { name: "Masuk ke panel" }).waitFor();
       await page.getByLabel("Nama pengguna").fill("admin");
@@ -76,17 +81,21 @@ function wrongCode(secret) {
     };
 
     await page.goto(origin + "/");
+    await page.getByRole("heading", { name: "Masuk ke panel" }).waitFor();
+    await assertMobile("login form");
     await login(pass.admin);
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
 
     // Enroll from the account settings panel after re-entering the current password.
     await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
+    await assertMobile("MFA setup form");
     await page.getByLabel("Kata sandi saat ini").fill("wrong-password");
     await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: "Kata sandi saat ini salah." }).waitFor();
     await page.getByLabel("Kata sandi saat ini").fill(pass.admin);
     await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).click();
     await page.locator("p", { hasText: "Kunci rahasia" }).locator("code").waitFor();
+    await assertMobile("MFA secret setup");
     const secret = (await page.locator("p", { hasText: "Kunci rahasia" }).locator("code").textContent() || "").trim();
     assert.match(secret, /^[A-Z2-7]{32}$/);
     const uri = (await page.locator("p", { hasText: "Tautan otpauth" }).locator("code").textContent() || "").trim();
@@ -94,6 +103,7 @@ function wrongCode(secret) {
     await page.getByLabel("Kode verifikasi", { exact: true }).fill(hotp(secret, step()));
     await page.getByRole("button", { name: "Aktifkan", exact: true }).click();
     await page.getByRole("heading", { name: "Simpan kode pemulihan" }).waitFor();
+    await assertMobile("MFA recovery codes");
     const codes = await page.locator("main.workspace ul li code").allTextContents();
     assert.equal(codes.length, 8);
     assert.equal(new Set(codes).size, 8);
@@ -108,6 +118,7 @@ function wrongCode(secret) {
     await page.getByRole("button", { name: "Keluar", exact: true }).click();
     await login(pass.admin);
     await page.getByRole("button", { name: "Verifikasi", exact: true }).waitFor();
+    await assertMobile("MFA login verification form");
     await page.getByLabel("Kode verifikasi", { exact: true }).fill(wrongCode(secret));
     await page.getByRole("button", { name: "Verifikasi", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: "Kode verifikasi dua faktor salah." }).waitFor();
@@ -120,6 +131,7 @@ function wrongCode(secret) {
     // Disabling needs the current password and an unused recovery code.
     await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
     await page.getByText("Verifikasi dua faktor aktif.", { exact: false }).waitFor();
+    await assertMobile("MFA disable form");
     await page.getByLabel("Kata sandi saat ini").fill("wrong-password");
     await page.getByLabel("Kode verifikasi atau kode pemulihan").fill(codes[0]);
     await page.getByRole("button", { name: "Nonaktifkan", exact: true }).click();

@@ -95,13 +95,24 @@ def test(root):
     timer()
     event, = status()['outbox']
     assert not event['recovered'] and notices.call_count == 1
+    assert event['attempts'] == 1 and datetime.fromisoformat(event['lastAttempt']) == Clock.instant
+    Clock.instant += timedelta(seconds=59)
     timer()
-    assert status()['outbox'] == [event] and notices.call_count == 2
+    assert notices.call_count == 1 and len(status()['outbox']) == 1
+    Clock.instant += timedelta(seconds=1)
+    timer()
+    retried, = status()['outbox']
+    assert retried['incident'] == event['incident'] and retried['attempts'] == 2 and not retried['recovered']
+    assert notices.call_count == 2
     notices.side_effect = None
+    Clock.instant += timedelta(minutes=2)
     timer()
     timer()
     assert not status()['outbox'] and notices.call_count == 3
-    assert all(call.args == (box, event) for call in notices.call_args_list)
+    calls = [call.args for call in notices.call_args_list]
+    assert all(args[0] == box for args in calls)
+    assert all(args[1]['incident'] == event['incident'] for args in calls)
+    assert [args[1]['attempts'] for args in calls] == [1, 2, 3]
     failing = False
     Clock.instant += timedelta(days=1)
     timer()

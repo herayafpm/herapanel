@@ -77,6 +77,7 @@ def run(folder, root):
     sys.path.insert(0,str(root/"usr/lib/python3/dist-packages"))
     from dns import message, query, flags
     dns.config = folder
+    dns.cfdns.CONFIG = folder
     lib = root/"usr/lib/x86_64-linux-gnu"
     db = sqlite3.connect(folder/"zones.db")
     db.executescript((root/"usr/share/pdns-backend-sqlite3/schema/schema.sqlite3.sql").read_text())
@@ -203,14 +204,14 @@ query-cache-ttl=0
         return io.BytesIO(json.dumps(dict(result=result,success=success)).encode())
     mx = dict(type="MX",name=site["domain"],content="mail.example.org")
     record = dict(type="A",name=site["domain"],content="1.1.1.1",proxied=False)
-    with patch.object(dns.urllib.request,"build_opener") as client:
-        requests = client.return_value.open
+    with patch.object(dns.cfdns, "opener") as client:
+        requests = client.open
         requests.side_effect = [response([],False),response([mx]),response(record),response([mx,record])]
         reject(publish)
         publish()
         calls = [call.args[0] for call in requests.call_args_list]
         assert [req.method for req in calls]==["GET","GET","POST","GET"]
-        assert json.loads(calls[2].data)==dict(record,ttl=300)
+        assert json.loads(calls[2].data)==dict(record,ttl=300,comment="hera:hp_panel_1")
     print("PASS simulated Cloudflare token denial, scoped A write and readback")
 
 

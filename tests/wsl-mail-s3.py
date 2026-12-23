@@ -28,7 +28,7 @@ def rotation(box, manual, history):
 def checks(admin, customer, body):
     probe = dict(body, action='test_s3')
     api('POST', 'mail', probe, customer, 403)
-    assert api('POST', 'mail', probe, admin) == {'ok': True}
+    assert api('POST', 'mail', probe, admin)['ok'] is True
     assert api('POST', 'mail', dict(probe, access='', secret=''), admin)['ok']
     address = 'alice@aksara.mail.test'
     backup = dict(action='backup', address=address, offsite=True)
