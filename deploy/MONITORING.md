@@ -1,6 +1,6 @@
 # Monitoring lokal
 
-Tahap pertama dari [Hybrid Monitoring](../RANCANGAN.md#hybrid-monitoring-dengan-rust-sebagai-bawaan). Pengumpul `lab/monitor.py` berjalan sebagai layanan `hera-monitor` terpisah dari panel dan agen provisioning. Panel hanya membaca hasilnya, jadi panel atau dashboard yang mati tidak menghentikan pengumpulan. Pengumpul berbahasa Python seperti agen lab. Pemindahan ke Rust ditunda sampai modul keluar dari pilot.
+Tahap pertama dari [Hybrid Monitoring](../RANCANGAN.md#hybrid-monitoring-pengumpul-pilot-python-rencana-rust). Pengumpul `lab/monitor.py` berjalan sebagai layanan `hera-monitor` terpisah dari panel dan agen provisioning. Panel hanya membaca hasilnya, jadi panel atau dashboard yang mati tidak menghentikan pengumpulan. Pengumpul berbahasa Python seperti agen lab. Pemindahan ke Rust ditunda sampai modul keluar dari pilot.
 
 ## Yang diukur
 

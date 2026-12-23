@@ -10,4 +10,4 @@ Sertakan versi atau commit, komponen terdampak, dampak, kondisi yang diperlukan,
 
 ## Pengoperasian pilot
 
-Gunakan instalasi terisolasi, batasi akses panel, dan ikuti batas masing-masing integrasi pada [dokumentasi](docs/PANDUAN.md). Hak akses GitHub, DNS, backup, dan operasi server harus diberikan sesempit mungkin. Simpan kredensial di luar source dan repositori.
+Gunakan instalasi terisolasi, batasi akses panel, dan ikuti batas masing-masing integrasi pada [dokumentasi](docs/PANDUAN.md). Verifikasi dua faktor TOTP tersedia opsional per akun, tetapi belum diwajibkan untuk operator; aktifkan bila memungkinkan dan simpan kode pemulihan secara terpisah. Hak akses GitHub, DNS, backup, dan operasi server harus diberikan sesempit mungkin. Simpan kredensial di luar source dan repositori.

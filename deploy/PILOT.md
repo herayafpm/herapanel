@@ -11,6 +11,19 @@ Panel lab menggunakan Nginx. Rincian di bawah mengikuti [urutan penerimaan](../R
 | 5. OpenLiteSpeed | Dua kontainer Docker terisolasi menjalankan PHP dengan UID berbeda. Uji memeriksa soket, batas proses dan memori, rute lama ketika konfigurasi salah serta pemulihan setelah restart kontainer. | Pemeriksaan alamat listener dilakukan oleh skrip uji. Validasi bawaan saja tidak mendeteksi contoh kesalahan itu. Integrasi Native, reverse proxy ke PHP-FPM, webmail dan perbandingan beban setara masih diperlukan sebelum opsi installer dibuka. |
 | 6. Persiapan komersial | Dua reseller terpisah pada handler API. Akses ke antrean admin dan unduhan ditolak. Hanya satu dari dua permintaan bersamaan mendapat slot terakhir. Pencabutan sesi membatalkan pekerjaan tertunda milik sesi itu dan melepas reservasi disk. | Uji memakai SQLite sementara. Audit independen dan pengujian produksi belum dilakukan. |
 
+## Pembaruan validasi lokal 23 Desember 2026
+
+Validasi berikut dijalankan di WSL Ubuntu 24.04 (bukan VPS baru dan bukan audit independen):
+
+- Rust: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` dan `cargo test --locked` lulus (27 unit test dan 6 CLI test). Termasuk regresi kunci SQLite WAL/`SQLITE_BUSY`, vektor TOTP RFC, serta perubahan logging terstruktur.
+- API Node: `session` (memakai `HERA_BIND` alternatif karena panel lab menempati 8787), `login-limits`, `password`, `mfa`, `config`, `https`, `hooks`, `staging`, `dedicated`, `dns-ops` dan `modules` lulus. `tests/mfa.cjs` kini juga memeriksa atribut cookie, penolakan aksi tak dikenal, dan pembatalan tantangan MFA oleh perubahan sandi.
+- Browser: `node tests/mfa-browser.cjs` lulus di Chrome Windows terhadap server WSL sementara (mode `HERA_URL`): pendaftaran, penolakan kode salah, kode pemulihan satu kali, login ulang, reload sesi, penonaktifan dan login biasa kembali. Uji ini juga dijadwalkan di workflow nightly.
+- Python: seluruh suite unit/integrasi CI yang tidak memerlukan lab lulus. Uji lab WSL dijalankan ulang setelah pemasangan unit: `wsl-panel`, `wsl-ops`, `wsl-file-volume`, `wsl-restore`, `wsl-resize`, `wsl-database-move` dan `wsl-purge` (Native dan Container) lulus. `wsl-mail*`, `wsl-dns --panel` (bergantung pada stack email lab), `wsl-openlitespeed` (Docker tidak tersedia) dan `wsl-reboot` (memerlukan shutdown WSL) tidak dijalankan pada sesi ini.
+- Izin database bersama dan unit agen dipasang ulang di lab. Direktori data setgid `2770` milik `hera-panel:hera-data`; berkas `hera.db*` buatan agen diatur ke `0660` oleh `lab/dbconnect.py` dan dapat ditulis akun `hera-panel`. Hardening agen yang dipakai adalah `ProtectClock`, `ProtectHostname`, `LockPersonality` dan `RestrictRealtime`; `ProtectSystem`/`ProtectKernel*` (mount namespace privat menyembunyikan mount situs baru) dan `NoNewPrivileges` (memblokir `newuidmap` setuid Podman rootless) tidak dipakai. Uji lab menemukan dan memverifikasi perbaikan kedua temuan tersebut.
+- CI menjalankan `tests/mfa.cjs`; workflow nightly menjalankan uji peramban termasuk `tests/mfa-browser.cjs` dan volume ext4 terisolasi. Job lab WSL tambahan baru aktif bila variabel repositori `HERA_LAB_RUNNER=true` dan runner `hera-lab` tersedia.
+
+Yang tetap memerlukan validasi eksternal: workflow nightly di GitHub Actions, GitHub App dan Cloudflare nyata, PowerDNS publik/delegasi, OpenLiteSpeed asli, pengiriman email keluar, reboot VPS, pemulihan ke host terpisah, pengujian beban produksi, dan audit independen.
+
 ## Menjalankan kembali pengujian
 
 Setelah putaran pilot pada tabel di atas, pemindahan database juga diuji dengan dua instance MariaDB sementara pada WSL. Uji tersebut tidak menjalankan unit systemd, rute situs, atau database lab; rincian ada di [status uji database khusus](DEDICATED-DB.md#status-uji).
@@ -45,7 +58,10 @@ Jalankan pemeriksaan antarmuka dengan Node di Windows, Chrome, dependensi `ui` d
 ```powershell
 npm --prefix ui run check
 npm --prefix ui run build
+node tests/mfa.cjs
 node tests/mail-audit-csv.mjs
 node tests/mail-cleanup-preview.cjs
 node tests/ops-browser.cjs
+# Uji browser MFA: setel HERA_BIN ke binary Windows GNU, atau HERA_URL + HERA_PASSWORDS ke server sementara
+node tests/mfa-browser.cjs
 ```

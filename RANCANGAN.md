@@ -1,6 +1,6 @@
 # HeraPanel — rancangan v0.15
 
-**Status** Implementasi awal mencakup [CLI dan panel lokal](./README.md), pemeriksaan host, simulasi alokasi situs, login, dashboard per peran serta pengelolaan akun, paket dan situs melalui React, Axum dan SQLite. Data awal memakai contoh. Dashboard menampilkan distribusi aplikasi dan profil isolasi dari database. Prototipe lengkap masih terpisah. Provisioning, pemantauan dan isolasi aktual pada host Linux belum diterapkan.
+**Status** Implementasi pilot mencakup [CLI dan panel lokal](./README.md), pemeriksaan host, simulasi alokasi situs, login dengan verifikasi dua faktor opsional, dashboard per peran, pengelolaan akun, paket dan situs melalui React, Axum dan SQLite, serta agen lab Python untuk provisioning, file, Git, backup, email, DNS, HTTPS dan monitoring di Ubuntu 24.04. Data awal demo memakai contoh. Dashboard menampilkan distribusi aplikasi dan profil isolasi dari database. Prototipe desain lengkap di dashboard.html masih terpisah. Provisioning, pemantauan dan isolasi baru diuji di lab WSL/VPS uji, belum sebagai layanan produksi.
 
 ## Tujuan
 
@@ -14,7 +14,7 @@ Prioritasnya adalah menjaga batas akses per situs sambil menekan penggunaan RAM 
 
 **Hybrid DNS** — Satu instalasi dapat mengelola zona melalui PowerDNS atau penyedia eksternal. Pilih satu sumber pengelolaan aktif per zona. Situs, DNS dan email dapat memakai penyedia berbeda. Untuk pilot satu VPS, usulan bawaan adalah DNS eksternal agar PowerDNS hanya berjalan saat dibutuhkan.
 
-**Hybrid Security** — Rust mengelola kebijakan, jadwal, status, dan respons insiden. Komponen sumber terbuka menangani firewall, pemeriksaan trafik web, analisis log dan pemindaian malware. Usulan profil Advanced untuk pilot menerapkan perlindungan dasar yang sama pada semua situs. Panel menampilkan cakupan aktual setiap kontrol, termasuk pemindaian yang belum tersedia.
+**Hybrid Security** — Panel Rust mengelola kebijakan, jadwal, status dan antrean tindakan; agen lab Python menjalankan operasi server yang diizinkan. Komponen sumber terbuka menangani firewall, pemeriksaan trafik web, analisis log dan pemindaian malware. Usulan profil Advanced untuk pilot menerapkan perlindungan dasar yang sama pada semua situs. Panel menampilkan cakupan aktual setiap kontrol, termasuk pemindaian yang belum tersedia.
 
 **Hybrid Database** — MariaDB bersama menjadi pilihan awal untuk menghemat RAM. Akun hosting yang memerlukan pemisahan proses dapat memakai instance MariaDB khusus. Kedua pilihan tetap memisahkan database dan kredensial setiap situs. Mode database dapat dipilih terpisah dari isolasi Native atau Container.
 
@@ -24,7 +24,7 @@ Prioritasnya adalah menjaga batas akses per situs sambil menekan penggunaan RAM 
 
 **Hybrid Deployment** — Satu instalasi mendukung publikasi manual melalui File Manager atau SFTP dan publikasi dari Git. Setiap situs memilih satu sumber kode aktif. Media, konfigurasi rahasia dan data aplikasi dikelola terpisah dari versi kode.
 
-**Hybrid Monitoring** — Agen Rust mengumpulkan metrik dan mengevaluasi peringatan secara lokal sejak instalasi. Dashboard React dan riwayat singkat tetap berfungsi tanpa layanan eksternal. Admin dapat mengaktifkan ekspor ke Prometheus dan memakai Grafana untuk analisis lintas server.
+**Hybrid Monitoring** — Pengumpul pilot `lab/monitor.py` berjalan sebagai layanan Python terpisah dan mengumpulkan metrik serta mengevaluasi peringatan secara lokal; rencana pemindahan ke Rust ditunda sampai modul keluar dari pilot. Dashboard React dan riwayat singkat tetap berfungsi tanpa layanan eksternal. Admin dapat mengaktifkan ekspor ke Prometheus dan memakai Grafana untuk analisis lintas server.
 
 **Multi OS** — Implementasi dimulai dari Ubuntu Server LTS, dilanjutkan Debian, lalu AlmaLinux dan Rocky Linux. Satu basis kode Rust menangani logika panel. Modul per distribusi menangani paket, layanan, firewall dan kebijakan keamanan. Status dukungan diberikan untuk kombinasi yang telah diuji.
 
@@ -124,8 +124,8 @@ Web panel dan agen berjalan tanpa hak root. Agen mengakses antrean lokal dengan 
 ### Usulan teknologi untuk prototipe
 
 - Gunakan systemd dan cgroups v2 pada setiap target Linux. Web server terpilih menangani HTTPS dan pengalihan domain. Panel, webmail dan situs memakai hostname, cookie khusus host, serta sesi berbeda. Larang pelanggan mengklaim hostname layanan tersebut.
-- Usulan stack untuk prototipe adalah Rust untuk API (Axum), agen dan pengelola layanan lokal, dengan ReactJS, TypeScript dan Vite untuk antarmuka. Sajikan hasil build sebagai aset statis. Keputusan bahasa dan framework dapat ditinjau terpisah dari kebijakan isolasi.
-- Simpan metadata panel dalam SQLite lokal privat dengan antrean penulisan singkat dan terukur. Agen memakai API antrean lokal tanpa membuka file database panel. [SQLite WAL](https://www.sqlite.org/wal.html) melayani satu penulis pada satu waktu. Ukur waktu tunggu tulis dan pindahkan penyimpanan jika terjadi kemacetan. Simpan log volume tinggi terpisah dengan rotasi.
+- Usulan stack untuk prototipe adalah Rust untuk API (Axum), Python untuk agen dan pengelola layanan lokal, dengan ReactJS, TypeScript dan esbuild untuk antarmuka. Sajikan hasil build sebagai aset statis. Keputusan bahasa dan framework dapat ditinjau terpisah dari kebijakan isolasi.
+- Simpan metadata panel dalam SQLite lokal privat dengan antrean penulisan singkat dan terukur. Panel dan agen lab saat ini berbagi database SQLite yang sama dalam mode WAL dengan `busy_timeout` 10 detik dan izin grup `hera-data`; pemisahan agen melalui API antrean lokal tanpa membuka file database panel masih rencana. [SQLite WAL](https://www.sqlite.org/wal.html) melayani satu penulis pada satu waktu. Ukur waktu tunggu tulis dan pindahkan penyimpanan jika terjadi kemacetan. Simpan log volume tinggi terpisah dengan rotasi.
 - Gunakan satu model situs untuk dua cara menjalankan aplikasi. Panel menentukan kebijakan dan agen menerapkannya melalui systemd atau Podman rootless. Web server meneruskan permintaan dinamis ke endpoint privat situs. Batasi akses baca proses bersama ke aset publik yang diperlukan. Layanan email, webmail dan panel memiliki identitas layanan tersendiri di luar kedua mode situs.
 - Gunakan MariaDB bersama atau khusus per akun sesuai paket. Simpan metadata panel dalam penyimpanan privat. Ukur biaya RAM saat idle, waktu mulai, beban WordPress dan Laravel, serta latensi database sebelum menetapkan kepadatan situs.
 
@@ -167,9 +167,9 @@ Tahap 3a dan 3b termasuk satu tahap perluasan keluarga Enterprise Linux. Hasil u
 
 | Kelompok modul | Minimal | Web Hosting | Full Hosting |
 | --- | --- | --- | --- |
-| HeraPanel Core, agen Rust, SQLite dan Module Manager | Bawaan | Bawaan | Bawaan |
+| HeraPanel Core, agen Python lab, SQLite dan Module Manager | Bawaan | Bawaan | Bawaan |
 | Satu web server, PHP, isolasi situs dan File Manager | Bawaan | Bawaan | Bawaan |
-| Security Core, monitoring Rust dan backup Restic | Bawaan | Bawaan | Bawaan |
+| Security Core, monitoring pilot Python dan backup Restic | Bawaan | Bawaan | Bawaan |
 | MariaDB | Opsional | Bawaan | Bawaan |
 | Git Deployment, WordPress Manager dan Laravel Manager | Opsional | Bawaan | Bawaan |
 | Mail Server dan webmail Roundcube | Nanti | Opsional | Bawaan |
@@ -311,7 +311,7 @@ Pengguna membuka **Situs → File Manager**. Nama domain dan jalur relatif selal
 
 ### Batas akses
 
-Pekerja Rust non-root beroperasi dalam lingkungan terisolasi dengan volume situs yang ditugaskan. Panel tidak menerima jalur absolut host dari browser. Buka target relatif terhadap direktori situs menggunakan mekanisme seperti [openat2](https://man7.org/linux/man-pages/man2/openat2.2.html) dengan batas direktori dan larangan mengikuti symlink. Terapkan pada sumber, tujuan dan direktori induk. Tampilkan tautan seperti `public/storage` milik Laravel tanpa menelusurinya melalui File Manager. Pengguna mengelola file melalui direktori asli yang diizinkan.
+Pekerja Python non-root beroperasi dalam lingkungan terisolasi dengan volume situs yang ditugaskan. Panel tidak menerima jalur absolut host dari browser. Buka target relatif terhadap direktori situs menggunakan mekanisme seperti [openat2](https://man7.org/linux/man-pages/man2/openat2.2.html) dengan batas direktori dan larangan mengikuti symlink. Terapkan pada sumber, tujuan dan direktori induk. Tampilkan tautan seperti `public/storage` milik Laravel tanpa menelusurinya melalui File Manager. Pengguna mengelola file melalui direktori asli yang diizinkan.
 
 Pisahkan hak membaca, mengunduh, menulis konten, mengubah kode, mengubah izin dan menghapus permanen. Periksa semua jalur penulisan termasuk penggantian nama, pemulihan, ekstraksi, dan pemindahan file. Izin unggah media tidak memberi hak menerbitkan kode. Perlakukan hak menerbitkan kode sebagai akses tepercaya ke rahasia yang dapat dibaca aplikasi, meskipun panel menyembunyikan file konfigurasi. Reseller tidak otomatis memperoleh akses file. Pencabutan akses, perpindahan mode atau karantina membatalkan otorisasi sesi lama dan menahan pekerjaan yang belum diterapkan.
 
@@ -390,11 +390,11 @@ Pemulihan satu situs dilakukan ke database sementara dengan kredensial terbatas.
 
 | Lapisan | Pelaksana | Kebijakan awal |
 | --- | --- | --- |
-| Kebijakan dan audit | Modul Rust di panel dan agen lokal | Otorisasi per akun dan situs, MFA operator, batas percobaan login, penjadwalan, riwayat tindakan dan pemulihan konfigurasi |
+| Kebijakan dan audit | Panel Rust dan agen Python lokal | Otorisasi per akun dan situs, MFA operator TOTP opsional (belum diwajibkan), batas percobaan login, penjadwalan, riwayat tindakan dan pemulihan konfigurasi |
 | Firewall server | firewalld atau nftables sesuai profil OS | Izinkan layanan yang diaktifkan admin. Pisahkan aturan dasar dari daftar blokir sementara. Pertahankan aturan terakhir saat panel berhenti. |
 | Perlindungan HTTP | ModSecurity dan OWASP Core Rule Set (CRS) | Terapkan di web server publik untuk Native dan Container. Mulai dengan pencatatan, lalu aktifkan blokir setelah uji aplikasi. |
 | Analisis log | CrowdSec dan komponen pemblokiran yang sesuai | Uji dalam mode observasi. Setelah validasi, batasi durasi blokir dan cakupan dampaknya. |
-| Integritas file | Agen Rust dengan pekerja terbatas per situs | Bandingkan checksum file aplikasi dengan acuan dari rilis tepercaya. Bedakan perubahan deployment, cache, unggahan dan perubahan kode tak terduga. |
+| Integritas file | Agen Python dengan pekerja terbatas per situs | Bandingkan checksum file aplikasi dengan acuan dari rilis tepercaya. Bedakan perubahan deployment, cache, unggahan dan perubahan kode tak terduga. |
 | Malware | ClamAV | Pindai salinan hanya baca dengan sumber daya terbatas. Catat file yang dilewati, kegagalan dan usia basis data deteksi. Jangan hapus file otomatis. |
 | Email | Rspamd dan kebijakan Postfix | Pertahankan penyaringan spam dan kuota kirim. Laporkan pemindaian antivirus lampiran secara terpisah bila tersedia. |
 
@@ -509,7 +509,7 @@ Rujukan fitur dan integrasi meliputi [Email cPanel](https://docs.cpanel.net/cpan
 
 ### Penyimpanan dan alur kerja
 
-1. Agen Rust menjadwalkan backup, memeriksa ruang kosong dan menyiapkan salinan data yang konsisten. Gunakan ID akun dan situs yang stabil agar pergantian domain tidak mengubah kepemilikan backup. Jalankan satu pekerjaan berat pada satu waktu untuk pilot VPS kecil.
+1. Agen Python menjadwalkan backup, memeriksa ruang kosong dan menyiapkan salinan data yang konsisten. Gunakan ID akun dan situs yang stabil agar pergantian domain tidak mengubah kepemilikan backup. Jalankan satu pekerjaan berat pada satu waktu untuk pilot VPS kecil. (Rencana pemindahan agen ke Rust ditunda sampai di luar pilot.)
 2. Simpan snapshot Restic pada volume lokal privat di luar direktori situs. Pisahkan repositori per akun hosting dan sediakan repositori tersendiri untuk konfigurasi server. Restic menyimpan data secara inkremental dengan deduplikasi dalam setiap repositori. Hindari memasukkan repositori, cache dan direktori kerja backup ke sumber cadangan.
 3. Setelah snapshot lokal lengkap, gunakan `restic copy` untuk menyalin snapshot itu ke repositori eksternal di S3-compatible, SFTP atau rest-server pada mesin terpisah. Saat inisialisasi tujuan, salin parameter pemotongan data sesuai [panduan Restic](https://restic.readthedocs.io/en/stable/045_working_with_repos.html). Gunakan rahasia berbeda untuk kedua repositori. Catat ID snapshot sumber dan tujuan dalam satu catatan pekerjaan.
 4. Pastikan snapshot tujuan tersedia dan cocok dengan daftar komponen yang diharapkan. Bila penyalinan gagal, tampilkan **Lokal berhasil · Eksternal tertunda**, beri tahu operator, pertahankan sumber dan ulangi penyalinan tanpa membuat snapshot baru. Jika ada file yang gagal dibaca, tandai hasil tidak lengkap. Jangan majukan waktu backup lengkap terakhir.
@@ -541,11 +541,11 @@ Pelanggan hanya dapat memulihkan objek dalam cakupan izin aktifnya. Panel memver
 
 Usulan pilot adalah pemeriksaan struktur kedua repositori setiap minggu, pemeriksaan isi dengan `restic check --read-data` setiap bulan sesuai anggaran transfer, uji pemulihan satu situs dan mailbox setiap bulan, serta simulasi kehilangan VPS setiap tiga bulan. Catat waktu sejak data terakhir yang bisa dipulihkan dan durasi pemulihan aktual. Gunakan hasilnya untuk menentukan target kehilangan data (RPO) dan waktu pemulihan (RTO) per paket. Lihat [panduan pemulihan CISA](https://www.cisa.gov/sites/default/files/2025-03/StopRansomware-Guide%20508.pdf#page=5).
 
-## Hybrid Monitoring dengan Rust sebagai bawaan
+## Hybrid Monitoring (pengumpul pilot Python, rencana Rust)
 
 ### Alur dan cakupan
 
-Modul pengumpul di agen Rust membaca statistik sistem dan layanan dengan hak baca minimum. Agen menyimpan sampel terbaru dalam memori terbatas dan menulis ringkasan secara berkelompok ke SQLite lokal khusus metrik. Pisahkan penyimpanan ini dari database akun dan antrean pekerjaan. API panel memeriksa izin sebelum mengirim ringkasan ke dashboard React. Membuka lebih banyak tab tidak menambah frekuensi pengumpulan data.
+Pengumpul `lab/monitor.py` (Python) membaca statistik sistem dan layanan dengan hak baca minimum. Pengumpul menyimpan sampel terbaru dalam memori terbatas dan menulis ringkasan secara berkelompok ke SQLite lokal khusus metrik. Pisahkan penyimpanan ini dari database akun dan antrean pekerjaan. API panel memeriksa izin sebelum mengirim ringkasan ke dashboard React. Membuka lebih banyak tab tidak menambah frekuensi pengumpulan data. Pemindahan pengumpul ke Rust ditunda sampai modul keluar dari pilot; rencana di bawah tetap menjadi acuan cakupan.
 
 | Tampilan | Sumber dan metrik | Batas interpretasi |
 | --- | --- | --- |
@@ -664,7 +664,7 @@ Jalankan tahap produk pertama pada Ubuntu. Ulangi pengujian di VM bersih setiap 
 | Putuskan Prometheus atau hentikan dashboard | Agen tetap mengumpulkan data dan mengirim peringatan lokal. Saat agen berhenti, sampel lama ditandai kedaluwarsa. |
 | Worker terus gagal atau situs dikarantina | Percobaan pemulihan berhenti sesuai batas. Situs yang sengaja dihentikan tidak dijalankan ulang. |
 | Ruang histori hampir habis dan banyak tab terbuka | Pengumpulan tetap terbatas, audit utuh dan rentang grafik sesuai sampel yang ada. |
-| VPS 2, 4 dan 8 GiB | Bandingkan CPU, RAM, penulisan disk dan latensi aplikasi tanpa pengumpul di lab, dengan Rust lokal, lalu dengan ekspor Prometheus aktif. |
+| VPS 2, 4 dan 8 GiB | Bandingkan CPU, RAM, penulisan disk dan latensi aplikasi tanpa pengumpul di lab, dengan pengumpul pilot Python, lalu dengan ekspor Prometheus aktif. |
 
 ### Syarat lulus Hybrid Deployment
 

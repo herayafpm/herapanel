@@ -13,6 +13,7 @@ wsl -d Ubuntu-24.04 -u root -- grep "^admin " /root/hera-panel-login
 Di **Situs web**, buat situs di bawah pelanggan aktif dan pilih aplikasi serta mode. Admin memilih **Terapkan di server** untuk membuat layanan nyata. Tombol **Kuota** mengubah CPU, RAM dan jumlah tugas atau mencoba ulang pekerjaan gagal. Agen memproses beberapa situs sekaligus: maksimal empat pekerjaan, satu per situs, dengan batas dua instalasi awal, dua backup atau restore berat, dan satu restore penuh pada saat yang sama. Pekerjaan lain untuk situs yang sedang sibuk menunggu gilirannya. **Berjalan** adalah hasil pemeriksaan saat penerapan terakhir. Panel memuat ulang data setiap empat detik. Pemeriksaan kesehatan kontinu belum tersedia.
 
 - `hera-panel.service` berjalan sebagai pengguna hera-panel dengan SQLite di `/var/lib/hera-panel/data/hera.db`. Opsi `HERA_PROVISION=1` mengaktifkan aksi admin Deploy. `hera-agent.service` berjalan sebagai root dari salinan kode tepercaya di `/opt/hera/lab`. Jangan membuka akses panel atau situs ini ke internet.
+- Panel dan agen berbagi database SQLite yang sama dalam mode WAL dengan `busy_timeout` 10 detik. Installer membuat grup `hera-data`, menambahkan `hera-panel` ke grup itu, memakai direktori data setgid `2770` milik `hera-panel:hera-data`, dan menyelaraskan berkas `hera.db*`. Panel memakai `UMask=0077`; agen memakai umask bawaan agar artefak situs tetap 0644/0755, lalu `lab/dbconnect.py` memaksa pembuatan WAL/SHM dan mengatur `hera.db*` ke `0660` agar berkas buatan root dapat ditulis panel melalui grup `hera-data`. Unit agen tetap berjalan sebagai root untuk operasi systemd, mount, chown, layanan dan Podman rootless. Opsi hardening yang dipakai hanya `ProtectClock`, `ProtectHostname`, `LockPersonality` dan `RestrictRealtime`; `ProtectSystem`/`ProtectKernel*` tidak dipakai karena mount namespace privat menyembunyikan mount situs baru, sedangkan `NoNewPrivileges` tidak dipakai karena diwarisi ke Podman dan memblokir helper setuid `newuidmap`. Galat database, HTTP 5xx dan kegagalan agen dicatat sebagai JSON terstruktur ke stderr; lihat `sudo journalctl -u hera-panel -u hera-agent`.
 - Nginx `hera-sites.service` menggunakan HTTP 127.0.0.1:18788 dan HTTPS 127.0.0.1:18443 untuk situs bersertifikat. Gunakan Host sesuai nama domain. Port 18787 tetap untuk benchmark. Tiga situs demo yang sudah diterapkan bisa diuji dari PowerShell.
 
 ```powershell
@@ -46,6 +47,10 @@ Di Windows gunakan jalur `.\target\debug\hera.exe`.
 Jalankan `init-demo` sekali dan simpan sandi acak yang dicetak di terminal pribadi. Untuk sesi berikutnya cukup jalankan `serve`. Buka [panel lokal](http://127.0.0.1:8787) dengan akun admin, studio (reseller), aksara, selaras atau bumi (pelanggan). Hentikan server dengan Ctrl+C. Gunakan direktori kerja yang sama agar database tetap berada di `data/hera.db`.
 
 Akun, paket dan situs di `init-demo` adalah data contoh dengan ID tetap, hanya untuk pengembangan. Panel ini untuk pengembangan lokal melalui HTTP loopback saja. Jangan publikasikan lewat proxy. Sesi berumur satu jam dan diperpanjang setiap ada aksi yang berhasil (polling tidak menghitung). Login dibatasi 8 kegagalan per menit untuk setiap nama akun. Saat startup, akun demo versi sebelumnya otomatis mendapat paket awal. Situs awal adalah data contoh. Perubahan formulir disimpan permanen di SQLite. Prototipe lengkap di dashboard.html tetap terpisah.
+
+### Verifikasi dua faktor (TOTP)
+
+Verifikasi dua faktor bersifat opsional per akun panel dan diaktifkan dari menu **Verifikasi dua faktor**. Parameter TOTP mengikuti standar autentikator: SHA-1, 6 digit, periode 30 detik, toleransi ±1 langkah, dengan pencegahan pemakaian ulang kode. Pendaftaran menampilkan kunci rahasia dan tautan `otpauth` selama 10 menit. Setelah kode dikonfirmasi, panel membuat 8 kode pemulihan satu kali yang hanya ditampilkan sekali; kode pemulihan disimpan sebagai hash SHA-256 dan rahasia TOTP disimpan di database SQLite privat. Saat masuk dengan MFA aktif, `/api/login` mengembalikan `{"mfa":true}` dan cookie tantangan `hera_mfa` berumur 5 menit tanpa membuat sesi; `/api/login/mfa` memverifikasi kode TOTP atau kode pemulihan lalu membuat cookie sesi `hera`. Menonaktifkan MFA memerlukan sandi saat ini dan kode TOTP atau kode pemulihan yang belum dipakai. Percobaan pendaftaran, verifikasi login, dan penonaktifan dibatasi per akun; perubahan sandi menghapus seluruh tantangan MFA yang tertunda. Uji API: `node tests/mfa.cjs`. Uji browser Chrome: `node tests/mfa-browser.cjs`.
 
 ### Pengaturan lewat variabel lingkungan
 
@@ -102,11 +107,11 @@ Situs yang sudah dipasang dihentikan dulu dan datanya dihapus permanen setelah 7
 
 API menerima sesi melalui cookie. GET `/api/me` mengirim ringkasan sesuai peran. POST `/api/manage` memakai JSON dengan field `action` dan header `X-Hera: 1`. Lihat [contoh uji API](../tests/session.cjs) untuk operasi Plan, Account, Site, Pause, Suspend dan Delete. Setiap mutasi memeriksa ulang sesi, izin dan kuota dalam transaksi.
 
-Untuk memperbarui bundle setelah mengubah React, jalankan `npm --prefix ui ci` lalu `npm --prefix ui run build` sebelum membangun Rust. Bundle yang sudah dibuat disertakan di binary. Uji integrasi dengan `node tests/session.cjs` setelah build saat port 8787 kosong. Uji batas login dan perpanjangan sesi dengan `node tests/login-limits.cjs`. Setel TEST_BROWSER=1 bila Playwright dan Chrome tersedia.
+Untuk memperbarui bundle setelah mengubah React, jalankan `npm --prefix ui ci` lalu `npm --prefix ui run build` sebelum membangun Rust. Bundle yang sudah dibuat disertakan di binary. Uji integrasi dengan `node tests/mfa.cjs` dan `node tests/session.cjs` setelah build saat port yang sesuai kosong (uji MFA memakai port 19012, uji sesi memakai `HERA_BIND`). Uji batas login dan perpanjangan sesi dengan `node tests/login-limits.cjs`. Setel TEST_BROWSER=1 bila Playwright dan Chrome tersedia. Uji browser alur MFA memakai `node tests/mfa-browser.cjs` (port 19013; di Windows dapat memakai `HERA_URL` dan `HERA_PASSWORDS` untuk server WSL sementara atau `HERA_BIN` untuk binary Windows GNU).
 
 ## Menjalankan dari source
 
-Gunakan Rust stable dan Cargo dari direktori proyek. Linux dan macOS memakai SQLite bundled dan memerlukan compiler C. Tidak ada langkah tambahan. Urutan yang sama dijalankan CI di [workflow](../.github/workflows/ci.yml): format, clippy, test, typecheck UI, build UI lalu uji integrasi.
+Gunakan Rust stable dan Cargo dari direktori proyek. Linux dan macOS memakai SQLite bundled dan memerlukan compiler C. Tidak ada langkah tambahan. Urutan yang sama dijalankan CI di [workflow](../.github/workflows/ci.yml): format, clippy, test, typecheck UI, build UI lalu uji integrasi. [Nightly workflow](../.github/workflows/nightly.yml) menjalankan uji peramban (termasuk `tests/mfa-browser.cjs`) dan volume ext4 terisolasi, serta uji lab WSL tambahan bila variabel repositori `HERA_LAB_RUNNER=true` dan runner `hera-lab` tersedia.
 
 ```sh
 cargo test --locked
@@ -116,16 +121,20 @@ cargo run --locked -- doctor
 
 ### Build Windows GNU dengan toolchain lokal (opsional)
 
-Target `x86_64-pc-windows-gnu` memakai `winsqlite3.dll` bawaan Windows, bukan SQLite bundled. Linker membutuhkan import library `.tools/libsqlite3.a` di root proyek, misalnya hasil `gendef` dan `dlltool` dari MinGW. Berkas itu dan toolchain portabel di `.tools/` tidak disertakan dalam source (folder itu ada di `.gitignore`). Bila berkasnya tidak ada, `build.rs` menghentikan build dengan pesan yang menjelaskan hal ini. Toolchain portabel dan npm lokal dapat diarahkan lewat sesi PowerShell.
+Build Windows native yang didukung adalah target `x86_64-pc-windows-gnu`. Target ini memakai `winsqlite3.dll` bawaan Windows, bukan SQLite bundled. Linker membutuhkan import library `.tools/libsqlite3.a` di root proyek, misalnya hasil `gendef` dan `dlltool` dari MinGW. Berkas itu dan toolchain portabel di `.tools/` tidak disertakan dalam source (folder itu ada di `.gitignore`). Bila berkasnya tidak ada, `build.rs` menghentikan build dengan pesan yang menjelaskan hal ini. Toolchain portabel dan npm lokal dapat diarahkan lewat sesi PowerShell.
 
 ```powershell
 $env:CARGO_HOME = "$PWD\.tools\cargo"
 $env:RUSTUP_HOME = "$PWD\.tools\rustup"
 $env:Path = "$PWD\.tools\mingw64\bin;$env:CARGO_HOME\bin;$env:Path"
-cargo test --locked
+rustup target add x86_64-pc-windows-gnu
+cargo build --locked --target x86_64-pc-windows-gnu
+cargo test --locked --target x86_64-pc-windows-gnu
 node .tools/package/bin/npm-cli.js --prefix ui run build
-.\target\debug\hera.exe plan .\examples\sites.json
+.\target\x86_64-pc-windows-gnu\debug\hera.exe plan .\examples\sites.json
 ```
+
+Bila toolchain GNU belum tersedia, gunakan WSL Ubuntu 24.04 untuk build dan uji seperti pada bagian lab di atas. `cargo build --locked` dengan target MSVC bawaan Windows bukan jalur yang didukung proyek ini.
 
 ## Aturan simulasi
 
@@ -198,7 +207,7 @@ Untuk memeriksa status gunakan `sudo systemctl status hera-db`. Untuk administra
 
 `doctor` memeriksa Ubuntu 24.04 x86-64, systemd, pengendali cgroups v2 dan AppArmor. Status berkas Podman hanya informasi. Kode keluar 1 di Windows memang diharapkan. Pemeriksaan ini belum memvalidasi delegasi cgroup, jaringan, kuota disk, profil AppArmor per layanan, Quadlet, atau kesiapan Podman rootless.
 
-Yang belum ada atau belum teruji: database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL (skrip verifikasi dan perbaikan otomatis sudah ada, [deploy/REBOOT.md](../deploy/REBOOT.md), tetapi belum pernah dijalankan di lab), delegasi DNS publik dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](../deploy/PILOT.md), [lab/BENCHMARK.md](../lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
+Yang belum ada atau belum teruji: verifikasi dua faktor belum diwajibkan untuk operator (alur API dan browser Chrome sudah diuji lokal; workflow nightly belum dijalankan di GitHub Actions), database Dedicated (hanya MariaDB bersama), pemulihan terkontrol setelah reboot WSL (skrip verifikasi dan perbaikan otomatis sudah ada, [deploy/REBOOT.md](../deploy/REBOOT.md), tetapi belum pernah dijalankan di lab), delegasi DNS publik, pengujian layanan eksternal nyata (GitHub, Cloudflare, PowerDNS publik, OpenLiteSpeed, email keluar, reboot VPS, restore ke host terpisah) dan audit keamanan independen. Worker, cron, Composer, SFTP, batas kuota dan volume, serta latensi di bawah beban sudah diuji. Hasilnya ada di [PILOT.md](../deploy/PILOT.md), [lab/BENCHMARK.md](../lab/BENCHMARK.md) dan laporan uji panjang di bawah. Perintah CLI (`doctor`, `plan`, `matrix`) berdiri sendiri. Dashboard tidak memakainya, dan keduanya tidak saling memanggil.
 
 ## Benchmark web WSL
 

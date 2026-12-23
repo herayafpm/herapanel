@@ -1,0 +1,59 @@
+name: Nightly
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * *"
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run check
+      - run: npm --prefix ui run build
+      - name: Siapkan Playwright dan Chrome
+        run: |
+          mkdir -p .tools
+          npm install --prefix .tools --no-save --package-lock=false playwright
+          node .tools/node_modules/playwright-core/cli.js install --with-deps chrome
+      - run: cargo build --locked
+      - name: Uji logika UI dan peramban
+        env:
+          NODE_PATH: ${{ github.workspace }}/.tools/node_modules
+        run: |
+          node tests/i18n.mjs
+          node tests/mail-audit-csv.mjs
+          node tests/monitoring-ui.mjs
+          node tests/mail-cleanup-preview.cjs
+          node tests/tool-directory-browser.cjs
+          node tests/mfa-browser.cjs
+          TEST_BROWSER=1 node tests/session.cjs
+      - name: Uji pekerja berkas pada volume ext4 terisolasi
+        run: |
+          sudo install -d -m 0755 /srv/hera/sites
+          sudo unshare --mount --propagation private python3 -B tests/wsl-file-volume.py
+  lab:
+    # Nightly lab tests require a self-hosted runner with the Ubuntu 24.04 lab
+    # from deploy/PILOT.md. Enable them by setting the repository variable
+    # HERA_LAB_RUNNER=true.
+    if: vars.HERA_LAB_RUNNER == 'true'
+    runs-on: [self-hosted, linux, hera-lab]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked
+      - name: Uji lab WSL
+        run: |
+          sudo python3 -B tests/wsl-panel.py
+          sudo python3 -B tests/wsl-ops.py
+          sudo python3 -B tests/wsl-mail.py
+          sudo python3 -B tests/wsl-mail-tenants.py
+          sudo python3 -B tests/wsl-mail-controls.py
+          sudo python3 -B tests/wsl-mail-continuity.py

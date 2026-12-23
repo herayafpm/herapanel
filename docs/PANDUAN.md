@@ -2,7 +2,7 @@
 
 Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran, status situs, serta layanan yang terpasang. Fitur operasi server memerlukan panel Linux dan agen yang disiapkan sesuai [README](../README.md); demo lokal saja belum memasang situs. Gambar dibuat dari API dan data contoh, bukan data server atau akun GitHub sebenarnya.
 
-**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Monitoring](#monitoring) · [Email](#email-internal)
+**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Monitoring](#monitoring) · [Email](#email-internal) · [Verifikasi dua faktor](#verifikasi-dua-faktor)
 
 ## Navigasi dan pencarian
 
@@ -34,7 +34,19 @@ Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Per
 2. Isi kata sandi saat ini, kata sandi baru dan konfirmasinya. Sandi baru harus berukuran 12–128 byte UTF-8.
 3. Pilih **Simpan**. Jika berhasil, seluruh sesi akun ini berakhir dan Anda harus masuk kembali dengan sandi baru. Pekerjaan yang masih mengantre pada sesi yang dicabut dibatalkan; pekerjaan yang sudah berjalan mengikuti pemeriksaan agen yang berlaku.
 
-Percobaan perubahan dibatasi per akun. Sandi panel berbeda dari sandi mailbox, database atau GitHub.
+Percobaan perubahan dibatasi per akun. Sandi panel berbeda dari sandi mailbox, database atau GitHub. Perubahan sandi juga membatalkan tantangan login dua faktor yang belum selesai.
+
+## Verifikasi dua faktor
+
+Verifikasi dua faktor bersifat opsional untuk setiap akun panel. Kata sandi tetap diperlukan.
+
+1. Buka **Verifikasi dua faktor** dari menu utama atau kelompok **Preferensi akun**, lalu pilih **Aktifkan verifikasi dua faktor**.
+2. Buka aplikasi autentikator (TOTP, SHA-1, 6 digit, 30 detik), lalu tambahkan akun memakai kunci rahasia atau tautan `otpauth` yang ditampilkan. Kunci pendaftaran berlaku 10 menit dan jangan dibagikan.
+3. Masukkan kode 6 digit untuk mengonfirmasi. Panel menampilkan **8 kode pemulihan satu kali**; simpan di tempat aman karena kode hanya ditampilkan sekali.
+4. Saat masuk berikutnya, masukkan nama dan sandi, lalu kode 6 digit atau salah satu kode pemulihan. Tantangan login berlaku 5 menit. Kode TOTP yang sudah dipakai tidak dapat diulang.
+5. Untuk menonaktifkan, buka kembali **Verifikasi dua faktor** dan masukkan sandi saat ini beserta kode verifikasi atau kode pemulihan yang belum dipakai. Jika perangkat autentikator hilang, gunakan kode pemulihan yang tersisa.
+
+Percobaan verifikasi yang gagal dibatasi per akun. Jika seluruh kode pemulihan hilang dan perangkat autentikator tidak tersedia, operator perlu memulihkan akses melalui database panel secara langsung; jangan menonaktifkan verifikasi dua faktor tanpa verifikasi faktor yang sah.
 
 ## Membuat dan mengelola situs
 

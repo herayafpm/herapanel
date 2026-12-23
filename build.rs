@@ -11,7 +11,7 @@ fn main() {
         if !library.exists() {
             panic!(
                 "Build Windows GNU membutuhkan import library untuk winsqlite3.dll di {}. \
-                 Buat berkas itu atau bangun di Linux/macOS. Lihat README, bagian \
+                 Buat berkas itu atau bangun di Linux/macOS. Lihat docs/REFERENSI.md, bagian \
                  'Build Windows GNU dengan toolchain lokal'.",
                 library.display()
             );

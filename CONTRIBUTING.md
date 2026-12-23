@@ -16,7 +16,7 @@ cargo build --locked
 ./target/debug/hera serve
 ```
 
-`init-demo` membuat data dan mencetak sandi acak; jalankan sekali pada direktori data baru dan simpan keluaran secara privat. Di Windows nama binary berakhiran `.exe`. Perintah instalasi lab dan uji WSL tertentu mengubah layanan dan data; baca skripnya dan gunakan mesin khusus sebelum menjalankannya.
+`init-demo` membuat data dan mencetak sandi acak; jalankan sekali pada direktori data baru dan simpan keluaran secara privat. Di Windows, build yang didukung memakai target GNU dan import library SQLite lokal seperti dijelaskan di [referensi Windows](docs/REFERENSI.md#build-windows-gnu-dengan-toolchain-lokal-opsional); atau gunakan WSL Ubuntu 24.04. Perintah instalasi lab dan uji WSL tertentu mengubah layanan dan data; baca skripnya dan gunakan mesin khusus sebelum menjalankannya.
 
 ## Memeriksa perubahan
 
@@ -31,7 +31,7 @@ node tests/i18n.mjs
 npm --prefix ui run build
 ```
 
-Jalankan tes agen Python yang relevan untuk perubahan `lab/`, dan tes browser saat mengubah alur antarmuka. [Panduan operasional](deploy/OPERASI.md) menjelaskan beberapa uji yang memerlukan lab. Sertakan hasil dan bagian yang belum bisa diuji dalam pull request.
+Setelah `cargo build --locked`, uji API juga dapat dijalankan dengan `node tests/mfa.cjs`, `node tests/session.cjs`, `node tests/login-limits.cjs` dan `node tests/password.cjs`. Uji browser alur MFA memakai `node tests/mfa-browser.cjs` dengan Chrome dan Playwright Core (mode `HERA_URL`/`HERA_PASSWORDS` tersedia untuk server WSL sementara). Jalankan tes agen Python yang relevan untuk perubahan `lab/`, dan tes browser saat mengubah alur antarmuka. [Nightly workflow](.github/workflows/nightly.yml) menjalankan uji peramban (termasuk MFA) dan volume ext4 terisolasi; uji lab WSL tambahan aktif bila variabel repositori `HERA_LAB_RUNNER=true` dan runner `hera-lab` tersedia. [Panduan operasional](deploy/OPERASI.md) menjelaskan beberapa uji yang memerlukan lab. Sertakan hasil dan bagian yang belum bisa diuji dalam pull request.
 
 ## Mengirim perubahan
 

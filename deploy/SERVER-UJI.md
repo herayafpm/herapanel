@@ -8,6 +8,10 @@ VPS Ubuntu 24.04 x86-64, 1 vCPU dan 4 GB RAM berhasil menjalankan lab dengan cgr
 
 Panel dan frontend situs mendengarkan di loopback; panel berhasil diakses melalui SSH tunnel. Setelah pengujian, sudo tanpa sandi sementara dicabut. Pada pemeriksaan sesaat sistem memiliki sekitar 3,1 GiB RAM tersedia dan 43 GiB disk bebas; ini bukan pengukuran kapasitas atau beban produksi. Backup fixture penghapusan dipertahankan di server. VPS reboot, pemulihan ke host terpisah, integrasi penyedia nyata dan audit independen belum diuji.
 
+## Pembaruan validasi lokal 23 Desember 2026
+
+Di WSL Ubuntu 24.04 (bukan VPS baru) 27 unit test Rust, 6 CLI test, uji API Node (termasuk `tests/mfa.cjs`), uji browser MFA di Chrome terhadap server WSL sementara, suite Python unit/integrasi CI yang tidak memerlukan lab, typecheck/build UI dan pemindai i18n lulus. Uji lab WSL terbatas (`wsl-panel`, `wsl-ops`, `wsl-file-volume`, `wsl-restore`, `wsl-resize`, `wsl-database-move`, `wsl-purge` Native/Container) juga lulus. Perubahan mencakup SQLite WAL dengan `busy_timeout` 10 detik dan izin grup `hera-data`, hardening `hera-agent.service`, logging JSON terstruktur, serta verifikasi dua faktor TOTP opsional. Unit `hera-agent.service` sudah dipasang ulang dan aktif di lab; `ProtectSystem`/`ProtectKernel*` dan `NoNewPrivileges` sengaja tidak dipakai agar mount situs baru dan Podman rootless berfungsi. `wsl-mail*`, `wsl-dns --panel`, `wsl-openlitespeed` dan `wsl-reboot` tidak dijalankan pada sesi ini. Gunakan prosedur di bawah pada VPS/server uji untuk memvalidasi ulang, lalu lanjutkan ke butir 4 dan 5 sebelum mempertimbangkan produksi.
+
 ## Pemeriksaan awal
 
 Setelah server tersedia dan aksesnya diberikan melalui mekanisme yang disetujui, catat versi OS dan kernel, arsitektur, ruang disk, RAM, status systemd, cgroup v2 dan AppArmor. Periksa port dan layanan yang sudah ada sebelum memasang paket. Jangan menghentikan layanan yang tidak dibuat untuk lab. Tinjau `README.md`, `deploy/PILOT.md`, `deploy/OPERASI.md`, dan installer sebelum menjalankan perintah yang mengubah sistem.

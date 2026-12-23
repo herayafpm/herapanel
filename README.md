@@ -1,6 +1,6 @@
 # HeraPanel
 
-HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen Linux terpisah menjalankan operasi server yang diizinkan.
+HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen lab Python (`lab/`) menjalankan operasi server yang diizinkan.
 
 **[Panduan pengguna](docs/PANDUAN.md)** · **[Kontribusi](CONTRIBUTING.md)** · **[Keamanan](SECURITY.md)** · **[Lisensi Apache 2.0](LICENSE)**
 
@@ -15,6 +15,7 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 ### Yang dapat dicoba
 
 - Membuat akun, paket dan situs, serta meninjau status dan alokasi.
+- Mengubah kata sandi sendiri dan mengaktifkan verifikasi dua faktor (TOTP) opsional dengan kode pemulihan.
 - Mengelola file situs, rilis Git, backup, volume, dan DNS melalui halaman alat terpisah pada instalasi Linux yang sesuai.
 - Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
 - Meninjau monitoring, rencana modul, dan email internal ketika layanan terkait tersedia.
@@ -34,6 +35,7 @@ Perubahan dokumentasi, perbaikan bug dan pengujian diterima. Mulai dari [CONTRIB
 | --- | --- |
 | Situs, file, Git, backup, volume dan DNS | [Panduan pengguna](docs/PANDUAN.md) · [Operasi situs](deploy/OPERASI.md) |
 | Akun, paket dan database situs | [Akun dan paket](docs/PANDUAN.md#akun-dan-paket) · [Database situs](docs/PANDUAN.md#database-khusus) · [Database khusus](deploy/DEDICATED-DB.md) |
+| Keamanan akun | [Ubah kata sandi](docs/PANDUAN.md#ubah-kata-sandi-akun-sendiri) · [Verifikasi dua faktor](docs/PANDUAN.md#verifikasi-dua-faktor) |
 | GitHub dan staging | [GitHub App](deploy/GITHUB-APP.md) · [Webhook](deploy/WEBHOOK.md) · [Staging](deploy/STAGING.md) |
 | DNS dan HTTPS | [Cloudflare](deploy/CLOUDFLARE.md) · [HTTPS panel](deploy/HTTPS.md) |
 | Layanan server | [Monitoring](deploy/MONITORING.md) · [Module Manager](deploy/MODULES.md) · [Email](deploy/EMAIL-INTERNAL.md) |
@@ -51,15 +53,15 @@ cargo build --locked
 ./target/debug/hera serve
 ```
 
-Buka `http://127.0.0.1:8787`. Di Windows, gunakan `.\target\debug\hera.exe` sebagai nama binary. Jalankan `init-demo` sekali di direktori data baru dan simpan sandi acak yang dicetak di terminal pribadi. Dashboard demo tidak memasang atau menjalankan layanan hosting. Untuk pengaturan, variabel lingkungan dan Linux lab, baca [referensi instalasi](docs/REFERENSI.md).
+Buka `http://127.0.0.1:8787`. Di Windows, gunakan `.\target\debug\hera.exe` sebagai nama binary. Build Windows memerlukan target GNU dan import library SQLite lokal seperti dijelaskan di [referensi Windows](docs/REFERENSI.md#build-windows-gnu-dengan-toolchain-lokal-opsional); alternatifnya jalankan build dan uji dengan WSL. Jalankan `init-demo` sekali di direktori data baru dan simpan sandi acak yang dicetak di terminal pribadi. Dashboard demo tidak memasang atau menjalankan layanan hosting. Untuk pengaturan, variabel lingkungan dan Linux lab, baca [referensi instalasi](docs/REFERENSI.md).
 
 ## Arsitektur
 
 | Direktori | Isi |
 | --- | --- |
-| `src/` | Panel dan API Rust/Axum, sesi dan SQLite |
+| `src/` | Panel dan API Rust/Axum, sesi, MFA/TOTP dan SQLite |
 | `ui/` | Dashboard React/TypeScript dan bundle |
-| `lab/` | Agen dan alat provisioning Linux |
+| `lab/` | Agen lab Python dan alat provisioning Linux |
 | `deploy/` | Konfigurasi layanan dan panduan operasional |
 | `tests/` | Pengujian unit, integrasi, agen dan browser |
 
