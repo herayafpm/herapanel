@@ -38,12 +38,12 @@ Percobaan perubahan dibatasi per akun. Sandi panel berbeda dari sandi mailbox, d
 
 ## Verifikasi dua faktor
 
-Verifikasi dua faktor bersifat opsional untuk setiap akun panel. Kata sandi tetap diperlukan.
+Verifikasi dua faktor bersifat opsional untuk setiap akun panel. Kata sandi tetap diperlukan, termasuk saat mendaftar dan menonaktifkan.
 
-1. Buka **Verifikasi dua faktor** dari menu utama atau kelompok **Preferensi akun**, lalu pilih **Aktifkan verifikasi dua faktor**.
+1. Buka **Verifikasi dua faktor** dari menu utama atau kelompok **Preferensi akun**, masukkan kata sandi saat ini, lalu pilih **Aktifkan verifikasi dua faktor**.
 2. Buka aplikasi autentikator (TOTP, SHA-1, 6 digit, 30 detik), lalu tambahkan akun memakai kunci rahasia atau tautan `otpauth` yang ditampilkan. Kunci pendaftaran berlaku 10 menit dan jangan dibagikan.
-3. Masukkan kode 6 digit untuk mengonfirmasi. Panel menampilkan **8 kode pemulihan satu kali**; simpan di tempat aman karena kode hanya ditampilkan sekali.
-4. Saat masuk berikutnya, masukkan nama dan sandi, lalu kode 6 digit atau salah satu kode pemulihan. Tantangan login berlaku 5 menit. Kode TOTP yang sudah dipakai tidak dapat diulang.
+3. Masukkan kode 6 digit untuk mengonfirmasi. Panel menampilkan **8 kode pemulihan satu kali** (masing-masing 20 karakter dalam 4 kelompok); simpan di tempat aman karena kode hanya ditampilkan sekali. Aktivasi MFA mengakhiri sesi lain akun ini; sesi saat ini tetap aktif.
+4. Saat masuk berikutnya, masukkan nama dan sandi, lalu kode 6 digit atau salah satu kode pemulihan. Tantangan login berlaku 5 menit. Kode TOTP yang sudah dipakai tidak dapat diulang dan kode pemulihan yang sudah dipakai langsung dihapus.
 5. Untuk menonaktifkan, buka kembali **Verifikasi dua faktor** dan masukkan sandi saat ini beserta kode verifikasi atau kode pemulihan yang belum dipakai. Jika perangkat autentikator hilang, gunakan kode pemulihan yang tersisa.
 
 Percobaan verifikasi yang gagal dibatasi per akun. Jika seluruh kode pemulihan hilang dan perangkat autentikator tidak tersedia, operator perlu memulihkan akses melalui database panel secara langsung; jangan menonaktifkan verifikasi dua faktor tanpa verifikasi faktor yang sah.
