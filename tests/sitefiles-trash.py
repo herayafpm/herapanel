@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert sitefiles.files('trash_list', {}) == {'entries': []} and not source.exists()
     rejected('trash_restore', {'id': '../www/example.txt'})
     rejected('file_trash', {'path': '.hera-trash'})
+    Path('www/target').write_text('kept')
     folder = Path('www/project')
     (folder / 'nested').mkdir(parents=True)
     (folder / 'nested' / 'site.txt').write_text('site')
@@ -81,14 +82,18 @@ with tempfile.TemporaryDirectory() as temp:
     sitefiles.files('file_trash', {'path': str(folder)})
     item = sitefiles.files('trash_list', {})['entries'][0]
     assert item['path'] == str(folder) and item['folder'] and not item['empty']
-    rejected('trash_delete', {'id': item['id']})
-    assert len(sitefiles.files('trash_list', {})['entries']) == 1
     folder.mkdir()
     rejected('trash_restore', {'id': item['id']})
     folder.rmdir()
     sitefiles.files('trash_restore', {'id': item['id']})
     assert (folder / 'nested' / 'site.txt').read_text() == 'site'
     assert (folder / '.env').read_text() == 'private' and (folder / 'link').is_symlink()
+    # A non-empty folder can be permanently deleted from trash without following its symlinks.
+    sitefiles.files('file_trash', {'path': str(folder)})
+    item = sitefiles.files('trash_list', {})['entries'][0]
+    sitefiles.files('trash_delete', {'id': item['id']})
+    assert not folder.exists() and not sitefiles.files('trash_list', {})['entries']
+    assert Path('www/target').read_text() == 'kept'
     Path('www/empty').mkdir()
     sitefiles.files('file_trash', {'path': 'www/empty'})
     item = sitefiles.files('trash_list', {})['entries'][0]

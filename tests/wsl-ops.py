@@ -52,6 +52,7 @@ for sid in (1,3):
     assert 'error' not in op(sid,'file_chmod',path=path,mode='0644')
     assert next(row for row in op(sid,'list',path='')['entries'] if row['name']==path)['mode']==0o644
     assert 'error' in op(sid,'file_chmod',path=path,mode='0777')
+    assert 'error' not in op(sid,'file_chmod',path=path,mode='0660')
     assert 'error' not in op(sid,'file_chmod',path=path,mode='0600')
     copied=path+'.copy'
     moved=path+'.moved'
@@ -100,12 +101,20 @@ for sid in (1,3):
     assert 'error' not in op(sid,'file_unzip',path=folder_archive,target=extracted)
     assert op(sid,'read',path=extracted+'/'+moved_folder+'/inside.txt')['content']=='Qg=='
     assert 'error' in op(sid,'file_unzip',path=folder_archive,target=extracted)
+    tar_archive=moved_folder+'.tar.gz'
+    tar_extracted=moved_folder+'-tar-extracted'
+    assert 'error' not in op(sid,'file_zip',path=moved_folder,target=tar_archive)
+    assert 'error' not in op(sid,'file_unzip',path=tar_archive,target=tar_extracted)
+    assert op(sid,'read',path=tar_extracted+'/'+moved_folder+'/inside.txt')['content']=='Qg=='
     assert 'error' not in op(sid,'file_trash',path=moved_folder)
     entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved_folder)
     assert entry['folder'] and not entry['empty']
-    assert 'error' in op(sid,'trash_delete',id=entry['id'])
     assert 'error' not in op(sid,'trash_restore',id=entry['id'])
     assert op(sid,'read',path=moved_folder+'/inside.txt')['content']=='Qg=='
+    assert 'error' not in op(sid,'file_trash',path=moved_folder)
+    entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved_folder)
+    assert 'error' not in op(sid,'trash_delete',id=entry['id'])
+    assert 'error' in op(sid,'read',path=moved_folder+'/inside.txt')
     print('PASS file isolation and conflict',sid,flush=True)
 
 post('ops',dict(site=3,kind='resize',payload={'size':1}),400)

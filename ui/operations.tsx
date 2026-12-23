@@ -29,10 +29,14 @@ type FileSearch = { entries: { path: string; folder: boolean }[]; scanned: numbe
 type UploadProgress = { name: string; offset: number; size: number; phase: "uploading" | "stopping" | "finishing" };
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 function transferLabel(kind: TransferKind, folder?: boolean) {
-  if (kind === "file_zip") return t("Buat ZIP");
-  if (kind === "file_unzip") return t("Ekstrak ZIP");
+  if (kind === "file_zip") return t("Buat arsip");
+  if (kind === "file_unzip") return t("Ekstrak arsip");
   if (kind === "file_copy") return folder ? t("Salin folder") : t("Salin berkas");
   return folder ? t("Pindahkan folder") : t("Pindahkan berkas");
+}
+function isArchive(name: string) {
+  const lower = name.toLowerCase();
+  return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
 }
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS"];
 function encode(data: Uint8Array) {
@@ -452,7 +456,7 @@ export function Operations({
               }}>
                 <h3>{trashReview.kind === "folder" ? t("Tinjau folder yang akan dibuang") : t("Tinjau penghapusan permanen")}</h3>
                 <p>{t("Lokasi:")} /{trashReview.kind === "folder" ? join(trashReview.name) : trashReview.entry.path}</p>
-                <p>{trashReview.kind === "folder" ? t("Pindahkan folder dan seluruh isinya ke tempat sampah? Situs dapat terganggu.") : trashReview.entry.folder ? t("Hapus permanen folder kosong ini? Tindakan ini tidak dapat dibatalkan.") : t("Hapus permanen berkas ini? Tindakan ini tidak dapat dibatalkan.")}</p>
+                <p>{trashReview.kind === "folder" ? t("Pindahkan folder dan seluruh isinya ke tempat sampah? Situs dapat terganggu.") : trashReview.entry.folder ? t("Hapus permanen folder ini beserta seluruh isinya? Tindakan ini tidak dapat dibatalkan.") : t("Hapus permanen berkas ini? Tindakan ini tidak dapat dibatalkan.")}</p>
                 {trashReview.kind === "permanent" && <p>{t("Snapshot backup lama dapat tetap menyimpan salinan.")}</p>}
                 <div className="row"><button type="button" onClick={() => { setTrashReview(null); fail(""); }}>{t("Batal")}</button>
                   <button type="submit" className="danger">{trashReview.kind === "folder" ? t("Pindahkan ke tempat sampah") : t("Hapus permanen")}</button></div>
@@ -491,11 +495,11 @@ export function Operations({
                 {!trash.length && <p>{t("Tempat sampah kosong.")}</p>}
                 {trash.map((entry) => <div className="fileline" key={entry.id}>
                   <span><b>{entry.path}</b><small> · {entry.folder ? t("Folder") : `${entry.size} ${t("B")}`} · {stamp(entry.deleted * 1000)}</small>
-                    {entry.folder && !entry.empty && <small> · {t("Pulihkan dan kosongkan folder sebelum menghapus permanen.")}</small>}</span>
+                    {entry.folder && !entry.empty && <small> · {t("Folder berisi data akan dihapus permanen beserta seluruh isinya.")}</small>}</span>
                   <button aria-label={t("Pulihkan ") + entry.path} onClick={() => action(async () => {
                     await run("trash_restore", { id: entry.id }); await listTrash(); notify(entry.folder ? t("Folder dipulihkan.") : t("Berkas dipulihkan."));
                   })}>{t("Pulihkan")}</button>
-                  <button className="danger" disabled={entry.folder && !entry.empty} aria-label={t("Hapus permanen ") + entry.path} onClick={() => setTrashReview({ kind: "permanent", entry })}>{t("Hapus permanen")}</button>
+                  <button className="danger" aria-label={t("Hapus permanen ") + entry.path} onClick={() => setTrashReview({ kind: "permanent", entry })}>{t("Hapus permanen")}</button>
                 </div>)}
               </section>
             ) : usage !== null ? (
@@ -529,7 +533,7 @@ export function Operations({
                     await run(transfer.kind, { path: join(transfer.name), target: destination.trim() });
                     setTransfer(null); setDestination("");
                     await list();
-                    notify(transfer.kind === "file_zip" ? t("Arsip ZIP berhasil dibuat.") : transfer.kind === "file_unzip" ? t("Arsip ZIP berhasil diekstrak.") : transfer.folder ? (transfer.kind === "file_copy" ? t("Folder berhasil disalin.") : t("Folder berhasil dipindahkan.")) : t("Berkas berhasil diproses."));
+                    notify(transfer.kind === "file_zip" ? t("Arsip berhasil dibuat.") : transfer.kind === "file_unzip" ? t("Arsip berhasil diekstrak.") : transfer.folder ? (transfer.kind === "file_copy" ? t("Folder berhasil disalin.") : t("Folder berhasil dipindahkan.")) : t("Berkas berhasil diproses."));
                   });
                 }}>
                   <h3>{transferLabel(transfer.kind, transfer.folder)} · {transfer.name}</h3>
@@ -537,9 +541,9 @@ export function Operations({
                   <p>{t("Masukkan jalur tujuan relatif terhadap direktori utama. Nama yang sudah ada tidak akan ditimpa.")}</p>
                   {transfer.folder && transfer.kind === "file_move" && <p>{t("Seluruh isi folder ikut dipindahkan, termasuk berkas tersembunyi. Pemindahan folder aplikasi dapat menghentikan situs.")}</p>}
                   {transfer.folder && transfer.kind === "file_copy" && <p>{t("Salinan dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak. Izin salinan menjadi privat.")}</p>}
-                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
+                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip, .tar.gz, atau .tgz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
                   {transfer.kind === "file_zip" && transfer.folder && <p>{t("Simpan arsip di luar folder sumber.")}</p>}
-                  {transfer.kind === "file_unzip" && <p>{t("Tujuan harus berupa folder baru. ZIP tanpa enkripsi dengan stored/deflate dibatasi 64 MiB, 2.000 entri dan 16 tingkat. ZIP64 dan multi-disk belum didukung. Izin hasil menjadi privat.")}</p>}
+                  {transfer.kind === "file_unzip" && <p>{t("Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.")}</p>}
                   {(transfer.kind === "file_zip" || transfer.kind === "file_unzip") && <p>{t("Jeda perubahan pada sumber selama proses; operasi ini bukan snapshot.")}</p>}
                   <label>{t("Jalur tujuan")}
                     <input value={destination} onChange={(event) => setDestination(event.target.value)} placeholder={transfer.kind === "file_zip" ? t("contoh/arsip.zip") : transfer.kind === "file_unzip" ? t("contoh/folder-hasil") : t("contoh/foto.jpg")} />
@@ -564,10 +568,12 @@ export function Operations({
                   <label>{t("Izin")}
                     <select aria-label={t("Izin")} value={permission.mode} onChange={(event) => setPermission({ ...permission, mode: event.target.value })}>
                       <option value="">{t("Pilih izin")}</option>
-                      {!permission.folder && <><option value="0600">{t("0600 · pemilik baca/tulis")}</option><option value="0640">{t("0640 · grup dapat membaca")}</option><option value="0644">{t("0644 · semua dapat membaca")}</option></>}
+                      {!permission.folder && <><option value="0600">{t("0600 · pemilik baca/tulis")}</option><option value="0640">{t("0640 · grup dapat membaca")}</option><option value="0644">{t("0644 · semua dapat membaca")}</option><option value="0660">{t("0660 · pemilik dan grup baca/tulis")}</option><option value="0664">{t("0664 · pemilik dan grup baca/tulis, lainnya baca")}</option></>}
                       <option value="0700">{t("0700 · hanya pemilik mengakses")}</option>
                       <option value="0750">{t("0750 · grup dapat membaca dan menjalankan")}</option>
                       <option value="0755">{t("0755 · semua dapat membaca dan menjalankan")}</option>
+                      <option value="0770">{t("0770 · pemilik dan grup baca/tulis/jalankan")}</option>
+                      <option value="0775">{t("0775 · pemilik dan grup baca/tulis/jalankan, lainnya baca/jalankan")}</option>
                     </select>
                   </label>
                   <div className="row"><button type="button" onClick={() => { setPermission(null); fail(""); }}>{t("Batal")}</button>
@@ -673,11 +679,11 @@ export function Operations({
                       </div>
                       <div className="file-actions">
                       <button aria-label={t("Arsipkan ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_zip", name: x.name, folder: x.folder}); setDestination(""); }}>{t("Arsipkan")}</button>
-                      {!x.folder && x.name.toLowerCase().endsWith(".zip") && <button aria-label={t("Ekstrak ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_unzip", name: x.name}); setDestination(""); }}>{t("Ekstrak")}</button>}
+                      {!x.folder && isArchive(x.name) && <button aria-label={t("Ekstrak ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_unzip", name: x.name}); setDestination(""); }}>{t("Ekstrak")}</button>}
                       <button aria-label={t("Ubah izin ") + x.name} onClick={() => {
                         notify(""); fail("");
                         const current = typeof x.mode === "number" ? x.mode.toString(8).padStart(4, "0") : "";
-                        const choices = x.folder ? ["0700", "0750", "0755"] : ["0600", "0640", "0644", "0700", "0750", "0755"];
+                        const choices = x.folder ? ["0700", "0750", "0755", "0770", "0775"] : ["0600", "0640", "0644", "0660", "0664", "0700", "0750", "0755", "0770", "0775"];
                         setTransfer(null); setPermission({ name: x.name, folder: x.folder, mode: choices.includes(current) ? current : "" });
                       }}>{t("Izin")}</button>
                       {x.folder && <><button aria-label={t("Salin folder ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_copy", name: x.name, folder: true}); setDestination(""); }}>{t("Salin")}</button>

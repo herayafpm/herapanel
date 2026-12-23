@@ -4,6 +4,7 @@ import codecs
 import ctypes
 import errno
 import hashlib
+import gzip
 import shutil
 import json
 import os
@@ -24,6 +25,7 @@ COPY_LIMIT = 64 * 1024 * 1024
 COPY_ENTRY_LIMIT = 2000
 COPY_DEPTH_LIMIT = 16
 ZIP_LIMIT = 64 * 1024 * 1024
+TAR_LIMIT = 64 * 1024 * 1024
 USAGE_ENTRY_LIMIT = 10000
 USAGE_ROOT_LIMIT = 2000
 USAGE_DEPTH_LIMIT = 16
@@ -201,12 +203,8 @@ def trash_file(kind, args):
             else:
                 require(kind == 'trash_delete', 'Operasi tidak dikenal.')
                 if stat.S_ISDIR(info.st_mode):
-                    try:
-                        os.rmdir(token + '.data', dir_fd=directory)
-                    except OSError as error:
-                        if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                            raise ValueError('Pulihkan dan kosongkan folder sebelum menghapus permanen.') from error
-                        raise
+                    require(shutil.rmtree.avoids_symlink_attacks, 'Penghapusan folder tidak tersedia pada sistem ini.')
+                    shutil.rmtree(token + '.data', dir_fd=directory)
                 else:
                     os.unlink(token + '.data', dir_fd=directory)
             os.unlink(token + '.json', dir_fd=directory)
@@ -388,6 +386,260 @@ def zip_tree(archive, directory, prefix, device, budget, depth=0):
     require((after.st_mtime_ns, after.st_ctime_ns) == (before.st_mtime_ns, before.st_ctime_ns) and
             names == directory_names(directory), 'Isi folder berubah.')
     return names
+
+
+def is_tar_archive(name):
+    lower = name.lower()
+    return lower.endswith('.tar.gz') or lower.endswith('.tgz')
+
+
+class BoundedReader:
+    def __init__(self, fd, size):
+        self.fd = fd
+        self.left = size
+        self.total = 0
+
+    def read(self, count=-1):
+        if self.left <= 0:
+            return b''
+        if count is None or count < 0 or count > self.left:
+            count = self.left
+        chunk = os.read(self.fd, min(count, 64 * 1024))
+        if not chunk:
+            return b''
+        self.left -= len(chunk)
+        self.total += len(chunk)
+        return chunk
+
+
+def tar_regular(archive, fd, name, info, budget):
+    require(info.st_size <= TAR_LIMIT - budget['bytes'], 'Ukuran arsip maksimum 64 MiB.')
+    record = tarfile.TarInfo(name)
+    record.type = tarfile.REGTYPE
+    record.mode = 0o600
+    record.size = info.st_size
+    record.mtime = int(info.st_mtime)
+    source = BoundedReader(fd, info.st_size)
+    archive.addfile(record, source)
+    after = os.fstat(fd)
+    require(source.left == 0 and source.total == info.st_size and
+            (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+            (info.st_size, info.st_mtime_ns, info.st_ctime_ns), 'Berkas sumber berubah atau terlalu besar.')
+    budget['bytes'] += source.total
+
+
+def tar_tree(archive, directory, prefix, device, budget, depth=0):
+    require(depth < COPY_DEPTH_LIMIT and len(Path(prefix).parts) <= COPY_DEPTH_LIMIT, 'Folder terlalu dalam untuk diarsipkan.')
+    before = os.fstat(directory)
+    record = tarfile.TarInfo(prefix + '/')
+    record.type = tarfile.DIRTYPE
+    record.mode = 0o700
+    record.mtime = int(before.st_mtime)
+    archive.addfile(record)
+    names = set()
+    with os.scandir(directory) as children:
+        for entry in children:
+            names.add(entry.name)
+            budget['entries'] += 1
+            require(budget['entries'] < COPY_ENTRY_LIMIT, 'Terlalu banyak isi folder untuk diarsipkan.')
+            name = prefix + '/' + entry.name
+            safe(name, check_links=False)
+            require(len(Path(name).parts) <= COPY_DEPTH_LIMIT, 'Folder terlalu dalam untuk diarsipkan.')
+            fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                current = os.stat(entry.name, dir_fd=directory, follow_symlinks=False)
+                require(info.st_dev == device and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Isi folder berubah atau berada di perangkat lain.')
+                if stat.S_ISDIR(info.st_mode):
+                    tar_tree(archive, fd, name, device, budget, depth + 1)
+                else:
+                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Folder mengandung tautan atau berkas khusus.')
+                    tar_regular(archive, fd, name, info, budget)
+            finally:
+                os.close(fd)
+    after = os.fstat(directory)
+    require((after.st_mtime_ns, after.st_ctime_ns) == (before.st_mtime_ns, before.st_ctime_ns) and
+            names == directory_names(directory), 'Isi folder berubah.')
+    return names
+
+
+def create_tar(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and is_tar_archive(target.name), 'Tujuan arsip tidak valid.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require((stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or stat.S_ISDIR(info.st_mode), 'Hanya berkas biasa atau folder.')
+                if stat.S_ISDIR(info.st_mode):
+                    require(not is_ancestor(info, dst), 'Tujuan tidak boleh berada di dalam folder sumber.')
+                temporary = '.hera-upload-' + secrets.token_hex(16)
+                out = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dst)
+                try:
+                    with os.fdopen(out, 'w+b') as stream:
+                        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+                            budget = {'entries': 0, 'bytes': 0}
+                            if stat.S_ISDIR(info.st_mode):
+                                names = tar_tree(archive, fd, source.name, info.st_dev, budget)
+                            else:
+                                names = None
+                                tar_regular(archive, fd, source.name, info, budget)
+                        after = os.fstat(fd)
+                        current = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                        require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino) and
+                                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                                (names is None or names == directory_names(fd)), 'Sumber arsip berubah.')
+                        stream.flush()
+                        require(stream.tell() <= TAR_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+                        os.fsync(stream.fileno())
+                    rename_no_replace(dst, temporary, dst, target.name)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=dst)
+                    except FileNotFoundError:
+                        pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
+
+
+def extract_tar(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and is_tar_archive(source.name), 'Jalur arsip tidak valid.')
+    require(shutil.rmtree.avoids_symlink_attacks, 'Ekstraksi tidak tersedia pada sistem ini.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa.')
+                require(info.st_size <= TAR_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+
+                def make_dirs(root_fd, parts):
+                    current_fd = os.dup(root_fd)
+                    try:
+                        for part in parts:
+                            try:
+                                os.mkdir(part, 0o700, dir_fd=current_fd)
+                            except FileExistsError:
+                                pass
+                            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
+                            os.close(current_fd)
+                            current_fd = child
+                        return current_fd
+                    except Exception:
+                        os.close(current_fd)
+                        raise
+
+                with os.fdopen(os.dup(fd), 'rb') as stream:
+                    temporary = '.hera-upload-' + secrets.token_hex(16)
+                    os.mkdir(temporary, 0o700, dir_fd=dst)
+                    temp_info = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                    try:
+                        root = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dst)
+                        try:
+                            root_info = os.fstat(root)
+                            require((root_info.st_dev, root_info.st_ino) == (temp_info.st_dev, temp_info.st_ino), 'Folder sementara berubah.')
+                            seen, files, directories = set(), set(), set()
+                            total, count = 0, 0
+                            try:
+                                with tarfile.open(fileobj=stream, mode='r|gz') as archive:
+                                    for member in archive:
+                                        count += 1
+                                        require(count <= COPY_ENTRY_LIMIT, 'Terlalu banyak entri arsip.')
+                                        raw = member.name
+                                        if raw in ('.', './'):
+                                            require(member.isdir(), 'Jalur arsip tidak valid atau berulang.')
+                                            continue
+                                        while raw.startswith('./'):
+                                            raw = raw[2:]
+                                        require(raw and '\x00' not in raw and '\\' not in raw, 'Jalur arsip tidak valid atau berulang.')
+                                        if member.isdir():
+                                            raw = raw.rstrip('/')
+                                        require(raw, 'Jalur arsip tidak valid atau berulang.')
+                                        relative = safe(raw, check_links=False)
+                                        require(relative.parts and len(relative.parts) <= COPY_DEPTH_LIMIT and str(relative) not in seen, 'Jalur arsip tidak valid atau berulang.')
+                                        safe(str(target / relative), check_links=False)
+                                        seen.add(str(relative))
+                                        require(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE), 'Arsip mengandung tautan atau berkas khusus.')
+                                        require(getattr(member, 'sparse', None) is None, 'Arsip mengandung berkas sparse yang tidak didukung.')
+                                        if member.isdir():
+                                            require(member.size == 0 and str(relative) not in files, 'Jalur berkas dan folder bertabrakan.')
+                                            directories.add(str(relative))
+                                            cursor = make_dirs(root, relative.parts)
+                                            os.close(cursor)
+                                        else:
+                                            require(str(relative) not in directories and str(relative) not in files, 'Jalur berkas dan folder bertabrakan.')
+                                            for index in range(1, len(relative.parts)):
+                                                folder = '/'.join(relative.parts[:index])
+                                                require(folder not in files, 'Jalur berkas dan folder bertabrakan.')
+                                                directories.add(folder)
+                                            files.add(str(relative))
+                                            require(member.size <= TAR_LIMIT - total, 'Ukuran ekstraksi maksimum 64 MiB.')
+                                            total += member.size
+                                            cursor = make_dirs(root, relative.parts[:-1])
+                                            try:
+                                                output = os.open(relative.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=cursor)
+                                                with os.fdopen(output, 'wb') as dest:
+                                                    content = archive.extractfile(member)
+                                                    require(content is not None, 'Arsip mengandung berkas tidak valid.')
+                                                    copied = 0
+                                                    while True:
+                                                        chunk = content.read(min(LIMIT, member.size - copied + 1))
+                                                        if not chunk:
+                                                            break
+                                                        copied += len(chunk)
+                                                        require(copied <= member.size, 'Ukuran entri arsip tidak sesuai.')
+                                                        dest.write(chunk)
+                                                    require(copied == member.size, 'Ukuran entri arsip tidak sesuai.')
+                                                    dest.flush()
+                                                    os.fsync(dest.fileno())
+                                            finally:
+                                                os.close(cursor)
+                            except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
+                                raise ValueError('Arsip TAR tidak valid atau tidak didukung.') from None
+                            except OSError as error:
+                                if error.errno is None:
+                                    raise ValueError('Arsip TAR tidak valid atau tidak didukung.') from None
+                                raise
+                            require(not files.intersection(directories), 'Jalur berkas dan folder bertabrakan.')
+                            os.fsync(root)
+                        finally:
+                            os.close(root)
+                        after = os.fstat(fd)
+                        original = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                        current = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                        require((original.st_dev, original.st_ino) == (info.st_dev, info.st_ino) and
+                                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                                (current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino), 'Arsip atau folder sementara berubah.')
+                        rename_no_replace(dst, temporary, dst, target.name)
+                    finally:
+                        try:
+                            current = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                            if stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino):
+                                shutil.rmtree(temporary, dir_fd=dst)
+                        except FileNotFoundError:
+                            pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
 
 
 def create_zip(args):
@@ -642,10 +894,10 @@ def permissions(args):
         try:
             info = os.fstat(fd)
             if stat.S_ISDIR(info.st_mode):
-                allowed = ('0700', '0750', '0755')
+                allowed = ('0700', '0750', '0755', '0770', '0775')
             else:
                 require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa atau folder.')
-                allowed = ('0600', '0640', '0644', '0700', '0750', '0755')
+                allowed = ('0600', '0640', '0644', '0660', '0664', '0700', '0750', '0755', '0770', '0775')
             require(mode in allowed, 'Izin tidak tersedia.')
             os.fchmod(fd, int(mode, 8))
             return {}
@@ -892,9 +1144,11 @@ def files(kind,args):
     if kind == 'disk_usage':
         return disk_usage(args)
     if kind == 'file_zip':
-        return create_zip(args)
+        target = args.get('target')
+        return create_tar(args) if isinstance(target, str) and is_tar_archive(target) else create_zip(args)
     if kind == 'file_unzip':
-        return extract_zip(args)
+        source = args.get('path')
+        return extract_tar(args) if isinstance(source, str) and is_tar_archive(source) else extract_zip(args)
     if kind == 'file_chmod':
         return permissions(args)
     if kind in ('file_trash', 'trash_list', 'trash_restore', 'trash_delete'):

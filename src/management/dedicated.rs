@@ -163,6 +163,13 @@ pub async fn configure(
         }
         let out = view(&db, owner)?;
         db.commit().map_err(|_| ERR)?;
+        if input.action != "get" {
+            crate::log::event(
+                "info",
+                "security.database",
+                serde_json::json!({"actor": user.id, "action": input.action, "owner": owner}),
+            );
+        }
         Ok(Json(out))
     })
     .await

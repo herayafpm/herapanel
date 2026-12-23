@@ -215,6 +215,7 @@ pub async fn mail_change(
 
 async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Value>> {
     let key = token(&h).map_err(|_| AUTH)?;
+    let action = request["action"].as_str().unwrap_or("").to_owned();
     let user = {
         let guard = state.lock().map_err(|_| ERR)?;
         let user = actor(&guard.0, &key)?;
@@ -281,9 +282,22 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
         json!({"actor": user.id, "scope": scope, "request": request})
     };
     let admin = user["scope"] == "*";
+    let actor_id = user["actor"].as_i64();
     let mut reply = mail_broker(user).await?;
     if admin {
         attach_assignments(&state, &mut reply.0)?;
+    }
+    if reply.0.get("error").is_none()
+        && !matches!(
+            action.as_str(),
+            "list" | "mail_status" | "backup_history" | "snapshots"
+        )
+    {
+        crate::log::event(
+            "info",
+            "security.mail",
+            serde_json::json!({"actor": actor_id, "action": action}),
+        );
     }
     Ok(reply)
 }
@@ -399,6 +413,11 @@ async fn mail_domain(state: Db, h: HeaderMap, request: Value) -> Result<Json<Val
         }
     }
     attach_assignments(&state, &mut reply.0)?;
+    crate::log::event(
+        "info",
+        "security.mail",
+        serde_json::json!({"actor": admin, "action": action}),
+    );
     Ok(reply)
 }
 
@@ -1083,6 +1102,11 @@ pub async fn operations(
         if disk>0 && disk_exceeded(&db)? {return Err((Code::CONFLICT,"Alokasi disk paket terlampaui."));}
         let job=db.last_insert_rowid();
         db.commit().map_err(|_|ERR)?;
+        crate::log::event(
+            "info",
+            "security.operation",
+            serde_json::json!({"actor": user.id, "site": site, "kind": input.kind, "job": job}),
+        );
         Ok(Json(json!({"job":job})))
     }).await.map_err(|_|ERR)?
 }

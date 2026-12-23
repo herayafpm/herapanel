@@ -328,6 +328,13 @@ pub async fn configure(
             out["secret"] = json!(s);
         }
         db.commit().map_err(|_| ERR)?;
+        if input.action != "get" {
+            crate::log::event(
+                "info",
+                "security.hook",
+                serde_json::json!({"actor": user.id, "action": input.action, "site": site}),
+            );
+        }
         Ok(Json(out))
     })
     .await

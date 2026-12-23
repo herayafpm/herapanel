@@ -325,12 +325,12 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.getByLabel("Jalur tujuan").inputValue(), "");
     await page.getByLabel("Jalur tujuan").fill("web.zip");
     await page.getByLabel("Jalur tujuan").press("Enter");
-    await page.getByText("Arsip ZIP berhasil dibuat.").waitFor();
+    await page.getByText("Arsip berhasil dibuat.").waitFor();
     assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_zip").payload, { path: "www", target: "web.zip" });
     await page.getByRole("button", { name: "Ekstrak sample.zip" }).click();
     await page.getByLabel("Jalur tujuan").fill("hasil");
-    await page.getByRole("button", { name: "Ekstrak ZIP", exact: true }).click();
-    await page.getByText("Arsip ZIP berhasil diekstrak.").waitFor();
+    await page.getByRole("button", { name: "Ekstrak arsip", exact: true }).click();
+    await page.getByText("Arsip berhasil diekstrak.").waitFor();
     assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_unzip").payload, { path: "sample.zip", target: "hasil" });
     await page.getByRole("button", { name: "Salin folder www" }).click();
     await page.getByLabel("Jalur tujuan").fill("www-copy");
@@ -395,7 +395,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "Pindahkan ke tempat sampah" }).click();
     await page.getByText("Folder dipindahkan ke tempat sampah.").waitFor();
     await page.getByRole("button", { name: "Tempat sampah" }).click();
-    assert.equal(await page.getByRole("button", { name: "Hapus permanen www" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Hapus permanen www" }).isDisabled(), false);
+    await page.getByRole("button", { name: "Hapus permanen www" }).click();
+    await page.getByText("Hapus permanen folder ini beserta seluruh isinya? Tindakan ini tidak dapat dibatalkan.").waitFor();
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
     await page.getByRole("button", { name: "Pulihkan www" }).click();
     await page.getByText("Folder dipulihkan.").waitFor();
     await page.getByRole("button", { name: "Kembali ke berkas" }).click();
