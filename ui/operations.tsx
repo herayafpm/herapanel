@@ -20,7 +20,9 @@ type Info = {
   snapshots: { id: string; time: string; copied: boolean }[];
   snapshot_total?: number;
   snapshot_offset?: number;
+  redirects?: RedirectRule[];
 };
+type RedirectRule = { from: string; to: string; status: number };
 type Entry = { name: string; size: number; folder: boolean; mode?: number; modified?: number };
 const validModified = (value?: number): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8640000000000000;
 type TrashEntry = { id: string; path: string; size: number; deleted: number; folder?: boolean; empty?: boolean };
@@ -38,7 +40,7 @@ function isArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -119,6 +121,9 @@ export function Operations({
     [destination, setDestination] = useState(""),
     [branch, setBranch] = useState("main"),
     [commit, review] = useState(""),
+    [redirectFrom, setRedirectFrom] = useState(""),
+    [redirectTo, setRedirectTo] = useState(""),
+    [redirectStatus, setRedirectStatus] = useState(301),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -323,6 +328,18 @@ export function Operations({
               : t("Rute aktif diperbarui.")),
       );
       review("");
+      await reload();
+    });
+  }
+  function saveRedirects(rules: RedirectRule[], clear = false) {
+    action(async () => {
+      await run("redirect", { rules });
+      notify(t("Aturan pengalihan tersimpan."));
+      if (clear) {
+        setRedirectFrom("");
+        setRedirectTo("");
+        setRedirectStatus(301);
+      }
       await reload();
     });
   }
@@ -1012,6 +1029,32 @@ export function Operations({
             <p>
               {t("Listener TLS lokal memakai port 18443. Akses internet memerlukan penerusan trafik dari gerbang publik.")}
             </p>
+          </>
+        )}
+        {tab === 5 && (
+          <>
+            <h3>{t("Pengalihan URL")}</h3>
+            <p>{t("Alihkan jalur persis ke jalur lain atau URL http(s). Jalur sumber diawali '/' dan tidak boleh berupa '/' atau memuat query. Tujuan relatif diawali '/'.")}</p>
+            {!(info?.redirects ?? []).length && <p>{t("Belum ada aturan pengalihan.")}</p>}
+            {(info?.redirects ?? []).map((rule) => (
+              <div className="row" key={rule.from}>
+                <span><b>{rule.from}</b> → {rule.to} ({rule.status})</span>
+                <button type="button" onClick={() => saveRedirects((info?.redirects ?? []).filter((item) => item.from !== rule.from))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <label>{t("Jalur sumber")}
+              <input value={redirectFrom} placeholder={t("/promo")} onChange={(event) => setRedirectFrom(event.target.value)} />
+            </label>
+            <label>{t("Tujuan")}
+              <input value={redirectTo} placeholder={t("https://contoh.id/promo")} onChange={(event) => setRedirectTo(event.target.value)} />
+            </label>
+            <label>{t("Status HTTP")}
+              <select value={redirectStatus} onChange={(event) => setRedirectStatus(Number(event.target.value))}>
+                <option value={301}>301</option>
+                <option value={302}>302</option>
+              </select>
+            </label>
+            <button type="button" disabled={!redirectFrom.trim() || !redirectTo.trim()} onClick={() => saveRedirects([...(info?.redirects ?? []), { from: redirectFrom.trim(), to: redirectTo.trim(), status: redirectStatus }], true)}>{t("Tambah pengalihan")}</button>
           </>
         )}
       </fieldset>

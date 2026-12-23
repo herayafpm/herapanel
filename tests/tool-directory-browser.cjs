@@ -38,6 +38,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const meHeld = new Promise((resolve) => { markHeld = resolve; });
   let trashEntries = [];
   let folderIsEmpty = false;
+  let redirectRules = [];
   let usagePath = "";
   const uploadOffsets = new Map();
   let holdChunk = false, releaseChunk, markChunk, holdFinish = false, releaseFinish, markFinish;
@@ -86,6 +87,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "file_trash") trashEntries = [{ id: "a".repeat(32), path: body.payload.path, size: 7, deleted: 1700000000, folder: body.payload.path === "www", empty: body.payload.path === "www" && folderIsEmpty }];
           if (body.kind === "trash_restore" || body.kind === "trash_delete") trashEntries = [];
           if (body.kind === "disk_usage") usagePath = body.payload.path;
+          if (body.kind === "redirect") redirectRules = body.payload.rules;
           return route.fulfill({ json: { job: 1 } });
         }
         if (body.kind === "disk_usage") return route.fulfill({ json: { state: "done", result: {
@@ -128,6 +130,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
           ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
           entries: body.kind === "list" ? [{ name: "www", folder: true, size: 0, mode: 493 }, { name: ".htaccess", folder: false, size: 3, mode: 420 }, { name: "contoh.txt", folder: false, size: 7, mode: 420, modified: 1700000000000 }, { name: "sample.zip", folder: false, size: 12, mode: 420, modified: 1600000000000 }] : body.kind === "trash_list" ? trashEntries : [], free: 1000000,
+          redirects: redirectRules,
         } } });
       }
       if (pathname === "/api/github") {
@@ -519,6 +522,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "site page overflows on mobile");
     await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Pengalihan", exact: true }).click();
+    await page.getByRole("heading", { name: "Pengalihan URL" }).waitFor();
+    assert.equal(await page.getByText("Belum ada aturan pengalihan.").count(), 1);
+    await page.getByLabel("Jalur sumber").fill("/promo");
+    await page.getByLabel("Tujuan").fill("/baru");
+    await page.getByLabel("Status HTTP").selectOption("302");
+    await page.getByRole("button", { name: "Tambah pengalihan", exact: true }).click();
+    await page.getByText(/\/baru \(302\)/).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "redirect").at(-1).payload, { rules: [{ from: "/promo", to: "/baru", status: 302 }] });
+    await page.locator(".row").filter({ hasText: "/promo" }).getByRole("button", { name: "Hapus", exact: true }).click();
+    await page.getByText("Belum ada aturan pengalihan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "redirect").at(-1).payload, { rules: [] });
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
     await capture("situs");

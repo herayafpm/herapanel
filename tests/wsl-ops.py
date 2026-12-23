@@ -117,6 +117,28 @@ for sid in (1,3):
     assert 'error' in op(sid,'read',path=moved_folder+'/inside.txt')
     print('PASS file isolation and conflict',sid,flush=True)
 
+path = '/promo-' + secrets.token_hex(4)
+rules = [{'from': path, 'to': '/tujuan', 'status': 301}]
+try:
+    assert op(3,'redirect',rules=[{'from': '/', 'to': '/tujuan', 'status': 301}])['error']
+    assert op(3,'redirect',rules=rules)['rules'] == rules
+    assert op(3,'info')['redirects'] == rules
+    conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10)
+    conn.request('GET', path + '?a=b', headers={'Host': 'selaras.example:18788'})
+    response = conn.getresponse()
+    response.read()
+    assert response.status == 301 and response.getheader('Location', '').endswith('/tujuan?a=b'), response.getheader('Location')
+    conn.close()
+finally:
+    op(3,'redirect',rules=[])
+assert op(3,'info')['redirects'] == []
+conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10)
+conn.request('GET', path, headers={'Host': 'selaras.example:18788'})
+response = conn.getresponse()
+response.read()
+assert response.status == 404, response.status
+conn.close()
+print('PASS redirect validation, Nginx apply and cleanup')
 post('ops',dict(site=3,kind='resize',payload={'size':1}),400)
 assert 'error' in op(3,'dns')
 assert 'error' in op(3,'https')

@@ -1085,7 +1085,12 @@ pub async fn operations(
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
         let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change") || !input.payload.is_object() {return Err(INVALID);}
+        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"redirect"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change") || !input.payload.is_object() {return Err(INVALID);}
+        if input.kind == "redirect" {
+            let valid = input.payload.as_object().is_some_and(|p| p.len() == 1) &&
+                input.payload["rules"].as_array().is_some_and(|rules| rules.len() <= 50 && rules.iter().all(Value::is_object));
+            if !valid { return Err(INVALID); }
+        }
         if input.kind == "database_inspect" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
         if input.kind=="restore_full" && !input.payload["snapshot"].as_str().is_some_and(|s|
             s.len()==64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {

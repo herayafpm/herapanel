@@ -19,6 +19,8 @@ from sitefiles import require, safe
 from database import endpoint
 import cfdns
 import public_site
+import redirects
+import webserver
 
 ROOT = Path('/var/lib/hera-agent')
 BACKUPS = Path('/var/backups/hera')
@@ -295,7 +297,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return dict(**page,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
                     schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
-                    staging=staging_info(db,job,query,descriptor))
+                    staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name))
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
@@ -340,6 +342,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return restore_full(site, row, job, data, auth)
     if kind=='resize':
         return grow(db,site,row,job,auth)
+    if kind=='redirect':
+        return save_redirects(site,data,reload)
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':
@@ -355,6 +359,21 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='dns_change':
         return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
+
+
+def save_redirects(site, data, reload):
+    require(isinstance(data, dict) and set(data) == {'rules'}, 'Permintaan pengalihan tidak valid.')
+    require(webserver.name() == 'nginx', 'Pengalihan belum didukung pada OpenLiteSpeed.')
+    name = site['linux_user']
+    rules = redirects.validate(data['rules'])
+    previous = redirects.load(name)
+    redirects.save(name, rules)
+    try:
+        reload(site)
+    except Exception:
+        redirects.save(name, previous)
+        raise
+    return {'rules': rules, 'message': 'Aturan pengalihan tersimpan.'}
 
 
 def schedule_info(name):

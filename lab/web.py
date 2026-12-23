@@ -5,6 +5,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+import redirects
+
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
 fpm = '/usr/sbin/php-fpm8.3'
@@ -134,11 +136,15 @@ def panel_model(site, private=None):
         entry = f'/data/.hera-releases/{version}/{script}'
     cert = public_site.certificate(site)
     htpasswd = stagingauth.htpasswd(site['linux_user'])
+    try:
+        redirect_rules = redirects.load(site['linux_user'])
+    except (OSError, ValueError):
+        redirect_rules = []
     return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'], entry=entry,
                 cert=cert if (cert/'fullchain.pem').exists() else None,
                 restore=private[1] if private and site['linux_user'] == private[0] else None,
                 staging=bool(site.get('staging')), htpasswd=htpasswd if htpasswd.exists() else None,
-                wordpress=site['app'] == 'WordPress')
+                wordpress=site['app'] == 'WordPress', redirects=redirect_rules)
 
 
 def frontend_for(base, units, sites, panel=False, private=None):
@@ -183,6 +189,12 @@ http {
                 secret = model['restore']
                 guard = f'if ($http_x_hera_restore != "{secret}") {{ return 503; }}'
             hide = ''
+            redirect_locations = ''
+            for rule in model.get('redirects', []):
+                suffix = '' if '?' in rule['to'] else '$is_args$args'
+                redirect_locations += (
+                    f'        location = {rule["from"]} {{ return {rule["status"]} {rule["to"]}{suffix}; }}\n'
+                )
             if site.get('staging'):
                 guard += '\n        ' + stagingauth_rules(site)
                 hide = '            fastcgi_param HTTP_X_HERA_PROBE "";\n'
@@ -192,7 +204,7 @@ http {
         listen {address};
         server_name {site['domain']};
         {guard}
-        location = / {{
+{redirect_locations}        location = / {{
             include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME {entry};
 {hide}            fastcgi_pass unix:{site['socket']};
