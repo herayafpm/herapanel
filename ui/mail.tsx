@@ -399,7 +399,7 @@ function CleanupHistory({domain,request,version}: {
       <label>{t("Umur riwayat pembersihan (hari)")}
         <input key={days} name="days" type="number" required min={0} max={365} defaultValue={days} disabled={saving || exporting}/>
       </label>
-      <p>{t("Isi 0 untuk menonaktifkan batas umur. Timer memeriksa riwayat setiap menit saat WSL aktif. Satu hari dihitung 24 jam.")}</p>
+      <p>{t("Isi 0 untuk menonaktifkan batas umur. Timer memeriksa riwayat setiap menit saat layanan berjalan. Satu hari dihitung 24 jam.")}</p>
       <button disabled={saving || exporting}>{t("Simpan retensi pembersihan")}</button>
       <button type="button" disabled={saving || exporting} onClick={e => cleanHistory(e.currentTarget.form!,false)}>{t("Pratinjau pembersihan riwayat")}</button>
       {preview && <div>
@@ -761,7 +761,7 @@ export function MailSettings({
             </div>) : row.error && <p role="alert" key={row.address}>{t("Backup S3 gagal untuk")} {row.address} · {row.error}</p>)}
           <details>
             <summary style={{cursor:"pointer"}}>{t("Retensi audit notifikasi email S3")}</summary>
-            <p>{t("Simpan 1–100 aktivitas terbaru per mailbox. Umur 0 menonaktifkan batas waktu. Timer memeriksa setiap menit saat WSL aktif dan menghapus catatan yang mencapai batas umur (1 hari = 24 jam). Kedua batas berlaku untuk seluruh domain.")}</p>
+            <p>{t("Simpan 1–100 aktivitas terbaru per mailbox. Umur 0 menonaktifkan batas waktu. Timer memeriksa setiap menit saat layanan berjalan dan menghapus catatan yang mencapai batas umur (1 hari = 24 jam). Kedua batas berlaku untuk seluruh domain.")}</p>
             <p>{t("Pratinjau dan pembersihan sekali pakai menggunakan batas yang lebih ketat antara isian dan pengaturan tersimpan. Gunakan Simpan retensi audit untuk mengubah aturan otomatis.")}</p>
             {data.schedules.map(({domain,auditRetention,auditDays}) =>
               <div key={domain}>

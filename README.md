@@ -4,6 +4,8 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 
 **[Panduan pengguna](docs/PANDUAN.md)** · **[Kontribusi](CONTRIBUTING.md)** · **[Keamanan](SECURITY.md)** · **[Lisensi Apache 2.0](LICENSE)**
 
+[Pemetaan fitur panel hosting](docs/PERBANDINGAN-CPANEL.md) membandingkan fitur yang tersedia dan pekerjaan yang masih diperlukan berdasarkan dokumentasi publik cPanel.
+
 > **Status:** proyek ini masih dalam tahap pilot. Jangan membuka panel ke internet atau menggunakannya untuk pelanggan produksi sebelum pengujian dan audit yang tercantum dalam [hasil pilot](deploy/PILOT.md) dan [persiapan server uji](deploy/SERVER-UJI.md) selesai. GitHub App dan Cloudflare nyata belum diuji.
 
 ![Direktori alat pada dashboard HeraPanel](docs/screenshots/dashboard.png)

@@ -29,6 +29,7 @@ jobs:
           cargo build --locked
           node tests/session.cjs
           node tests/login-limits.cjs
+          node tests/password.cjs
           node tests/config.cjs
           node tests/https.cjs
           node tests/hooks.cjs
@@ -48,6 +49,14 @@ jobs:
           python3 -B tests/reboot-checks.py
           python3 -B tests/agent-hooks.py
           python3 -B tests/github-bridge.py
+          python3 -B tests/sitefiles-transfer.py
+          python3 -B tests/sitefiles-trash.py
+          python3 -B tests/sitefiles-permissions.py
+          python3 -B tests/sitefiles-zip.py
+          python3 -B tests/sitefiles-usage.py
+          python3 -B tests/sitefiles-upload.py
+          python3 -B tests/sitefiles-list.py
+          python3 -B tests/siteops-snapshots.py
           python3 -B tests/agent-staging.py
           python3 -B tests/agent-dedicated.py
           python3 -B tests/agent-cloudflare.py

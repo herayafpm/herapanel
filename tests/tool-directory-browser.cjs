@@ -10,33 +10,116 @@ const sites = [
   { id: 1, domain: "one.example", owner: "customer", app: "PHP", mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
   { id: 2, domain: "two.example", owner: "customer", app: "WordPress", mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
 ];
-const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, sites, accounts: [], plans: [] };
+const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, sites, accounts: [{ id: 2, name: "customer", role: "customer", used: 2, slots: 5, disk: 10, package: "Basic" }], plans: [] };
 const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, sites,
   accounts: [{ id: 2, name: "customer", package: "Basic", used: 2, slots: 5, disk: 10 }], plans: [] };
 
 (async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const uploadDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "hera-upload-ui-"));
+  const uploadFixture = path.join(uploadDir, "resume.bin"), cancelFixture = path.join(uploadDir, "cancel.bin"), errorFixture = path.join(uploadDir, "error.bin"), finishFixture = path.join(uploadDir, "finish.bin");
+  fs.writeFileSync(uploadFixture, Buffer.alloc(600000, 97));
+  fs.writeFileSync(cancelFixture, Buffer.alloc(600000, 98));
+  fs.writeFileSync(errorFixture, Buffer.alloc(600000, 99));
+  fs.writeFileSync(finishFixture, Buffer.alloc(32, 100));
   const errors = [];
   let session = admin;
   let linked = false;
   let connectedSite = null;
+  const opsRequests = [];
+  const passwordRequests = [];
+  const databaseRequests = [];
+  let dbView = { mode: "Shared", wanted: "Shared", state: "idle", budget: { budget: 1024, reserved: 0 } };
+  let holdDb = false, releaseDb, markDb;
+  const dbHeld = new Promise((resolve) => { markDb = resolve; });
+  let holdMe = false, releaseMe;
+  let markHeld;
+  const meHeld = new Promise((resolve) => { markHeld = resolve; });
+  let trashEntries = [];
+  let folderIsEmpty = false;
+  let usagePath = "";
+  const uploadOffsets = new Map();
+  let holdChunk = false, releaseChunk, markChunk, holdFinish = false, releaseFinish, markFinish;
+  let failChunk = false, failFinish = false;
+  const nextChunk = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("upload chunk was not reached")), 20000);
+    holdChunk = true; markChunk = () => { clearTimeout(timer); resolve(); };
+  });
+  const nextFinish = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("upload finalization was not reached")), 20000);
+    holdFinish = true; markFinish = () => { clearTimeout(timer); resolve(); };
+  });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("https://panel.test/**", async (route) => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === "/api/me") return route.fulfill({ json: session });
+      if (pathname === "/api/me") {
+        const snapshot = session;
+        if (holdMe) await new Promise((resolve) => { holdMe = false; releaseMe = resolve; markHeld(); });
+        return route.fulfill({ json: snapshot });
+      }
+      if (pathname === "/api/password") {
+        const body = route.request().postDataJSON();
+        passwordRequests.push(body);
+        return route.fulfill({ status: body.current_password === "correct/pass" ? 204 : 403, body: "" });
+      }
+      if (pathname === "/api/database") {
+        const body = route.request().postDataJSON();
+        databaseRequests.push(body);
+        const snapshot = { ...dbView };
+        if (body.action === "get" && holdDb) await new Promise((resolve) => { holdDb = false; releaseDb = resolve; markDb(); });
+        if (body.action === "dedicate") dbView = { ...dbView, wanted: "Dedicated", ram: body.ram };
+        if (body.action === "shared") dbView = { ...dbView, wanted: "Shared" };
+        if (body.action === "discard") dbView = { ...dbView, leftover: null };
+        return route.fulfill({ json: body.action === "get" ? snapshot : dbView });
+      }
       if (pathname === "/api/mail") return route.fulfill({ json: { backups: [], domains: [], mailboxes: [], aliases: [], schedules: [], offsite: [] } });
       if (pathname === "/api/modules") return route.fulfill({ json: { modules: [], collector: { state: "missing", updated: 0 }, plan: null } });
       if (pathname === "/api/monitor") return route.fulfill({ json: { now: 0, collector: { state: "missing", last: null }, server: null, sites: [], totals: null, alerts: [] } });
       if (pathname === "/api/staging") return route.fulfill({ json: { role: "production", staging: null } });
       if (pathname === "/api/ops") {
         const body = route.request().postDataJSON();
-        if (!body.job) return route.fulfill({ json: { job: 1 } });
+        if (!body.job) {
+          opsRequests.push(body);
+          if (body.kind === "file_trash") trashEntries = [{ id: "a".repeat(32), path: body.payload.path, size: 7, deleted: 1700000000, folder: body.payload.path === "www", empty: body.payload.path === "www" && folderIsEmpty }];
+          if (body.kind === "trash_restore" || body.kind === "trash_delete") trashEntries = [];
+          if (body.kind === "disk_usage") usagePath = body.payload.path;
+          return route.fulfill({ json: { job: 1 } });
+        }
+        if (body.kind === "disk_usage") return route.fulfill({ json: { state: "done", result: {
+          entries: usagePath ? [{ name: "index.php", bytes: 4096, folder: false }] : [{ name: "www", bytes: 8192, folder: true }, { name: "contoh.txt", bytes: 4096, folder: false }],
+          bytes: usagePath ? 4096 : 12288, scanned: 3, skipped: 1, truncated: false,
+        } } });
+        if (body.kind.startsWith("upload_")) {
+          const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
+          if (body.kind === "upload_chunk" && holdChunk) await new Promise((resolve) => { holdChunk = false; releaseChunk = resolve; markChunk(); });
+          if (body.kind === "upload_finish" && holdFinish) await new Promise((resolve) => { holdFinish = false; releaseFinish = resolve; markFinish(); });
+          if (body.kind === "upload_finish" && failFinish) {
+            failFinish = false;
+            return route.fulfill({ json: { state: "error", result: { error: "Simulasi respons akhir hilang." } } });
+          }
+          if (body.kind === "upload_chunk" && failChunk) {
+            failChunk = false;
+            return route.fulfill({ json: { state: "error", result: { error: "Simulasi unggahan gagal." } } });
+          }
+          let offset = uploadOffsets.get(request.upload) ?? 0;
+          if (body.kind === "upload_chunk") {
+            assert.equal(request.offset, offset);
+            offset += Buffer.from(request.content, "base64").length;
+            uploadOffsets.set(request.upload, offset);
+          }
+          if (body.kind === "upload_cancel") uploadOffsets.delete(request.upload);
+          return route.fulfill({ json: { state: "done", result: { offset } } });
+        }
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
-          public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: [],
-          entries: [], free: 1000000,
+          public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
+          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0 } : {}),
+          ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
+          ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
+          ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
+          entries: body.kind === "list" ? [{ name: "www", folder: true, size: 0, mode: 493 }, { name: ".htaccess", folder: false, size: 3, mode: 420 }, { name: "contoh.txt", folder: false, size: 7, mode: 420, modified: 1700000000000 }, { name: "sample.zip", folder: false, size: 12, mode: 420, modified: 1600000000000 }] : body.kind === "trash_list" ? trashEntries : [], free: 1000000,
         } } });
       }
       if (pathname === "/api/github") {
@@ -58,6 +141,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     });
     await page.goto("https://panel.test/");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    assert.equal(await page.locator(".category-shortcuts a").count(), 5);
     if (process.env.HERA_SCREENSHOT) await page.screenshot({ path: process.env.HERA_SCREENSHOT, fullPage: true });
     const capture = async (name, fullPage = false) => {
       if (process.env.HERA_SCREENSHOT_DIR) {
@@ -80,16 +164,271 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(connectedSite, 1);
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "File Manager", exact: true }).click();
     await page.getByText(/MiB tersedia/).waitFor();
+    await page.getByRole("button", { name: "▸ www" }).waitFor();
+    const listedNames = () => page.locator(".ops .file-entry .file-name").allTextContents();
+    assert.equal(await page.getByRole("button", { name: ".htaccess", exact: true }).count(), 1);
+    await page.getByLabel("Tampilkan berkas tersembunyi").uncheck();
+    assert.equal(await page.getByRole("button", { name: ".htaccess", exact: true }).count(), 0);
+    assert.deepEqual(await listedNames(), ["▸ www", "contoh.txt", "sample.zip"]);
+    await page.getByLabel("Urutkan berkas").selectOption("size-desc");
+    assert.deepEqual(await listedNames(), ["▸ www", "sample.zip", "contoh.txt"]);
+    await page.getByLabel("Urutkan berkas").selectOption("name-desc");
+    assert.deepEqual(await listedNames(), ["▸ www", "sample.zip", "contoh.txt"]);
+    await page.getByLabel("Urutkan berkas").selectOption("modified-desc");
+    assert.deepEqual(await listedNames(), ["▸ www", "contoh.txt", "sample.zip"]);
+    await page.getByLabel("Urutkan berkas").selectOption("modified-asc");
+    assert.deepEqual(await listedNames(), ["▸ www", "sample.zip", "contoh.txt"]);
+    assert.ok((await page.locator(".file-entry").filter({ has: page.getByRole("button", { name: "contoh.txt", exact: true }) }).innerText()).includes("Diubah:"));
+    await page.getByLabel("Jenis berkas").selectOption("file");
+    await page.getByLabel("Cari di folder").fill("contoh");
+    assert.deepEqual(await listedNames(), ["contoh.txt"]);
+    const listCount = opsRequests.filter((entry) => entry.kind === "list").length;
+    await page.getByRole("button", { name: "Muat ulang berkas" }).click();
+    await page.getByRole("button", { name: "Muat ulang berkas" }).waitFor({ state: "visible" });
+    await page.waitForFunction(() => !document.querySelector('fieldset:disabled') && document.querySelector('input[aria-label="Cari di folder"]')?.value === "contoh");
+    assert.equal(opsRequests.filter((entry) => entry.kind === "list").length, listCount + 1);
+    assert.deepEqual(await listedNames(), ["contoh.txt"]);
+    await page.getByLabel("Jenis berkas").selectOption("folder");
+    await page.getByText("Tidak ada hasil.").waitFor();
+    await page.getByLabel("Cari di folder").fill("");
+    assert.deepEqual(await listedNames(), ["▸ www"]);
+    await page.getByLabel("Cari di folder").fill("www");
+    await page.getByRole("button", { name: "▸ www" }).click();
+    await page.waitForFunction(() => document.querySelector('input[aria-label="Cari di folder"]')?.value === "");
+    await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "Direktori utama" }).click();
+    await page.getByRole("button", { name: "▸ www" }).waitFor();
+    await page.getByLabel("Jenis berkas").selectOption("all");
+    await page.getByLabel("Urutkan berkas").selectOption("name-asc");
+    await page.getByRole("button", { name: "Folder baru" }).click();
+    await page.getByRole("heading", { name: "Folder baru" }).waitFor();
+    await page.getByLabel("Nama folder").fill("bad/name");
+    assert.equal(await page.getByRole("button", { name: "Buat folder" }).isEnabled(), false);
+    await page.getByLabel("Nama folder").fill("assets");
+    assert.equal(await page.getByRole("button", { name: "Buat folder" }).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(49, 91, 220)");
+    await capture("folder-baru");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "mkdir").length, 0);
+    await page.getByRole("button", { name: "Folder baru" }).click();
+    await page.getByLabel("Nama folder").fill("assets");
+    await page.getByRole("button", { name: "Buat folder" }).click();
+    await page.getByText("Folder berhasil dibuat.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "mkdir").at(-1).payload, { path: "assets" });
     await capture("file-manager");
+    assert.ok((await page.getByRole("button", { name: "sample.zip", exact: true }).boundingBox()).width >= 100, "file name has too little space");
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await capture("file-manager-dark");
+    assert.equal(await page.getByRole("button", { name: "Buang contoh.txt" }).evaluate((el) => getComputedStyle(el).color), "rgb(255, 159, 169)");
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "file manager overflows on mobile");
+    await capture("file-manager-mobile", true);
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByRole("button", { name: "Pemakaian disk" }).click();
+    await page.getByRole("region", { name: "Pemakaian disk" }).getByText(/12\.0 KiB/).waitFor();
+    await capture("pemakaian-disk");
+    await page.getByRole("region", { name: "Pemakaian disk" }).getByRole("button", { name: "www" }).click();
+    await page.getByRole("region", { name: "Pemakaian disk" }).getByText("index.php").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "disk_usage").at(-1).payload, { path: "www" });
+    await page.getByRole("region", { name: "Pemakaian disk" }).getByRole("button", { name: "↑ Induk" }).click();
+    await page.getByRole("region", { name: "Pemakaian disk" }).getByRole("button", { name: "Kembali ke berkas" }).click();
+    await page.getByRole("button", { name: "▸ www" }).click();
+    await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "Direktori utama" }).click();
+    await page.getByRole("button", { name: "Arsipkan www" }).click();
+    await page.getByText("Sumber: /www").waitFor();
+    assert.equal(await page.locator(".file-entry").count(), 0);
+    await capture("arsipkan-folder");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "archive form overflows on mobile");
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByLabel("Jalur tujuan").fill("dibatalkan.zip");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "file_zip").length, 0);
+    await page.getByRole("button", { name: "Arsipkan www" }).click();
+    assert.equal(await page.getByLabel("Jalur tujuan").inputValue(), "");
+    await page.getByLabel("Jalur tujuan").fill("web.zip");
+    await page.getByLabel("Jalur tujuan").press("Enter");
+    await page.getByText("Arsip ZIP berhasil dibuat.").waitFor();
+    assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_zip").payload, { path: "www", target: "web.zip" });
+    await page.getByRole("button", { name: "Ekstrak sample.zip" }).click();
+    await page.getByLabel("Jalur tujuan").fill("hasil");
+    await page.getByRole("button", { name: "Ekstrak ZIP", exact: true }).click();
+    await page.getByText("Arsip ZIP berhasil diekstrak.").waitFor();
+    assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_unzip").payload, { path: "sample.zip", target: "hasil" });
+    await page.getByRole("button", { name: "Salin folder www" }).click();
+    await page.getByLabel("Jalur tujuan").fill("www-copy");
+    await page.getByRole("button", { name: "Salin folder", exact: true }).click();
+    await page.getByText("Folder berhasil disalin.").waitFor();
+    assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_copy").payload, { path: "www", target: "www-copy" });
+    await page.getByRole("button", { name: "Pindahkan folder www" }).click();
+    await page.getByLabel("Jalur tujuan").fill("www-baru");
+    await page.getByRole("button", { name: "Pindahkan folder", exact: true }).click();
+    await page.getByText("Folder berhasil dipindahkan.").waitFor();
+    assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_move").payload, { path: "www", target: "www-baru" });
+    await page.getByRole("button", { name: "Ubah izin contoh.txt" }).click();
+    await page.getByText("Lokasi: /contoh.txt").waitFor();
+    assert.equal(await page.getByText("Folder berhasil dipindahkan.").count(), 0);
+    assert.equal(await page.locator(".file-entry").count(), 0);
+    await capture("ubah-izin");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "file_chmod").length, 0);
+    await page.getByRole("button", { name: "Ubah izin contoh.txt" }).click();
+    await page.getByLabel("Izin", { exact: true }).selectOption("0600");
+    await page.getByRole("button", { name: "Simpan izin" }).click();
+    await page.getByText("Izin berhasil diubah.").waitFor();
+    assert.deepEqual(opsRequests.find((entry) => entry.kind === "file_chmod").payload, { path: "contoh.txt", mode: "0600" });
+    await page.locator(".file-entry").filter({ hasText: "contoh.txt" }).getByRole("button", { name: "Salin", exact: true }).click();
+    await page.getByLabel("Jalur tujuan").fill("www/copy.txt");
+    await page.getByRole("button", { name: "Salin berkas", exact: true }).click();
+    await page.getByText("Berkas berhasil diproses.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "file_copy")[1].payload, { path: "contoh.txt", target: "www/copy.txt" });
+    await page.locator(".file-entry").filter({ hasText: "contoh.txt" }).getByRole("button", { name: "Pindahkan", exact: true }).click();
+    await page.getByLabel("Jalur tujuan").fill("www/moved.txt");
+    await page.getByRole("button", { name: "Pindahkan berkas", exact: true }).click();
+    await page.getByText("Berkas berhasil diproses.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "file_move")[1].payload, { path: "contoh.txt", target: "www/moved.txt" });
+    await page.getByRole("button", { name: "Buang contoh.txt" }).click();
+    await page.getByText("Berkas dipindahkan ke tempat sampah.").waitFor();
+    await page.getByRole("button", { name: "Tempat sampah" }).click();
+    await page.getByRole("button", { name: "Pulihkan contoh.txt" }).click();
+    await page.getByText("Berkas dipulihkan.").waitFor();
+    await page.getByRole("button", { name: "Kembali ke berkas" }).click();
+    await page.getByRole("button", { name: "Buang contoh.txt" }).click();
+    await page.getByRole("button", { name: "Tempat sampah" }).click();
+    await page.getByRole("button", { name: "Hapus permanen contoh.txt" }).click();
+    await page.getByRole("heading", { name: "Tinjau penghapusan permanen" }).waitFor();
+    await page.getByText("Lokasi: /contoh.txt").waitFor();
+    await capture("hapus-permanen");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "trash review overflows on mobile");
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "trash_delete").length, 0);
+    await page.getByRole("button", { name: "Hapus permanen contoh.txt" }).click();
+    await page.getByRole("button", { name: "Hapus permanen", exact: true }).click();
+    await page.getByText("Berkas dihapus permanen.").waitFor();
+    await page.getByRole("button", { name: "Kembali ke berkas" }).click();
+    const trashCount = opsRequests.filter((entry) => entry.kind === "file_trash").length;
+    await page.getByRole("button", { name: "Buang folder www" }).click();
+    await page.getByRole("heading", { name: "Tinjau folder yang akan dibuang" }).waitFor();
+    await page.getByText("Lokasi: /www").waitFor();
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "file_trash").length, trashCount);
+    await page.getByRole("button", { name: "Buang folder www" }).click();
+    await page.getByRole("button", { name: "Pindahkan ke tempat sampah" }).click();
+    await page.getByText("Folder dipindahkan ke tempat sampah.").waitFor();
+    await page.getByRole("button", { name: "Tempat sampah" }).click();
+    assert.equal(await page.getByRole("button", { name: "Hapus permanen www" }).isDisabled(), true);
+    await page.getByRole("button", { name: "Pulihkan www" }).click();
+    await page.getByText("Folder dipulihkan.").waitFor();
+    await page.getByRole("button", { name: "Kembali ke berkas" }).click();
+    folderIsEmpty = true;
+    await page.getByRole("button", { name: "Buang folder www" }).click();
+    await page.getByRole("button", { name: "Pindahkan ke tempat sampah" }).click();
+    await page.getByRole("button", { name: "Tempat sampah" }).click();
+    await page.getByRole("button", { name: "Hapus permanen www" }).click();
+    await page.getByRole("button", { name: "Hapus permanen", exact: true }).click();
+    await page.getByText("Folder dihapus permanen.").waitFor();
+    await page.getByRole("button", { name: "Kembali ke berkas" }).click();
+    const pauseChunk = nextChunk();
+    await page.locator('input[type="file"]').setInputFiles(uploadFixture);
+    await pauseChunk;
+    assert.equal(await page.evaluate(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; }), true);
+    await capture("unggahan");
+    await page.getByRole("button", { name: "Jeda unggahan" }).click();
+    await page.getByText("Menunggu potongan aktif selesai…").waitFor();
+    releaseChunk();
+    await page.getByText("Unggahan dijeda. Pilih kembali berkas yang sama untuk melanjutkan.").waitFor();
+    const firstStart = opsRequests.filter((entry) => entry.kind === "upload_start").at(-1).payload;
+    assert.equal(uploadOffsets.get(firstStart.upload), 262144);
+    assert.equal(opsRequests.filter((entry) => entry.kind === "upload_finish").length, 0);
+    const finishing = nextFinish();
+    await page.locator('input[type="file"]').setInputFiles(uploadFixture);
+    await finishing;
+    await page.getByText("Menyelesaikan unggahan…").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Batalkan unggahan" }).count(), 0);
+    releaseFinish();
+    await page.getByText("Unggah selesai.").waitFor();
+    const starts = opsRequests.filter((entry) => entry.kind === "upload_start");
+    assert.equal(starts.at(-1).payload.upload, firstStart.upload, "reselecting the same file resumes its transfer");
+    assert.equal(uploadOffsets.get(firstStart.upload), 600000);
+    const cancelChunk = nextChunk();
+    await page.locator('input[type="file"]').setInputFiles(cancelFixture);
+    await cancelChunk;
+    await page.getByRole("button", { name: "Batalkan unggahan" }).click();
+    releaseChunk();
+    await page.getByText("Unggahan dibatalkan dan data sementara dihapus.").waitFor();
+    const canceled = opsRequests.filter((entry) => entry.kind === "upload_cancel").at(-1).payload;
+    assert.equal(canceled.path, "cancel.bin");
+    assert.equal(uploadOffsets.has(canceled.upload), false);
+    assert.equal(opsRequests.filter((entry) => entry.kind === "upload_finish").length, 1);
+    failChunk = true;
+    await page.locator('input[type="file"]').setInputFiles(errorFixture);
+    await page.getByText("Simulasi unggahan gagal.").waitFor();
+    await page.getByText("Unggahan terhenti. Pilih kembali berkas asli untuk melanjutkan atau membatalkan.").waitFor();
+    assert.equal(await page.getByRole("region", { name: "Unggahan berlangsung" }).count(), 0);
+    assert.equal(opsRequests.filter((entry) => entry.kind === "upload_finish").length, 1);
+    failFinish = true;
+    await page.locator('input[type="file"]').setInputFiles(finishFixture);
+    await page.getByText("Status akhir unggahan belum pasti. Muat ulang daftar, hapus pencarian atau filter, lalu periksa berkas sebelum mengulang.").waitFor();
+    assert.equal(await page.evaluate(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; }), false);
     await page.getByRole("button", { name: "Berkas baru" }).click();
     await page.locator(".cm-content").fill("contoh draf");
+    await page.waitForFunction(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });
     page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Backup", exact: true }).click();
     assert.equal(await page.locator(".cm-content").count(), 1, "cancel keeps the unsaved draft");
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Backup", exact: true }).click();
     await page.getByRole("heading", { name: "Restic · lokal" }).waitFor();
+    await page.getByText("Menampilkan 1–20 dari 21").waitFor();
+    await page.waitForFunction(() => !document.querySelector('.ops fieldset:disabled'));
     await capture("backup");
+    await page.getByRole("button", { name: "Snapshot lebih lama" }).click();
+    await page.getByText(/bbbbbbbbbbbb/).waitFor();
+    await page.getByText("Menampilkan 21–21 dari 21").waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "info").at(-1).payload.snapshot_offset, 20);
+    await page.getByRole("button", { name: "Snapshot lebih baru" }).click();
+    await page.getByText(/aaaaaaaaaaaa/).waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "info").at(-1).payload.snapshot_offset, 0);
+    await page.getByRole("button", { name: "Pulihkan situs ke salinan" }).first().click();
+    await page.getByRole("heading", { name: "Pulihkan ke salinan terpisah" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Restic · lokal" }).count(), 0);
+    await capture("pemulihan-salinan");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "restore").length, 0);
+    await page.getByRole("button", { name: "Pulihkan situs ke salinan" }).first().click();
+    await page.getByRole("button", { name: "Buat salinan pemulihan" }).click();
+    await page.getByText("Salinan terverifikasi di restore-test").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "restore").at(-1).payload, { snapshot: "a".repeat(64) });
+    await page.getByRole("button", { name: "Pulihkan berkas", exact: true }).first().click();
+    await page.getByRole("heading", { name: "Pulihkan satu berkas" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Restic · lokal" }).count(), 0);
+    await page.getByLabel("Jalur relatif berkas dalam snapshot").fill("www/index.php");
+    await capture("pemulihan-berkas");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "restore_file").length, 0);
+    await page.getByRole("button", { name: "Pulihkan berkas", exact: true }).first().click();
+    assert.equal(await page.getByLabel("Jalur relatif berkas dalam snapshot").inputValue(), "");
+    await page.getByLabel("Jalur relatif berkas dalam snapshot").fill("www/index.php");
+    await page.getByRole("button", { name: "Pulihkan berkas", exact: true }).click();
+    await page.getByText("Berkas dipulihkan ke www/index.php.restore-abc").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "restore_file").at(-1).payload, { snapshot: "a".repeat(64), path: "www/index.php" });
+    await page.getByRole("button", { name: "Pulihkan penuh" }).first().click();
+    await page.getByRole("heading", { name: "Pulihkan situs aktif one.example" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Restic · lokal" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Pulihkan berkas" }).count(), 0);
+    await page.getByLabel("Kata sandi admin").fill("synthetic-password");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "restore_full").length, 0);
+    await page.getByRole("button", { name: "Pulihkan penuh" }).first().click();
+    assert.equal(await page.getByLabel("Kata sandi admin").inputValue(), "");
+    await capture("pemulihan-penuh");
+    await page.getByLabel("Kata sandi admin").fill("synthetic-password");
+    await page.getByRole("button", { name: "Ganti situs dan MariaDB" }).click();
+    await page.getByText("Pemulihan simulasi selesai.").waitFor();
+    const restoreRequest = opsRequests.filter((entry) => entry.kind === "restore_full").at(-1);
+    assert.deepEqual(restoreRequest.payload, { snapshot: "a".repeat(64) });
+    assert.equal(restoreRequest.password, "synthetic-password");
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Volume", exact: true }).click();
     await page.getByRole("heading", { name: /Volume ext4/ }).waitFor();
     await capture("volume");
@@ -104,6 +443,40 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await capture("situs");
     await page.locator("aside").getByRole("button", { name: "Akun hosting" }).click();
     await capture("akun");
+    await page.getByRole("button", { name: "Database", exact: true }).click();
+    await page.getByText("Mode saat ini:").waitFor();
+    await page.getByLabel("RAM instance (MiB)").fill("64");
+    assert.equal(await page.getByRole("button", { name: "Pindah ke instance khusus" }).isEnabled(), false);
+    await page.getByLabel("RAM instance (MiB)").fill("256");
+    await page.getByRole("button", { name: "Pindah ke instance khusus" }).click();
+    await page.getByRole("heading", { name: "Tinjau pemindahan database" }).waitFor();
+    await capture("database-tinjau");
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(databaseRequests.filter((entry) => entry.action === "dedicate").length, 0);
+    holdDb = true;
+    await Promise.race([dbHeld, new Promise((_, reject) => setTimeout(() => reject(Error("database poll not reached")), 12000))]);
+    await page.getByRole("button", { name: "Pindah ke instance khusus" }).click();
+    await page.getByRole("button", { name: "Mulai pemindahan" }).click();
+    await page.getByText("Menunggu agen memulai pemindahan ke:").waitFor();
+    releaseDb();
+    await page.waitForTimeout(300);
+    await page.getByText("Menunggu agen memulai pemindahan ke:").waitFor();
+    assert.deepEqual(databaseRequests.filter((entry) => entry.action === "dedicate").at(-1), { owner: 2, action: "dedicate", ram: 256 });
+    await page.getByRole("region", { name: "Database" }).getByRole("button", { name: "Tutup" }).click();
+    dbView = { mode: "Dedicated", wanted: "Dedicated", state: "idle", leftover: "Shared", ram: 256, budget: { budget: 1024, reserved: 256 } };
+    await page.getByRole("button", { name: "Database", exact: true }).click();
+    await page.getByRole("button", { name: "Hapus salinan lama" }).click();
+    await page.getByText("Lokasi salinan:").waitFor();
+    await page.getByRole("button", { name: "Batal", exact: true }).click();
+    assert.equal(databaseRequests.filter((entry) => entry.action === "discard").length, 0);
+    await page.getByRole("button", { name: "Hapus salinan lama" }).click();
+    await page.getByRole("button", { name: "Hapus salinan lama" }).click();
+    await page.getByRole("button", { name: "Kembali ke instance bersama" }).click();
+    await page.getByRole("button", { name: "Mulai pemindahan" }).click();
+    await page.getByText("Menunggu agen memulai pemindahan ke:").waitFor();
+    assert.equal(databaseRequests.filter((entry) => entry.action === "discard").length, 1);
+    assert.deepEqual(databaseRequests.filter((entry) => entry.action === "shared").at(-1), { owner: 2, action: "shared" });
+    await page.getByRole("region", { name: "Database" }).getByRole("button", { name: "Tutup" }).click();
     await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
     for (const name of ["Monitoring", "Module Manager", "Email internal"]) {
       await page.locator("aside").getByRole("button", { name }).click();
@@ -119,6 +492,30 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("searchbox", { name: "Cari" }).fill("Git");
     assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Backup", exact: true }).count(), 0);
+    holdMe = true;
+    await meHeld;
+    await page.locator("aside").getByRole("button", { name: "Ubah kata sandi" }).click();
+    await page.getByRole("heading", { name: "Ubah kata sandi" }).waitFor();
+    await capture("ubah-sandi");
+    await page.getByLabel("Kata sandi saat ini").fill("wrong");
+    await page.getByLabel("Kata sandi baru", { exact: true }).fill("new-password-123");
+    await page.getByLabel("Konfirmasi kata sandi baru").fill("does-not-match");
+    await page.getByRole("button", { name: "Simpan" }).click();
+    await page.getByText("Konfirmasi sandi baru tidak cocok.").waitFor();
+    assert.equal(passwordRequests.length, 0);
+    await page.getByLabel("Konfirmasi kata sandi baru").fill("new-password-123");
+    await page.getByRole("button", { name: "Simpan" }).click();
+    await page.getByText("Kata sandi saat ini salah.").waitFor();
+    await page.getByLabel("Kata sandi saat ini").pressSequentially("correct/pass");
+    assert.equal(await page.getByLabel("Kata sandi saat ini").inputValue(), "correct/pass");
+    await page.getByLabel("Kata sandi baru", { exact: true }).fill("new/password-123");
+    await page.getByLabel("Konfirmasi kata sandi baru").fill("new/password-123");
+    await page.getByRole("button", { name: "Simpan" }).click();
+    await page.getByText("Kata sandi diperbarui. Silakan masuk kembali.").waitFor();
+    assert.deepEqual(passwordRequests.at(-1), { current_password: "correct/pass", new_password: "new/password-123" });
+    releaseMe();
+    await page.waitForTimeout(150);
+    assert.equal(await page.getByRole("heading", { name: "Masuk ke panel" }).count(), 1, "a stale poll must not restore the old session");
     session = customer;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
@@ -126,9 +523,20 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Tambah situs", exact: true }).count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile page overflows horizontally");
+    session = { ...admin, linux: false, mail: false };
+    await page.reload();
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Module Manager", exact: true }).count(), 0);
+    await page.getByText("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.").waitFor();
     assert.deepEqual(errors, []);
     console.log("tool directory browser OK");
   } finally {
     await browser.close();
+    fs.unlinkSync(uploadFixture);
+    fs.unlinkSync(cancelFixture);
+    fs.unlinkSync(errorFixture);
+    fs.unlinkSync(finishFixture);
+    fs.rmdirSync(uploadDir);
   }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

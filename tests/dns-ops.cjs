@@ -41,6 +41,23 @@ const TOKEN = "tok_" + "x".repeat(30);
     assert.equal((await queue("dns_setup", "not an object")).status, 400);
     assert.equal((await queue("dns_setup", setup, admin, 3)).status, 403, "a site that is not deployed");
 
+    for (const kind of ["list", "read", "write", "mkdir", "upload_start", "upload_chunk", "upload_finish", "upload_cancel", "disk_usage", "file_copy", "file_move", "file_chmod", "file_zip", "file_unzip", "file_trash", "trash_list", "trash_restore", "trash_delete"]) {
+      const payload = { path: "www/source.txt", target: "www/target.txt" };
+      assert.equal((await queue(kind, payload, reseller)).status, 403, kind + " for reseller");
+      assert.equal((await queue(kind, payload, customer)).status, 403, kind + " for customer");
+      assert.equal((await queue(kind, payload, admin, 3)).status, 403, kind + " for a site that is not deployed");
+      const response = await queue(kind, payload);
+      assert.equal(response.status, 200, kind + " for admin");
+      const job = (await response.json()).job;
+      if (kind === "upload_start") {
+        const poll = { site: 1, kind, job };
+        assert.equal((await post("/api/ops", poll, customer)).status, 403, "customer cannot poll admin upload");
+        assert.equal((await post("/api/ops", poll, reseller)).status, 403, "reseller cannot poll admin upload");
+        assert.equal((await post("/api/ops", { ...poll, site: 3 })).status, 403, "job cannot be read using another site");
+      }
+      py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute(\"UPDATE operations SET state='done',result='{}',payload='{}' WHERE id=?\",(sys.argv[2],));c.commit()", String(job));
+    }
+
     // The token is in the queue only until the agent claims the job; a revoked session wipes it.
     const second = await login("admin");
     const queued = await queue("dns_setup", setup, second);

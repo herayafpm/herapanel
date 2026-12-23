@@ -18,8 +18,21 @@ type Info = {
   external: boolean;
   schedule: { hours: number; next: number; status?: string };
   snapshots: { id: string; time: string; copied: boolean }[];
+  snapshot_total?: number;
+  snapshot_offset?: number;
 };
-type Entry = { name: string; size: number; folder: boolean };
+type Entry = { name: string; size: number; folder: boolean; mode?: number; modified?: number };
+const validModified = (value?: number): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8640000000000000;
+type TrashEntry = { id: string; path: string; size: number; deleted: number; folder?: boolean; empty?: boolean };
+type DiskUsage = { entries: { name: string; bytes: number; folder: boolean }[]; bytes: number; scanned: number; skipped: number; truncated: boolean };
+type UploadProgress = { name: string; offset: number; size: number; phase: "uploading" | "stopping" | "finishing" };
+type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
+function transferLabel(kind: TransferKind, folder?: boolean) {
+  if (kind === "file_zip") return t("Buat ZIP");
+  if (kind === "file_unzip") return t("Ekstrak ZIP");
+  if (kind === "file_copy") return folder ? t("Salin folder") : t("Salin berkas");
+  return folder ? t("Pindahkan folder") : t("Pindahkan berkas");
+}
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
@@ -70,20 +83,63 @@ export function Operations({
     [msg, notify] = useState(""),
     [error, fail] = useState(""),
     [info, setInfo] = useState<Info>(),
+    [snapshotOffset, setSnapshotOffset] = useState(0),
     [restoreSnapshot, confirmRestore] = useState<Info["snapshots"][number]>(),
+    [restoreFileSnapshot, selectRestoreFile] = useState<Info["snapshots"][number]>(),
+    [restoreCopySnapshot, selectRestoreCopy] = useState<Info["snapshots"][number]>(),
+    [restoreFilePath, setRestoreFilePath] = useState(""),
     [path, cd] = useState(""),
     [entries, show] = useState<Entry[]>([]),
+    [trash, showTrash] = useState<TrashEntry[] | null>(null),
+    [trashReview, setTrashReview] = useState<{ kind: "folder"; name: string } | { kind: "permanent"; entry: TrashEntry } | null>(null),
+    [usage, showUsage] = useState<DiskUsage | null>(null),
     [free, available] = useState(0),
     [search, filter] = useState(""),
+    [fileKind, setFileKind] = useState<"all" | "folder" | "file">("all"),
+    [showHidden, setShowHidden] = useState(true),
+    [fileOrder, setFileOrder] = useState<"name-asc" | "name-desc" | "size-asc" | "size-desc" | "modified-asc" | "modified-desc">("name-asc"),
     [filename, name] = useState(""),
     [text, edit] = useState(""),
     [version, revision] = useState(""),
     [dirty, mark] = useState(false),
     [editor, open] = useState(false),
+    [creatingFolder, setCreatingFolder] = useState(false),
+    [folderName, setFolderName] = useState(""),
+    [transfer, setTransfer] = useState<{kind: TransferKind; name: string; folder?: boolean} | null>(null),
+    [permission, setPermission] = useState<{name: string; folder: boolean; mode: string} | null>(null),
+    [destination, setDestination] = useState(""),
     [branch, setBranch] = useState("main"),
     [commit, review] = useState(""),
     [size, setSize] = useState(site.volume || 1),
-    [target, grow] = useState((site.volume || 1) + 1);
+    [target, grow] = useState((site.volume || 1) + 1),
+    [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const uploadStop = useRef<"pause" | "cancel" | null>(null);
+  const uploadPhase = useRef<"idle" | "uploading" | "finishing">("idle");
+  useEffect(() => {
+    if (transfer || permission || creatingFolder || trashReview) { notify(""); fail(""); }
+  }, [transfer, permission, creatingFolder, trashReview]);
+  useEffect(() => {
+    if (!dirty && !uploadProgress) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, uploadProgress]);
+  const visibleEntries = entries.filter((entry) =>
+    entry.name.toLowerCase().includes(search.toLowerCase()) &&
+    (showHidden || !entry.name.startsWith(".")) &&
+    (fileKind === "all" || entry.folder === (fileKind === "folder")),
+  ).sort((a, b) => {
+    if (a.folder !== b.folder) return a.folder ? -1 : 1;
+    const byName = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || a.name.localeCompare(b.name);
+    if (fileOrder.startsWith("modified")) {
+      const am = validModified(a.modified) ? a.modified : null, bm = validModified(b.modified) ? b.modified : null;
+      if (am === null || bm === null) return am === bm ? byName : am === null ? 1 : -1;
+      return (fileOrder === "modified-desc" ? bm - am : am - bm) || byName;
+    }
+    if (a.folder || fileOrder.startsWith("name")) return fileOrder === "name-desc" ? -byName : byName;
+    const bySize = a.size - b.size;
+    return (fileOrder === "size-desc" ? -bySize : bySize) || byName;
+  });
   const join = (n: string) => (path ? path + "/" + n : n);
   async function post(body: object) {
     const r = await fetch("/api/ops", {
@@ -125,16 +181,102 @@ export function Operations({
     show(r.entries);
     available(r.free);
     cd(p);
-    filter("");
+    if (p !== path) filter("");
+    setTransfer(null);
+    setDestination("");
+    setPermission(null);
+    showTrash(null);
+    setTrashReview(null);
+    showUsage(null);
+  }
+  async function listTrash() {
+    const result = await run("trash_list");
+    showTrash(result.entries);
+  }
+  async function loadUsage(p = path) {
+    const result = await run("disk_usage", { path: p });
+    cd(p);
+    showUsage(result);
+  }
+  function requestUploadStop(choice: "pause" | "cancel") {
+    if (uploadPhase.current !== "uploading" || uploadStop.current) return;
+    uploadStop.current = choice;
+    setUploadProgress((previous) => previous ? { ...previous, phase: "stopping" } : previous);
+  }
+  async function uploadFile(file: File) {
+    let started = false;
+    let published = false;
+    let finishing = false;
+    try {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([file.name, file.size, file.lastModified])));
+      const upload = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const params = { path: join(file.name), upload, size: file.size };
+      if (uploadStop.current === "pause") {
+        notify(t("Unggahan dijeda. Pilih kembali berkas yang sama untuk melanjutkan."));
+        return;
+      }
+      let { offset } = await run("upload_start", params);
+      started = true;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size) throw Error(t("Respons unggahan tidak valid."));
+      setUploadProgress((previous) => previous ? { ...previous, offset } : previous);
+      async function stopIfRequested() {
+        if (!uploadStop.current) return false;
+        if (uploadStop.current === "cancel") {
+          await run("upload_cancel", params);
+          notify(t("Unggahan dibatalkan dan data sementara dihapus."));
+        } else {
+          notify(t("Unggahan dijeda. Pilih kembali berkas yang sama untuk melanjutkan."));
+        }
+        return true;
+      }
+      if (await stopIfRequested()) return;
+      while (offset < file.size) {
+        const chunk = await file.slice(offset, offset + 262144).arrayBuffer();
+        if (await stopIfRequested()) return;
+        const expected = offset + chunk.byteLength;
+        ({ offset } = await run("upload_chunk", { ...params, offset, content: encode(new Uint8Array(chunk)) }));
+        if (!Number.isSafeInteger(offset) || offset !== expected) throw Error(t("Respons unggahan tidak valid."));
+        setUploadProgress((previous) => previous ? { ...previous, offset } : previous);
+        if (await stopIfRequested()) return;
+      }
+      uploadPhase.current = "finishing";
+      finishing = true;
+      setUploadProgress((previous) => previous ? { ...previous, phase: "finishing" } : previous);
+      await run("upload_finish", params);
+      published = true;
+      await list();
+      notify(t("Unggah selesai."));
+    } catch (error) {
+      if (published) notify(t("Unggahan selesai, tetapi daftar tidak dapat dimuat ulang."));
+      else if (finishing) notify(t("Status akhir unggahan belum pasti. Muat ulang daftar, hapus pencarian atau filter, lalu periksa berkas sebelum mengulang."));
+      else if (started) notify(t("Unggahan terhenti. Pilih kembali berkas asli untuk melanjutkan atau membatalkan."));
+      throw error;
+    } finally {
+      uploadPhase.current = "idle";
+      uploadStop.current = null;
+      setUploadProgress(null);
+    }
   }
   const discard = () =>
     !dirty || window.confirm(t("Buang draf yang belum disimpan?"));
   function reset() {
+    confirmRestore(undefined);
+    selectRestoreFile(undefined);
+    selectRestoreCopy(undefined);
+    setRestoreFilePath("");
     open(false);
+    setCreatingFolder(false);
+    setFolderName("");
     mark(false);
     revision("");
     edit("");
     name("");
+    setTransfer(null);
+    setDestination("");
+    setPermission(null);
+    showTrash(null);
+    setTrashReview(null);
+    showUsage(null);
   }
   function exit() {
     if (!busy && discard()) close();
@@ -142,8 +284,10 @@ export function Operations({
   useEffect(() => {
     action(initialTab === 0 ? () => list("") : reload);
   }, []);
-  async function reload() {
-    setInfo(await run("info"));
+  async function reload(offset = snapshotOffset) {
+    const next: Info = await run("info", { snapshot_offset: offset });
+    setInfo(next);
+    setSnapshotOffset(next.snapshot_offset ?? 0);
   }
   function op(kind: string, payload: object = {}) {
     action(async () => {
@@ -197,14 +341,25 @@ export function Operations({
       </nav>
       <div className="site-content">
       <h1 className="tool-title">{t(tabs[tab])}</h1>
-      {busy && <p role="status">{t("Memproses di WSL…")}</p>}
+      {busy && <p role="status">{t("Memproses di server…")}</p>}
       {error && <p role="alert">{t(error)}</p>}
       {msg && <p role="status">{t(msg)}</p>}
+      {uploadProgress && <section className="upload-progress" aria-label={t("Unggahan berlangsung")}>
+        <p role="status">{uploadProgress.name} · {uploadProgress.size ? Math.floor(100 * uploadProgress.offset / uploadProgress.size) : 0}%</p>
+        <progress aria-label={t("Kemajuan unggahan")} value={uploadProgress.offset} max={uploadProgress.size || 1} />
+        <p>{t("Kelanjutan memakai nama, ukuran dan waktu modifikasi; isi berkas tidak diverifikasi otomatis. Pilih berkas asli yang sama.")}</p>
+        {uploadProgress.phase === "uploading" && <div className="row">
+          <button type="button" onClick={() => requestUploadStop("pause")}>{t("Jeda unggahan")}</button>
+          <button type="button" onClick={() => requestUploadStop("cancel")}>{t("Batalkan unggahan")}</button>
+        </div>}
+        {uploadProgress.phase === "stopping" && <p>{t("Menunggu potongan aktif selesai…")}</p>}
+        {uploadProgress.phase === "finishing" && <p>{t("Menyelesaikan unggahan…")}</p>}
+      </section>}
       <fieldset disabled={busy}>
         {tab === 0 && (
           <>
             <p>
-              /{path} · {(free / 1048576).toFixed(0)} {t("MiB tersedia. Editor dan unduhan hingga 256 KiB. Pilih ulang berkas yang sama untuk melanjutkan unggahan.")}
+              /{path} · {(free / 1048576).toFixed(0)} {t("MiB tersedia. Editor mendukung hingga 256 KiB. Pilih ulang berkas yang sama untuk melanjutkan unggahan.")}
             </p>
             {editor ? (
               <>
@@ -250,8 +405,139 @@ export function Operations({
                   }}
                 />
               </>
+            ) : creatingFolder ? (
+              <form className="file-transfer" onSubmit={(event) => {
+                event.preventDefault();
+                action(async () => {
+                  await run("mkdir", { path: join(folderName) });
+                  setCreatingFolder(false);
+                  setFolderName("");
+                  await list();
+                  notify(t("Folder berhasil dibuat."));
+                });
+              }}>
+                <h3>{t("Folder baru")}</h3>
+                <p>{t("Folder akan dibuat di lokasi saat ini:")} /{path}</p>
+                <label>{t("Nama folder")}
+                  <input autoFocus value={folderName} onChange={(event) => setFolderName(event.target.value)} maxLength={180} required />
+                </label>
+                <div className="row"><button type="button" onClick={() => { setCreatingFolder(false); setFolderName(""); }}>{t("Batal")}</button>
+                  <button type="submit" className="primary" disabled={!folderName.trim() || /[\\/]/.test(folderName) || folderName === "." || folderName === ".."}>{t("Buat folder")}</button></div>
+              </form>
+            ) : trashReview ? (
+              <form className="file-transfer" onSubmit={(event) => {
+                event.preventDefault();
+                action(async () => {
+                  if (trashReview.kind === "folder") {
+                    await run("file_trash", { path: join(trashReview.name) });
+                    setTrashReview(null);
+                    await list();
+                    notify(t("Folder dipindahkan ke tempat sampah."));
+                  } else {
+                    await run("trash_delete", { id: trashReview.entry.id });
+                    setTrashReview(null);
+                    await listTrash();
+                    notify(trashReview.entry.folder ? t("Folder dihapus permanen.") : t("Berkas dihapus permanen."));
+                  }
+                });
+              }}>
+                <h3>{trashReview.kind === "folder" ? t("Tinjau folder yang akan dibuang") : t("Tinjau penghapusan permanen")}</h3>
+                <p>{t("Lokasi:")} /{trashReview.kind === "folder" ? join(trashReview.name) : trashReview.entry.path}</p>
+                <p>{trashReview.kind === "folder" ? t("Pindahkan folder dan seluruh isinya ke tempat sampah? Situs dapat terganggu.") : trashReview.entry.folder ? t("Hapus permanen folder kosong ini? Tindakan ini tidak dapat dibatalkan.") : t("Hapus permanen berkas ini? Tindakan ini tidak dapat dibatalkan.")}</p>
+                {trashReview.kind === "permanent" && <p>{t("Snapshot backup lama dapat tetap menyimpan salinan.")}</p>}
+                <div className="row"><button type="button" onClick={() => { setTrashReview(null); fail(""); }}>{t("Batal")}</button>
+                  <button type="submit" className="danger">{trashReview.kind === "folder" ? t("Pindahkan ke tempat sampah") : t("Hapus permanen")}</button></div>
+              </form>
+            ) : trash !== null ? (
+              <section className="trash-list" aria-label={t("Tempat sampah")}>
+                <div className="ophead"><h3>{t("Tempat sampah")}</h3><button onClick={() => action(() => list())}>{t("Kembali ke berkas")}</button></div>
+                <p>{t("Berkas dan folder disimpan sampai dipulihkan atau dihapus permanen. Pemulihan tidak menimpa nama yang sudah ada.")}</p>
+                {!trash.length && <p>{t("Tempat sampah kosong.")}</p>}
+                {trash.map((entry) => <div className="fileline" key={entry.id}>
+                  <span><b>{entry.path}</b><small> · {entry.folder ? t("Folder") : `${entry.size} ${t("B")}`} · {stamp(entry.deleted * 1000)}</small>
+                    {entry.folder && !entry.empty && <small> · {t("Pulihkan dan kosongkan folder sebelum menghapus permanen.")}</small>}</span>
+                  <button aria-label={t("Pulihkan ") + entry.path} onClick={() => action(async () => {
+                    await run("trash_restore", { id: entry.id }); await listTrash(); notify(entry.folder ? t("Folder dipulihkan.") : t("Berkas dipulihkan."));
+                  })}>{t("Pulihkan")}</button>
+                  <button className="danger" disabled={entry.folder && !entry.empty} aria-label={t("Hapus permanen ") + entry.path} onClick={() => setTrashReview({ kind: "permanent", entry })}>{t("Hapus permanen")}</button>
+                </div>)}
+              </section>
+            ) : usage !== null ? (
+              <section className="disk-usage" aria-label={t("Pemakaian disk")}>
+                <div className="ophead"><h3>{t("Pemakaian disk")} · /{path}</h3><button onClick={() => action(() => list())}>{t("Kembali ke berkas")}</button></div>
+                <p>{t("Perkiraan hanya untuk item yang terlihat. Nama terlindungi, tempat sampah, tautan dan perangkat lain tidak dihitung; ini bukan total kuota volume.")}</p>
+                <p><b>{t("Terhitung:")} {(usage.bytes / 1024).toFixed(1)}{t(" KiB")}</b> · {t("Diperiksa:")} {usage.scanned} · {t("Dilewati:")} {usage.skipped}</p>
+                {(usage.truncated || usage.skipped > 0) && <p role="status">{t("Hasil tidak lengkap karena batas pemeriksaan atau item yang dilewati.")}</p>}
+                {path && <button onClick={() => action(() => loadUsage(path.split("/").slice(0, -1).join("/")))}>{t("↑ Induk")}</button>}
+                {!usage.entries.length && <p>{t("Tidak ada data yang dapat dihitung.")}</p>}
+                {usage.entries.map((item) => <div className="fileline" key={item.name}>
+                  {item.folder ? <button onClick={() => action(() => loadUsage(join(item.name)))}>{item.name}</button> : <span>{item.name}</span>}
+                  <small>{(item.bytes / 1024).toFixed(1)}{t(" KiB")}</small>
+                </div>)}
+              </section>
             ) : (
               <>
+                {!transfer && !permission && <nav className="file-breadcrumb" aria-label={t("Lokasi folder")}>
+                  <button disabled={!path} onClick={() => action(() => list(""))}>{t("Direktori utama")}</button>
+                  {path.split("/").filter(Boolean).map((part, index, parts) => (
+                    <React.Fragment key={parts.slice(0, index + 1).join("/")}>
+                      <span aria-hidden="true">/</span>
+                      <button disabled={index === parts.length - 1} onClick={() => action(() => list(parts.slice(0, index + 1).join("/")))}>{part}</button>
+                    </React.Fragment>
+                  ))}
+                </nav>}
+                {transfer && <form className="file-transfer" onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!destination.trim()) return;
+                  action(async () => {
+                    await run(transfer.kind, { path: join(transfer.name), target: destination.trim() });
+                    setTransfer(null); setDestination("");
+                    await list();
+                    notify(transfer.kind === "file_zip" ? t("Arsip ZIP berhasil dibuat.") : transfer.kind === "file_unzip" ? t("Arsip ZIP berhasil diekstrak.") : transfer.folder ? (transfer.kind === "file_copy" ? t("Folder berhasil disalin.") : t("Folder berhasil dipindahkan.")) : t("Berkas berhasil diproses."));
+                  });
+                }}>
+                  <h3>{transferLabel(transfer.kind, transfer.folder)} · {transfer.name}</h3>
+                  <p>{t("Sumber:")} /{join(transfer.name)}</p>
+                  <p>{t("Masukkan jalur tujuan relatif terhadap direktori utama. Nama yang sudah ada tidak akan ditimpa.")}</p>
+                  {transfer.folder && transfer.kind === "file_move" && <p>{t("Seluruh isi folder ikut dipindahkan, termasuk berkas tersembunyi. Pemindahan folder aplikasi dapat menghentikan situs.")}</p>}
+                  {transfer.folder && transfer.kind === "file_copy" && <p>{t("Salinan dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak. Izin salinan menjadi privat.")}</p>}
+                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
+                  {transfer.kind === "file_zip" && transfer.folder && <p>{t("Simpan arsip di luar folder sumber.")}</p>}
+                  {transfer.kind === "file_unzip" && <p>{t("Tujuan harus berupa folder baru. ZIP tanpa enkripsi dengan stored/deflate dibatasi 64 MiB, 2.000 entri dan 16 tingkat. ZIP64 dan multi-disk belum didukung. Izin hasil menjadi privat.")}</p>}
+                  {(transfer.kind === "file_zip" || transfer.kind === "file_unzip") && <p>{t("Jeda perubahan pada sumber selama proses; operasi ini bukan snapshot.")}</p>}
+                  <label>{t("Jalur tujuan")}
+                    <input value={destination} onChange={(event) => setDestination(event.target.value)} placeholder={transfer.kind === "file_zip" ? t("contoh/arsip.zip") : transfer.kind === "file_unzip" ? t("contoh/folder-hasil") : t("contoh/foto.jpg")} />
+                  </label>
+                  <div className="row">
+                    <button type="button" onClick={() => { setTransfer(null); setDestination(""); fail(""); }}>{t("Batal")}</button>
+                    <button type="submit" className="primary" disabled={!destination.trim()}>{transferLabel(transfer.kind, transfer.folder)}</button>
+                  </div>
+                  {transfer.kind === "file_copy" && !transfer.folder && <p>{t("Ukuran salinan maksimum 64 MiB.")}</p>}
+                </form>}
+                {permission && <form className="file-transfer" onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!permission.mode) return;
+                  action(async () => {
+                    await run("file_chmod", { path: join(permission.name), mode: permission.mode });
+                    await list(); notify(t("Izin berhasil diubah."));
+                  });
+                }}>
+                  <h3>{t("Ubah izin")} · {permission.name}</h3>
+                  <p>{t("Lokasi:")} /{join(permission.name)}</p>
+                  <p>{t("Izin grup dan pengguna lain dapat memberi akses kepada pengguna lain di server. Pilih sesuai kebutuhan situs.")}</p>
+                  <label>{t("Izin")}
+                    <select aria-label={t("Izin")} value={permission.mode} onChange={(event) => setPermission({ ...permission, mode: event.target.value })}>
+                      <option value="">{t("Pilih izin")}</option>
+                      {!permission.folder && <><option value="0600">{t("0600 · pemilik baca/tulis")}</option><option value="0640">{t("0640 · grup dapat membaca")}</option><option value="0644">{t("0644 · semua dapat membaca")}</option></>}
+                      <option value="0700">{t("0700 · hanya pemilik mengakses")}</option>
+                      <option value="0750">{t("0750 · grup dapat membaca dan menjalankan")}</option>
+                      <option value="0755">{t("0755 · semua dapat membaca dan menjalankan")}</option>
+                    </select>
+                  </label>
+                  <div className="row"><button type="button" onClick={() => { setPermission(null); fail(""); }}>{t("Batal")}</button>
+                    <button type="submit" className="primary" disabled={!permission.mode}>{t("Simpan izin")}</button></div>
+                </form>}
+                {!transfer && !permission && <>
                 <div className="ophead">
                   {path && (
                     <button
@@ -266,9 +552,25 @@ export function Operations({
                   )}
                   <input
                     placeholder={t("Cari di folder")}
+                    aria-label={t("Cari di folder")}
                     value={search}
                     onChange={(e) => filter(e.target.value)}
                   />
+                  <label>{t("Jenis")}{" "}<select aria-label={t("Jenis berkas")} value={fileKind} onChange={(e) => setFileKind(e.target.value as typeof fileKind)}>
+                    <option value="all">{t("Semua")}</option>
+                    <option value="folder">{t("Folder")}</option>
+                    <option value="file">{t("Berkas")}</option>
+                  </select></label>
+                  <label><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> {t("Tampilkan berkas tersembunyi")}</label>
+                  <label>{t("Urutkan")}{" "}<select aria-label={t("Urutkan berkas")} value={fileOrder} onChange={(e) => setFileOrder(e.target.value as typeof fileOrder)}>
+                    <option value="name-asc">{t("Nama A–Z")}</option>
+                    <option value="name-desc">{t("Nama Z–A")}</option>
+                    <option value="size-asc">{t("Ukuran terkecil")}</option>
+                    <option value="size-desc">{t("Ukuran terbesar")}</option>
+                    <option value="modified-desc">{t("Diubah terbaru")}</option>
+                    <option value="modified-asc">{t("Diubah terlama")}</option>
+                  </select></label>
+                  <button onClick={() => action(() => list())}>{t("Muat ulang berkas")}</button>
                   <button
                     onClick={() => {
                       reset();
@@ -278,17 +580,12 @@ export function Operations({
                     {t("Berkas baru")}
                   </button>
                   <button
-                    onClick={() => {
-                      const n = prompt(t("Nama folder"));
-                      if (n)
-                        action(async () => {
-                          await run("mkdir", { path: join(n) });
-                          await list();
-                        });
-                    }}
+                    onClick={() => { setFolderName(""); setCreatingFolder(true); }}
                   >
                     {t("Folder baru")}
                   </button>
+                  <button onClick={() => action(listTrash)}>{t("Tempat sampah")}</button>
+                  <button onClick={() => action(() => loadUsage())}>{t("Pemakaian disk")}</button>
                   <label>
                     {t("Unggah")}{" "}
                     <input
@@ -296,59 +593,24 @@ export function Operations({
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         e.target.value = "";
-                        if (f)
-                          action(async () => {
-                            const hash = await crypto.subtle.digest(
-                              "SHA-256",
-                              new TextEncoder().encode(
-                                JSON.stringify([
-                                  f.name,
-                                  f.size,
-                                  f.lastModified,
-                                ]),
-                              ),
-                            );
-                            const upload = Array.from(
-                              new Uint8Array(hash),
-                              (x) => x.toString(16).padStart(2, "0"),
-                            ).join("");
-                            const params = {
-                              path: join(f.name),
-                              upload,
-                              size: f.size,
-                            };
-                            let { offset } = await run("upload_start", params);
-                            while (offset < f.size) {
-                              const chunk = await f
-                                .slice(offset, offset + 262144)
-                                .arrayBuffer();
-                              ({ offset } = await run("upload_chunk", {
-                                ...params,
-                                offset,
-                                content: encode(new Uint8Array(chunk)),
-                              }));
-                              notify(
-                                t("Unggah ") +
-                                  Math.floor((100 * offset) / f.size) +
-                                  "%",
-                              );
-                            }
-                            await run("upload_finish", params);
-                            notify(t("Unggah selesai."));
-                            await list();
-                          });
+                        if (f && !busy) {
+                          uploadStop.current = null;
+                          uploadPhase.current = "uploading";
+                          setUploadProgress({ name: f.name, offset: 0, size: f.size, phase: "uploading" });
+                          void action(() => uploadFile(f));
+                        }
                       }}
                     />
                   </label>
                 </div>
                 {entries.length === 0 && <p>{t("Folder kosong.")}</p>}
-                {entries
-                  .filter((x) =>
-                    x.name.toLowerCase().includes(search.toLowerCase()),
-                  )
+                {entries.length > 0 && visibleEntries.length === 0 && <p>{t("Tidak ada hasil.")}</p>}
+                {visibleEntries
                   .map((x) => (
-                    <div className="fileline" key={x.name}>
+                    <div className="file-entry" key={x.name}>
+                      <div className="file-identity">
                       <button
+                        className="file-name"
                         onClick={() =>
                           action(async () => {
                             if (x.folder) return list(join(x.name));
@@ -368,9 +630,28 @@ export function Operations({
                         {x.folder ? "▸ " : ""}
                         {x.name}
                       </button>
+                      <div className="file-meta"><small>{typeof x.mode === "number" ? x.mode.toString(8).padStart(4, "0") : "—"}</small>
+                        {!x.folder && <small>{x.size} {t("B")}</small>}
+                        <small>{t("Diubah:")} {validModified(x.modified) ? stamp(x.modified) : "—"}</small></div>
+                      </div>
+                      <div className="file-actions">
+                      <button aria-label={t("Arsipkan ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_zip", name: x.name, folder: x.folder}); setDestination(""); }}>{t("Arsipkan")}</button>
+                      {!x.folder && x.name.toLowerCase().endsWith(".zip") && <button aria-label={t("Ekstrak ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_unzip", name: x.name}); setDestination(""); }}>{t("Ekstrak")}</button>}
+                      <button aria-label={t("Ubah izin ") + x.name} onClick={() => {
+                        const current = typeof x.mode === "number" ? x.mode.toString(8).padStart(4, "0") : "";
+                        const choices = x.folder ? ["0700", "0750", "0755"] : ["0600", "0640", "0644", "0700", "0750", "0755"];
+                        setTransfer(null); setPermission({ name: x.name, folder: x.folder, mode: choices.includes(current) ? current : "" });
+                      }}>{t("Izin")}</button>
+                      {x.folder && <><button aria-label={t("Salin folder ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_copy", name: x.name, folder: true}); setDestination(""); }}>{t("Salin")}</button>
+                        <button aria-label={t("Pindahkan folder ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_move", name: x.name, folder: true}); setDestination(""); }}>{t("Pindahkan")}</button>
+                        <button className="danger" aria-label={t("Buang folder ") + x.name} onClick={() => setTrashReview({ kind: "folder", name: x.name })}>{t("Buang")}</button></>}
                       {!x.folder && (
                         <>
-                          <small>{x.size} {t("B")}</small>
+                          <button onClick={() => { setPermission(null); setTransfer({kind: "file_copy", name: x.name}); setDestination(""); }}>{t("Salin")}</button>
+                          <button onClick={() => { setPermission(null); setTransfer({kind: "file_move", name: x.name}); setDestination(""); }}>{t("Pindahkan")}</button>
+                          <button className="danger" aria-label={t("Buang ") + x.name} onClick={() => action(async () => {
+                            await run("file_trash", { path: join(x.name) }); await list(); notify(t("Berkas dipindahkan ke tempat sampah."));
+                          })}>{t("Buang")}</button>
                           <a
                             href={
                               "/api/download?" +
@@ -385,8 +666,10 @@ export function Operations({
                           </a>
                         </>
                       )}
+                      </div>
                     </div>
                   ))}
+                </>}
               </>
             )}
           </>
@@ -397,7 +680,7 @@ export function Operations({
             <p>{t("Rilis aktif ·")} {info?.release || t("Bawaan")}</p>
             <GitHubConnect site={site.id} linked={!!info?.git} onBusy={wait} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
             {!info?.git ? (
-              <p>{t("Mirror Git belum dikonfigurasi di WSL.")}</p>
+              <p>{t("Mirror Git belum dikonfigurasi di server.")}</p>
             ) : (
               <>
                 <input
@@ -438,13 +721,60 @@ export function Operations({
         )}
         {tab === 2 && (
           <>
+            {restoreFileSnapshot ? (
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const selected = restoreFileSnapshot;
+                const requestedPath = restoreFilePath;
+                action(async () => {
+                  const result = await run("restore_file", { snapshot: selected.id, path: requestedPath });
+                  selectRestoreFile(undefined);
+                  setRestoreFilePath("");
+                  notify(t("Berkas dipulihkan ke ") + result.restored);
+                  await reload();
+                });
+              }}>
+                <h3>{t("Pulihkan satu berkas")}</h3>
+                <p>{t("Snapshot")} {restoreFileSnapshot.id.slice(0, 12)} · {stamp(restoreFileSnapshot.time)}</p>
+                <p>{t("Masukkan jalur berkas relatif dari direktori utama situs. Hasil disimpan di folder yang sama dengan akhiran .restore-acak; berkas asli tidak ditimpa.")}</p>
+                <label>{t("Jalur relatif berkas dalam snapshot")}{" "}
+                  <input value={restoreFilePath} onChange={(event) => setRestoreFilePath(event.target.value)} maxLength={512} required placeholder={t("Contoh: www/index.php")} />
+                </label>
+                <div className="row">
+                  <button type="button" onClick={() => { selectRestoreFile(undefined); setRestoreFilePath(""); }}>{t("Batal")}</button>
+                  <button type="submit" className="primary">{t("Pulihkan berkas")}</button>
+                </div>
+              </form>
+            ) : restoreCopySnapshot ? (
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                const selected = restoreCopySnapshot;
+                action(async () => {
+                  const result = await run("restore", { snapshot: selected.id });
+                  selectRestoreCopy(undefined);
+                  notify(t("Salinan terverifikasi di ") + result.restored);
+                  await reload();
+                });
+              }}>
+                <h3>{t("Pulihkan ke salinan terpisah")}</h3>
+                <p>{t("Snapshot")} {restoreCopySnapshot.id.slice(0, 12)} · {stamp(restoreCopySnapshot.time)} · {site.domain}</p>
+                <p>{t("Restic memulihkan dan memverifikasi data ke direktori privat di server. Situs aktif tidak diganti dan salinan tidak otomatis menjadi situs baru.")}</p>
+                <p>{t("Sediakan ruang host yang cukup. Proses yang gagal dapat meninggalkan direktori pemulihan untuk diperiksa operator.")}</p>
+                <div className="row">
+                  <button type="button" onClick={() => selectRestoreCopy(undefined)}>{t("Batal")}</button>
+                  <button type="submit" className="primary">{t("Buat salinan pemulihan")}</button>
+                </div>
+              </form>
+            ) : <>
+            {!restoreSnapshot && <>
             <h3>{t("Restic · lokal")}</h3>
             <p>
-              {t("Volume situs dan dump MariaDB. Pemulihan membuat salinan terpisah di WSL.")}{" "}
+              {t("Volume situs dan dump MariaDB. Pemulihan membuat salinan terpisah di server.")}{" "}
               {info?.external
                 ? t("Penyalinan eksternal dikonfigurasi.")
                 : t("Penyimpanan eksternal belum aktif.")}
             </p>
+            <p>{t("Snapshot berasal dari repositori lokal; setiap halaman menampilkan hingga 20 snapshot.")}</p>
             <button onClick={() => op("backup")}>{t("Buat backup")}</button>
             {info && (
               <p>
@@ -471,6 +801,7 @@ export function Operations({
                 )}
               </p>
             )}
+            </>}
             {restoreSnapshot && (
               <form
                 key={restoreSnapshot.id}
@@ -497,7 +828,7 @@ export function Operations({
               >
                 <h3>{t("Pulihkan situs aktif")} {site.domain}</h3>
                 <p>
-                  {t("Snapshot")} {restoreSnapshot.id.slice(0, 12)} {t("akan mengganti file, rilis aktif, dan MariaDB. Perubahan setelah snapshot akan terganti. Situs akan berhenti sementara.")}
+                  {t("Snapshot")} {restoreSnapshot.id.slice(0, 12)} · {stamp(restoreSnapshot.time)} {t("akan mengganti file, rilis aktif, dan MariaDB. Perubahan setelah snapshot akan terganti. Situs akan berhenti sementara.")}
                 </p>
                 <label>
                   {t("Kata sandi admin")}{" "}
@@ -518,7 +849,8 @@ export function Operations({
                 </button>
               </form>
             )}
-            {info?.snapshots.map((s) => (
+            {!restoreSnapshot && info?.snapshots.length === 0 && <p>{t("Belum ada snapshot untuk situs ini.")}</p>}
+            {!restoreSnapshot && info?.snapshots.map((s) => (
               <div className="fileline" key={s.id}>
                 <span>
                   {stamp(s.time)} ·{" "}
@@ -532,7 +864,7 @@ export function Operations({
                       {t("Salin eksternal")}
                     </button>
                   ))}
-                <button onClick={() => op("restore", { snapshot: s.id })}>
+                <button onClick={() => selectRestoreCopy(s)}>
                   {t("Pulihkan situs ke salinan")}
                 </button>
                 <button onClick={() => confirmRestore(s)}>
@@ -540,14 +872,21 @@ export function Operations({
                 </button>
                 <button
                   onClick={() => {
-                    const path = prompt(t("Jalur relatif berkas dalam snapshot"));
-                    if (path) op("restore_file", { snapshot: s.id, path });
+                    confirmRestore(undefined);
+                    setRestoreFilePath("");
+                    selectRestoreFile(s);
                   }}
                 >
                   {t("Pulihkan berkas")}
                 </button>
               </div>
             ))}
+            {!restoreSnapshot && typeof info?.snapshot_total === "number" && info.snapshot_total > 20 && <div className="row">
+              <button disabled={snapshotOffset === 0} onClick={() => action(() => reload(Math.max(0, snapshotOffset - 20)))}>{t("Snapshot lebih baru")}</button>
+              <span>{t("Menampilkan {start}–{end} dari {total}", { start: snapshotOffset + 1, end: Math.min(snapshotOffset + info.snapshots.length, info.snapshot_total), total: info.snapshot_total })}</span>
+              <button disabled={snapshotOffset + info.snapshots.length >= info.snapshot_total} onClick={() => action(() => reload(snapshotOffset + 20))}>{t("Snapshot lebih lama")}</button>
+            </div>}
+            </>}
           </>
         )}
         {tab === 3 && (
@@ -588,7 +927,7 @@ export function Operations({
             </p>
             {!info?.public.dns ? (
               <p>
-                {t("Admin perlu menyiapkan profil DNS manual atau PowerDNS di WSL, atau menghubungkan Cloudflare di bawah.")}
+                {t("Admin perlu menyiapkan profil DNS manual atau PowerDNS di server, atau menghubungkan Cloudflare di bawah.")}
               </p>
             ) : (
               <>

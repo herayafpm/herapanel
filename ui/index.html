@@ -614,7 +614,11 @@
       .directory-heading { margin: 0 0 14px; }
       .directory-heading h2 { font-size: 19px; letter-spacing: -.25px; }
       .directory-heading p { color: var(--muted); margin-top: 4px; font-size: 13px; }
+      .category-shortcuts { display: flex; flex-wrap: wrap; gap: 7px; margin: 16px 0; }
+      .category-shortcuts a { padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--paper); text-decoration: none; font-size: 12px; font-weight: 600; }
+      .category-shortcuts a:hover { color: var(--blue); border-color: var(--blue); }
       .tool-group { margin-bottom: 14px; overflow: hidden; border-radius: 12px; }
+      .tool-group { scroll-margin-top: 88px; }
       .tool-group h3 {
         margin: 0;
         padding: 14px 19px;
@@ -622,7 +626,11 @@
         font-size: 13px;
         font-weight: 700;
         letter-spacing: .02em;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
       }
+      .tool-group h3 small { color: var(--muted); font-size: 11px; font-weight: 500; }
       .tool-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -812,12 +820,31 @@
 .ops fieldset{min-width:0;padding:12px 0;border:0}
 .ops button,.ops input{border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:9px 12px;max-width:100%}
 .ops button:hover,.optabs button[aria-pressed=true]{background:#1853b0;color:white}
+.ops button.primary{background:#315bdc;border-color:#315bdc;color:#fff}.ops button.primary:hover{background:#2247ba}
+.ops button.danger{color:#b8293d}.ops button.danger:hover{background:#a92d3e;color:#fff}
+:root.dark .ops button.danger{color:#ff9fa9}:root.dark .ops button.danger:hover{color:#fff}
 .ops .codebox{background:white;color:#132239;border:1px solid var(--line);margin-top:12px}
 .ops .cm-editor{height:42vh;text-align:left}
 .ops .cm-scroller{overflow:auto}
 .ops .ophead,.optabs,.fileline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
 .ophead> :first-child,.fileline> :first-child{flex:1;text-align:left}
 .ops .fileline{border-bottom:1px solid var(--line);padding:6px 0}
+.ops .file-entry{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,auto);align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.ops .file-identity{min-width:0}.ops .file-name{display:block;width:100%;max-width:100%;padding:4px 0;border:0;background:transparent;color:var(--ink);text-align:left;font-weight:650;overflow-wrap:anywhere}
+.ops .file-name:hover{background:transparent;color:var(--blue)}
+.ops .file-meta{display:flex;gap:4px 12px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:4px}
+.ops .file-actions{display:flex;justify-content:flex-end;align-items:center;gap:5px;flex-wrap:wrap}.ops .file-actions button,.ops .file-actions a{padding:6px 8px;font-size:12px}.ops .file-actions a{color:var(--blue)}
+@media(max-width:760px){.ops .file-entry{grid-template-columns:minmax(0,1fr);gap:6px}.ops .file-actions{justify-content:flex-start}}
+.ops .disk-usage .fileline > button{justify-content:flex-start;text-align:left;padding:6px 0;border:0;color:var(--blue)}
+.ops .disk-usage .fileline > button:hover{background:var(--soft);color:var(--blue)}
+.ops .file-breadcrumb{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:14px 0;color:var(--muted)}
+.ops .file-breadcrumb button{width:auto;margin:0;padding:5px 8px;font-size:12px}
+.ops .file-transfer{padding:16px;margin:16px 0;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
+.ops .file-transfer h3{margin:0 0 8px}.ops .file-transfer p{margin:8px 0;color:var(--muted)}
+.ops .file-transfer label{display:grid;gap:6px;margin:12px 0}.ops .file-transfer .row{gap:8px;flex-wrap:wrap}
+.ops .file-transfer select{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+.ops .upload-progress{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
+.ops .upload-progress p{margin:0 0 8px;overflow-wrap:anywhere}.ops .upload-progress .row{gap:8px;flex-wrap:wrap;margin-top:10px}
 .fileline button{border:none;overflow-wrap:anywhere}
 .ops [role=alert]{color:#ce462c}
 .ops button:disabled{opacity:.55}

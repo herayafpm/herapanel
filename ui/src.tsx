@@ -5,6 +5,7 @@ import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
 import { Modules } from "./modules";
 import { DedicatedDb } from "./dedicated";
+import { PasswordSettings } from "./password";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -95,6 +96,7 @@ function App() {
   const [me, set] = useState<Session | null>(null),
     [ready, start] = useState(false),
     [msg, error] = useState(""),
+    [notice, setNotice] = useState(""),
     [busy, wait] = useState(false);
   useEffect(() => {
     api("me")
@@ -106,6 +108,7 @@ function App() {
     e.preventDefault();
     wait(true);
     error("");
+    setNotice("");
     try {
       await api("login", Object.fromEntries(new FormData(e.currentTarget)));
       set(await api("me"));
@@ -117,13 +120,14 @@ function App() {
   }
   if (!ready) return <main>{t("Memuat…")}</main>;
   return me ? (
-    <Dashboard me={me} set={set} />
+    <Dashboard me={me} set={set} passwordExit={(success) => { set(null); error(""); setNotice(success ? t("Kata sandi diperbarui. Silakan masuk kembali.") : t("Sesi panel berakhir.")); }} />
   ) : (
     <form className="card login" onSubmit={login}>
       <Logo />
       <Preferences />
       <h1>{t("Masuk ke panel")}</h1>
-      <p>{t("Lingkungan pengembangan lokal")}</p>
+      <p>{t("Masuk untuk mengelola hosting.")}</p>
+      {notice && <p role="status">{notice}</p>}
       <label>
         {t("Nama pengguna")}
         <input required name="name" autoComplete="username" />
@@ -147,9 +151,11 @@ function App() {
 function Dashboard({
   me,
   set,
+  passwordExit,
 }: {
   me: Session;
   set: (v: Session | null) => void;
+  passwordExit: (success: boolean) => void;
 }) {
   const [tools,manageSite] = useState<Item|null>(null);
   const [toolTab, setToolTab] = useState(0);
@@ -158,6 +164,7 @@ function Dashboard({
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
   const [modulesOpen, showModules] = useState(false);
+  const [passwordOpen, showPassword] = useState(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -238,9 +245,13 @@ function Dashboard({
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
       if (e.key === "Escape") document.body.classList.remove("open");
+      const target = e.target;
+      const editing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
       if (
         !edit &&
-        ((e.key === "/" && e.target !== field.current) ||
+        field.current &&
+        ((e.key === "/" && !editing) ||
           ((e.ctrlKey || e.metaKey) && e.key === "k"))
       ) {
         e.preventDefault();
@@ -249,14 +260,14 @@ function Dashboard({
     };
     document.addEventListener("keydown", keyboard);
     const timer = setInterval(() => {
-      if (!busy && !edit) request("me");
+      if (!busy && !edit && !passwordOpen) request("me");
     }, me.linux ? 4000 : 60000);
     return () => {
       clearInterval(timer);
       document.removeEventListener("keydown", keyboard);
       document.body.classList.remove("open", "slim");
     };
-  }, [busy, edit, me.linux]);
+  }, [busy, edit, me.linux, passwordOpen]);
   const add = (k: Kind) => form({ kind: k });
   const heading = page === "home" ? homeTitle : t(labels[page]);
   const q = filter.trim().toLowerCase();
@@ -272,25 +283,28 @@ function Dashboard({
     }
   }
   const groups = [
-    { name: t("Situs dan domain"), items: [
+    { id: "sites", name: t("Situs dan domain"), items: [
       { name: t("Situs web"), icon: "globe", run: () => nav("site") },
       { name: t("Tambah situs"), icon: "home", run: () => add("site") },
       ...(admin && me.linux ? [{ name: t("DNS & HTTPS"), icon: "dns", run: () => openSiteTool(4) }] : []),
     ] },
-    ...(admin && me.linux ? [{ name: t("File dan deployment"), items: [
+    ...(admin && me.linux ? [{ id: "files", name: t("File dan deployment"), items: [
       { name: t("File Manager"), icon: "file", run: () => openSiteTool(0) },
       { name: t("Git"), icon: "code", run: () => openSiteTool(1) },
       { name: t("Backup"), icon: "backup", run: () => openSiteTool(2) },
       { name: t("Volume"), icon: "box", run: () => openSiteTool(3) },
     ] }] : []),
-    ...(!customer ? [{ name: t("Akun dan paket"), items: [
+    ...(!customer ? [{ id: "accounts", name: t("Akun dan paket"), items: [
       { name: t("Akun hosting"), icon: "users", run: () => nav("account") },
       { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
     ] }] : []),
-    { name: t("Server dan layanan"), items: [
+    { id: "services", name: t("Server dan layanan"), items: [
       { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
       ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
       ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
+    ] },
+    { id: "preferences", name: t("Preferensi akun"), items: [
+      { name: t("Ubah kata sandi"), icon: "shield", run: () => showPassword(true) },
     ] },
   ].map((group) => ({ ...group, items: group.items.filter((item) => !q || group.name.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) }))
    .filter((group) => group.items.length > 0);
@@ -373,7 +387,7 @@ function Dashboard({
                 {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>{t("Kelola")}</button>}
                 {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openDb(x)}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
-                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di WSL")}</button>}
+                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di server")}</button>}
                 {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
                 {deleting && x.deletePhase === "waiting" && (
                   <button disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}>{t("Batalkan penghapusan")}</button>
@@ -419,6 +433,7 @@ function Dashboard({
   if (modulesOpen) return workspace(<Modules close={() => showModules(false)} />);
   if (monitoring) return workspace(<Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />);
   if (mail && me.mail) return workspace(<MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />);
+  if (passwordOpen) return workspace(<PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />);
   if (edit) return workspace(<Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />);
   return (
     <div className={customer ? "customer" : ""}>
@@ -467,6 +482,9 @@ function Dashboard({
               <span>{t("Email internal")}{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} {t("backup S3 gagal")}</strong>}</span>
             </button>
           )}
+          <button title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
+            <Icon name="shield" /><span>{t("Ubah kata sandi")}</span>
+          </button>
         </nav>
         <div className="profile">
           <span className="av">{me.name.slice(0, 2).toUpperCase()}</span>
@@ -531,6 +549,47 @@ function Dashboard({
             </div>
           )}
           {!edit && error && <div role="alert">{t(error)}</div>}
+          {page === "home" && (
+            <div className="directory-layout">
+              <div className="tool-directory">
+                <div className="directory-heading">
+                  <div><h2>{t("Semua alat")}</h2><p>{t("Temukan dan buka alat yang tersedia untuk akun Anda.")}</p></div>
+                </div>
+                {!q && <div className="category-shortcuts" aria-label={t("Kategori alat")}>
+                  {groups.map((group) => <a key={group.id} href={`#tools-${group.id}`}>{group.name}</a>)}
+                </div>}
+                {groups.map((group) => (
+                  <section id={`tools-${group.id}`} className="tool-group card" key={group.id}>
+                    <h3>{group.name}<small>{group.items.length} {t("alat")}</small></h3>
+                    <div className="tool-grid">
+                      {group.items.map((item) => (
+                        <button key={item.name} className="tool-item" onClick={item.run}>
+                          <span className="tool-icon"><Icon name={item.icon} /></span>
+                          <span>{item.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+                {q && groups.length === 0 && <p className="content card">{t("Tidak ada alat yang cocok.")}</p>}
+              </div>
+              {!q && (
+                <section className="account-summary card content" id="usage">
+                  <h2>{t("Informasi umum")}</h2>
+                  <dl>
+                    <div><dt>{t("Pengguna")}</dt><dd>{me.name}</dd></div>
+                    <div><dt>{t("Peran")}</dt><dd>{admin ? t("Administrator") : me.role === "reseller" ? t("Reseller") : t("Customer")}</dd></div>
+                    {own && <><div><dt>{t("Paket")}</dt><dd>{own.package}</dd></div>
+                    <div><dt>{t("Alokasi disk")}</dt><dd>{own.disk} {t("GB")}</dd></div></>}
+                    <div><dt>{t("Situs web")}</dt><dd>{customer && own ? `${own.used} / ${own.slots}` : lists.site.length}</dd></div>
+                    {!customer && <><div><dt>{t("Akun hosting")}</dt><dd>{lists.account.length}</dd></div>
+                    <div><dt>{t("Paket hosting")}</dt><dd>{lists.plan.length}</dd></div></>}
+                  </dl>
+                  {customer && own && <progress aria-label={t("Penggunaan slot situs")} max={own.slots} value={own.used} />}
+                </section>
+              )}
+            </div>
+          )}
           {page === "home" && !q && !customer && (
               <>
                 <div className="metrics">
@@ -607,46 +666,11 @@ function Dashboard({
                 </div>
               </>
             )}
-          {page === "home" && (
-            <div className="directory-layout">
-              <div className="tool-directory">
-                <div className="directory-heading">
-                  <div><h2>{t("Semua alat")}</h2><p>{t("Temukan dan buka alat yang tersedia untuk akun Anda.")}</p></div>
-                </div>
-                {groups.map((group) => (
-                  <section className="tool-group card" key={group.name}>
-                    <h3>{group.name}</h3>
-                    <div className="tool-grid">
-                      {group.items.map((item) => (
-                        <button key={item.name} className="tool-item" onClick={item.run}>
-                          <span className="tool-icon"><Icon name={item.icon} /></span>
-                          <span>{item.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                ))}
-                {q && groups.length === 0 && <p className="content card">{t("Tidak ada alat yang cocok.")}</p>}
-              </div>
-              {customer && own && !q && (
-                <section className="account-summary card content" id="usage">
-                  <h2>{t("Informasi umum")}</h2>
-                  <dl>
-                    <div><dt>{t("Pengguna")}</dt><dd>{me.name}</dd></div>
-                    <div><dt>{t("Paket")}</dt><dd>{own.package}</dd></div>
-                    <div><dt>{t("Alokasi disk")}</dt><dd>{own.disk} {t("GB")}</dd></div>
-                    <div><dt>{t("Situs web")}</dt><dd>{own.used} / {own.slots}</dd></div>
-                  </dl>
-                  <progress aria-label={t("Penggunaan slot situs")} max={own.slots} value={own.used} />
-                </section>
-              )}
-            </div>
-          )}
           {(page === "home" ? (q ? kinds : (["site"] as Kind[])) : [page]).map(
             show,
           )}
           <p>
-            {me.linux ? t("WSL aktif · Pilih Kelola pada situs berjalan untuk membuka alat situs.") : t("Data disimpan di SQLite. Agen Linux tidak aktif.")}
+            {me.linux ? t("Pengelolaan Linux diaktifkan · Pilih Kelola pada situs berjalan untuk membuka alat situs.") : t("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.")}
           </p>
         </div>
       </main>

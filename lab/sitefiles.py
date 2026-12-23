@@ -1,5 +1,8 @@
 """Single-use volume worker. Drop all host privileges before touching user paths."""
 import base64
+import codecs
+import ctypes
+import errno
 import hashlib
 import shutil
 import json
@@ -9,10 +12,22 @@ import pwd
 import re
 import secrets
 import stat
+import struct
 import sys
 import tarfile
+import time
+import zipfile
+import zlib
 
 LIMIT = 256 * 1024
+COPY_LIMIT = 64 * 1024 * 1024
+COPY_ENTRY_LIMIT = 2000
+COPY_DEPTH_LIMIT = 16
+ZIP_LIMIT = 64 * 1024 * 1024
+USAGE_ENTRY_LIMIT = 10000
+USAGE_ROOT_LIMIT = 2000
+USAGE_DEPTH_LIMIT = 16
+USAGE_SECONDS = 5.0
 
 
 def require(ok, message):
@@ -24,7 +39,7 @@ def safe(path, check_links=True, release=False):
     require(isinstance(path,str) and len(path)<=512,'Jalur tidak valid.')
     p = Path('.')
     for part in path.split('/') if path else []:
-        require(part not in ('','.','..','lost+found','own','.hera-releases','.git','.env','wp-config.php')
+        require(part not in ('','.','..','lost+found','own','.hera-releases','.hera-trash','.git','.env','wp-config.php')
                 and (not part.startswith(('.env.', '.hera-upload-')) or (release and part=='.env.example')) and not any(ord(c)<32 for c in part)
                 and len(part)<=180 and '\\' not in part,'Nama dilindungi atau jalur tidak valid.')
         p /= part
@@ -43,6 +58,675 @@ def read(path):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def parent_fd(path):
+    """Open each directory without following symlinks; caller closes the returned fd."""
+    directory = os.open('.', os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in path.parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return directory
+    except Exception:
+        os.close(directory)
+        raise
+
+
+def rename_no_replace(source_dir, source, target_dir, target):
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(source_dir, os.fsencode(source), target_dir, os.fsencode(target), 1) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def trash_dir():
+    try:
+        os.mkdir('.hera-trash', 0o700)
+    except FileExistsError:
+        pass
+    fd = os.open('.hera-trash', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        os.close(fd)
+        raise ValueError('Tempat sampah tidak aman.')
+    return fd
+
+
+def trash_meta(directory, token):
+    require(isinstance(token, str) and re.fullmatch('[a-f0-9]{32}', token), 'ID tempat sampah tidak valid.')
+    fd = os.open(token + '.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= 4096, 'Metadata tempat sampah tidak valid.')
+        meta = json.loads(source.read(4097))
+    require(isinstance(meta, dict) and set(meta) == {'path', 'deleted'} and
+            type(meta['deleted']) is int and meta['deleted'] >= 0, 'Metadata tempat sampah tidak valid.')
+    path = safe(meta['path'], check_links=False)
+    require(path.parts and str(path) == meta['path'], 'Jalur tempat sampah tidak valid.')
+    return meta
+
+
+def trash_file(kind, args):
+    directory = trash_dir()
+    try:
+        if kind == 'trash_list':
+            names = os.listdir(directory)
+            require(len(names) <= 4000, 'Tempat sampah terlalu besar.')
+            entries = []
+            for name in names:
+                if not re.fullmatch('[a-f0-9]{32}\\.json', name):
+                    continue
+                token = name[:-5]
+                try:
+                    meta = trash_meta(directory, token)
+                    info = os.stat(token + '.data', dir_fd=directory, follow_symlinks=False)
+                    folder = stat.S_ISDIR(info.st_mode)
+                    if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or folder:
+                        empty = False
+                        if folder:
+                            fd = os.open(token + '.data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                            try:
+                                current = os.fstat(fd)
+                                require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Folder berubah.')
+                                with os.scandir(fd) as children:
+                                    empty = next(children, None) is None
+                            finally:
+                                os.close(fd)
+                        entries.append(dict(id=token, path=meta['path'], deleted=meta['deleted'], size=info.st_size, folder=folder, empty=empty))
+                except (OSError, ValueError, UnicodeError):
+                    continue
+            return {'entries': sorted(entries, key=lambda entry: (entry['deleted'], entry['id']), reverse=True)}
+        if kind == 'file_trash':
+            require(len(os.listdir(directory)) <= 3998, 'Tempat sampah penuh.')
+            source = safe(args.get('path'), check_links=False)
+            require(source.parts, 'Pilih satu berkas.')
+            parent = parent_fd(source)
+            try:
+                fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                try:
+                    info = os.fstat(fd)
+                    require((stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or stat.S_ISDIR(info.st_mode),
+                            'Hanya berkas biasa atau folder.')
+                    token = secrets.token_hex(16)
+                    meta_name = token + '.json'
+                    meta_fd = os.open(meta_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+                    moved = False
+                    try:
+                        with os.fdopen(meta_fd, 'w', encoding='utf-8') as meta:
+                            json.dump({'path': str(source), 'deleted': int(time.time())}, meta, ensure_ascii=False)
+                            meta.flush()
+                            os.fsync(meta.fileno())
+                        os.fsync(directory)
+                        current = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                        require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Berkas sumber berubah.')
+                        rename_no_replace(parent, source.name, directory, token + '.data')
+                        moved = True
+                        os.fsync(parent)
+                        os.fsync(directory)
+                    finally:
+                        if not moved:
+                            os.unlink(meta_name, dir_fd=directory)
+                    return {}
+                finally:
+                    os.close(fd)
+            finally:
+                os.close(parent)
+        token = args.get('id')
+        meta = trash_meta(directory, token)
+        fd = os.open(token + '.data', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            require((stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or stat.S_ISDIR(info.st_mode),
+                    'Hanya berkas biasa atau folder.')
+            current = os.stat(token + '.data', dir_fd=directory, follow_symlinks=False)
+            require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Berkas sumber berubah.')
+            if kind == 'trash_restore':
+                target = safe(meta['path'], check_links=False)
+                parent = parent_fd(target)
+                try:
+                    rename_no_replace(directory, token + '.data', parent, target.name)
+                    os.fsync(parent)
+                    os.fsync(directory)
+                finally:
+                    os.close(parent)
+            else:
+                require(kind == 'trash_delete', 'Operasi tidak dikenal.')
+                if stat.S_ISDIR(info.st_mode):
+                    try:
+                        os.rmdir(token + '.data', dir_fd=directory)
+                    except OSError as error:
+                        if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                            raise ValueError('Pulihkan dan kosongkan folder sebelum menghapus permanen.') from error
+                        raise
+                else:
+                    os.unlink(token + '.data', dir_fd=directory)
+            os.unlink(token + '.json', dir_fd=directory)
+            os.fsync(directory)
+            return {}
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+
+
+def is_ancestor(ancestor, directory):
+    """Check the opened destination ancestry, including bind-mounted aliases."""
+    cursor = os.dup(directory)
+    try:
+        for _ in range(1024):
+            current = os.fstat(cursor)
+            if (current.st_dev, current.st_ino) == (ancestor.st_dev, ancestor.st_ino):
+                return True
+            parent = os.open('..', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cursor)
+            previous = os.fstat(parent)
+            if (current.st_dev, current.st_ino) == (previous.st_dev, previous.st_ino):
+                os.close(parent)
+                return False
+            os.close(cursor)
+            cursor = parent
+        raise ValueError('Jalur tujuan terlalu dalam.')
+    finally:
+        os.close(cursor)
+
+
+def directory_names(directory):
+    names = set()
+    with os.scandir(directory) as children:
+        for entry in children:
+            names.add(entry.name)
+            require(len(names) <= COPY_ENTRY_LIMIT, 'Terlalu banyak isi folder untuk disalin.')
+    return names
+
+
+def copy_tree(source, destination, target, device, budget, depth=0):
+    require(depth <= COPY_DEPTH_LIMIT, 'Folder terlalu dalam untuk disalin.')
+    before = os.fstat(source)
+    names = set()
+    with os.scandir(source) as children:
+        for entry in children:
+            names.add(entry.name)
+            budget['entries'] += 1
+            require(budget['entries'] <= COPY_ENTRY_LIMIT, 'Terlalu banyak isi folder untuk disalin.')
+            safe(str(target / entry.name), check_links=False)
+            fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source)
+            try:
+                info = os.fstat(fd)
+                require(info.st_dev == device, 'Salinan lintas filesystem ditolak.')
+                current = os.stat(entry.name, dir_fd=source, follow_symlinks=False)
+                require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Isi folder berubah.')
+                if stat.S_ISDIR(info.st_mode):
+                    os.mkdir(entry.name, 0o700, dir_fd=destination)
+                    child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=destination)
+                    try:
+                        copy_tree(fd, child, target / entry.name, device, budget, depth + 1)
+                    finally:
+                        os.close(child)
+                else:
+                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Folder mengandung tautan atau berkas khusus.')
+                    require(info.st_size <= COPY_LIMIT - budget['bytes'], 'Ukuran salinan maksimum 64 MiB.')
+                    out = os.open(entry.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=destination)
+                    with os.fdopen(out, 'wb') as dest, os.fdopen(os.dup(fd), 'rb') as src:
+                        remaining = COPY_LIMIT - budget['bytes'] + 1
+                        while remaining:
+                            chunk = src.read(min(LIMIT, remaining))
+                            if not chunk:
+                                break
+                            dest.write(chunk)
+                            remaining -= len(chunk)
+                        copied = COPY_LIMIT - budget['bytes'] + 1 - remaining
+                        after = os.fstat(fd)
+                        require(remaining > 0 and copied == info.st_size and
+                                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns), 'Berkas sumber berubah atau terlalu besar.')
+                        budget['bytes'] += copied
+                        dest.flush()
+                        os.fsync(dest.fileno())
+            finally:
+                os.close(fd)
+    after = os.fstat(source)
+    require((after.st_mtime_ns, after.st_ctime_ns) == (before.st_mtime_ns, before.st_ctime_ns) and
+            names == directory_names(source), 'Isi folder berubah.')
+    os.fsync(destination)
+    return names
+
+
+def copy_folder(source, source_info, source_parent, source_name, target, dst_dir):
+    require(shutil.rmtree.avoids_symlink_attacks, 'Penyalinan folder tidak tersedia pada sistem ini.')
+    require(not is_ancestor(source_info, dst_dir), 'Tujuan tidak boleh berada di dalam folder sumber.')
+    temporary = '.hera-upload-' + secrets.token_hex(16)
+    os.mkdir(temporary, 0o700, dir_fd=dst_dir)
+    temp_info = os.stat(temporary, dir_fd=dst_dir, follow_symlinks=False)
+    try:
+        fd = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dst_dir)
+        try:
+            current = os.fstat(fd)
+            require((current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino), 'Folder sementara berubah.')
+            names = copy_tree(source, fd, target, source_info.st_dev, {'entries': 0, 'bytes': 0})
+        finally:
+            os.close(fd)
+        current = os.stat(temporary, dir_fd=dst_dir, follow_symlinks=False)
+        after = os.fstat(source)
+        original = os.stat(source_name, dir_fd=source_parent, follow_symlinks=False)
+        require((current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino) and
+                (original.st_dev, original.st_ino) == (source_info.st_dev, source_info.st_ino) and
+                (after.st_mtime_ns, after.st_ctime_ns) == (source_info.st_mtime_ns, source_info.st_ctime_ns) and
+                names == directory_names(source), 'Folder berubah.')
+        rename_no_replace(dst_dir, temporary, dst_dir, target.name)
+    finally:
+        try:
+            current = os.stat(temporary, dir_fd=dst_dir, follow_symlinks=False)
+            if stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino):
+                shutil.rmtree(temporary, dir_fd=dst_dir)
+        except FileNotFoundError:
+            pass
+
+
+def zip_directory_record(path):
+    record = zipfile.ZipInfo(path + '/')
+    record.create_system = 3
+    record.external_attr = ((stat.S_IFDIR | 0o700) << 16) | 0x10
+    return record
+
+
+def zip_regular(archive, fd, name, info, budget):
+    require(info.st_size <= ZIP_LIMIT - budget['bytes'], 'Ukuran arsip maksimum 64 MiB.')
+    record = zipfile.ZipInfo(name)
+    record.create_system = 3
+    record.external_attr = (stat.S_IFREG | 0o600) << 16
+    record.compress_type = zipfile.ZIP_DEFLATED
+    with archive.open(record, 'w') as dest, os.fdopen(os.dup(fd), 'rb') as source:
+        remaining = ZIP_LIMIT - budget['bytes'] + 1
+        while remaining:
+            chunk = source.read(min(LIMIT, remaining))
+            if not chunk:
+                break
+            dest.write(chunk)
+            remaining -= len(chunk)
+        copied = ZIP_LIMIT - budget['bytes'] + 1 - remaining
+        after = os.fstat(fd)
+        require(remaining > 0 and copied == info.st_size and
+                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                (info.st_size, info.st_mtime_ns, info.st_ctime_ns), 'Berkas sumber berubah atau terlalu besar.')
+        budget['bytes'] += copied
+
+
+def zip_tree(archive, directory, prefix, device, budget, depth=0):
+    require(depth < COPY_DEPTH_LIMIT and len(Path(prefix).parts) <= COPY_DEPTH_LIMIT, 'Folder terlalu dalam untuk diarsipkan.')
+    before = os.fstat(directory)
+    archive.writestr(zip_directory_record(prefix), b'')
+    names = set()
+    with os.scandir(directory) as children:
+        for entry in children:
+            names.add(entry.name)
+            budget['entries'] += 1
+            require(budget['entries'] < COPY_ENTRY_LIMIT, 'Terlalu banyak isi folder untuk diarsipkan.')
+            name = prefix + '/' + entry.name
+            safe(name, check_links=False)
+            require(len(Path(name).parts) <= COPY_DEPTH_LIMIT, 'Folder terlalu dalam untuk diarsipkan.')
+            fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                current = os.stat(entry.name, dir_fd=directory, follow_symlinks=False)
+                require(info.st_dev == device and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Isi folder berubah atau berada di perangkat lain.')
+                if stat.S_ISDIR(info.st_mode):
+                    zip_tree(archive, fd, name, device, budget, depth + 1)
+                else:
+                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Folder mengandung tautan atau berkas khusus.')
+                    zip_regular(archive, fd, name, info, budget)
+            finally:
+                os.close(fd)
+    after = os.fstat(directory)
+    require((after.st_mtime_ns, after.st_ctime_ns) == (before.st_mtime_ns, before.st_ctime_ns) and
+            names == directory_names(directory), 'Isi folder berubah.')
+    return names
+
+
+def create_zip(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and target.name.lower().endswith('.zip'), 'Tujuan arsip tidak valid.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require((stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or stat.S_ISDIR(info.st_mode), 'Hanya berkas biasa atau folder.')
+                if stat.S_ISDIR(info.st_mode):
+                    require(not is_ancestor(info, dst), 'Tujuan tidak boleh berada di dalam folder sumber.')
+                temporary = '.hera-upload-' + secrets.token_hex(16)
+                out = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dst)
+                try:
+                    with os.fdopen(out, 'w+b') as stream:
+                        with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED, allowZip64=False) as archive:
+                            budget = {'entries': 0, 'bytes': 0}
+                            if stat.S_ISDIR(info.st_mode):
+                                names = zip_tree(archive, fd, source.name, info.st_dev, budget)
+                            else:
+                                names = None
+                                zip_regular(archive, fd, source.name, info, budget)
+                        after = os.fstat(fd)
+                        current = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                        require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino) and
+                                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                                (names is None or names == directory_names(fd)), 'Sumber arsip berubah.')
+                        stream.flush()
+                        size = stream.tell()
+                        require(size <= ZIP_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+                        check_zip_directory(stream, size)
+                        os.fsync(stream.fileno())
+                    rename_no_replace(dst, temporary, dst, target.name)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=dst)
+                    except FileNotFoundError:
+                        pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
+
+
+def check_zip_directory(stream, size):
+    """Bound central directory before ZipFile allocates one object per entry."""
+    require(22 <= size <= ZIP_LIMIT, 'Ukuran arsip tidak valid.')
+    tail_size = min(size, 65557)
+    stream.seek(size - tail_size)
+    tail = stream.read(tail_size)
+    index = tail.rfind(b'PK\x05\x06')
+    require(index >= 0 and len(tail) - index >= 22, 'Arsip ZIP tidak valid.')
+    _, disk, first, on_disk, total, length, offset, comment = struct.unpack_from('<4s4H2LH', tail, index)
+    position = size - tail_size + index
+    require(disk == 0 and first == 0 and on_disk == total and total <= COPY_ENTRY_LIMIT and
+            total != 0xffff and length != 0xffffffff and offset != 0xffffffff and
+            length <= 2 * 1024 * 1024 and offset + length == position and
+            position + 22 + comment == size, 'Direktori arsip tidak valid atau terlalu besar.')
+    stream.seek(0)
+    return total
+
+
+def checked_zip_entries(archive, expected, target):
+    entries = archive.infolist()
+    require(len(entries) == expected, 'Jumlah entri arsip tidak sesuai.')
+    files, directories, seen = set(), set(), set()
+    size = 0
+    result = []
+    for entry in entries:
+        name = entry.filename
+        require(entry.orig_filename == name and '\x00' not in name and not entry.flag_bits & 1 and
+                entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), 'Isi arsip tidak didukung.')
+        offset = 0
+        while offset < len(entry.extra):
+            require(offset + 4 <= len(entry.extra), 'Metadata arsip tidak valid.')
+            tag, length = struct.unpack_from('<HH', entry.extra, offset)
+            offset += 4
+            require(tag != 1 and offset + length <= len(entry.extra), 'ZIP64 atau metadata arsip tidak didukung.')
+            offset += length
+        relative = safe(name[:-1] if entry.is_dir() else name, check_links=False)
+        require(relative.parts and len(relative.parts) <= COPY_DEPTH_LIMIT and str(relative) not in seen, 'Jalur arsip tidak valid atau berulang.')
+        safe(str(target / relative), check_links=False)
+        seen.add(str(relative))
+        mode = entry.external_attr >> 16
+        kind = stat.S_IFMT(mode)
+        require(entry.create_system != 3 or kind == 0 or
+                (entry.is_dir() and stat.S_ISDIR(mode)) or (not entry.is_dir() and stat.S_ISREG(mode)), 'Arsip mengandung tautan atau berkas khusus.')
+        require(not entry.is_dir() or entry.file_size == 0, 'Folder arsip tidak valid.')
+        require(entry.file_size <= ZIP_LIMIT and entry.compress_size <= ZIP_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+        size += entry.file_size
+        require(size <= ZIP_LIMIT, 'Ukuran ekstraksi maksimum 64 MiB.')
+        for i in range(1, len(relative.parts)):
+            directories.add('/'.join(relative.parts[:i]))
+        (directories if entry.is_dir() else files).add(str(relative))
+        result.append((entry, relative))
+    require(not files.intersection(directories), 'Jalur berkas dan folder bertabrakan.')
+    return result
+
+
+def extract_zip(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and source.name.lower().endswith('.zip'), 'Jalur arsip tidak valid.')
+    require(shutil.rmtree.avoids_symlink_attacks, 'Ekstraksi tidak tersedia pada sistem ini.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa.')
+                with os.fdopen(os.dup(fd), 'rb') as stream:
+                    expected = check_zip_directory(stream, info.st_size)
+                    with zipfile.ZipFile(stream, 'r', allowZip64=False) as archive:
+                        entries = checked_zip_entries(archive, expected, target)
+                        temporary = '.hera-upload-' + secrets.token_hex(16)
+                        os.mkdir(temporary, 0o700, dir_fd=dst)
+                        temp_info = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                        try:
+                            root = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dst)
+                            try:
+                                root_info = os.fstat(root)
+                                require((root_info.st_dev, root_info.st_ino) == (temp_info.st_dev, temp_info.st_ino), 'Folder sementara berubah.')
+                                for item, relative in entries:
+                                    cursor = os.dup(root)
+                                    try:
+                                        pieces = relative.parts if item.is_dir() else relative.parts[:-1]
+                                        for part in pieces:
+                                            try:
+                                                os.mkdir(part, 0o700, dir_fd=cursor)
+                                            except FileExistsError:
+                                                pass
+                                            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cursor)
+                                            os.close(cursor)
+                                            cursor = child
+                                        if not item.is_dir():
+                                            output = os.open(relative.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=cursor)
+                                            with os.fdopen(output, 'wb') as dest, archive.open(item, 'r') as content:
+                                                copied = 0
+                                                while True:
+                                                    chunk = content.read(min(LIMIT, item.file_size - copied + 1))
+                                                    if not chunk:
+                                                        break
+                                                    copied += len(chunk)
+                                                    require(copied <= item.file_size, 'Ukuran entri arsip tidak sesuai.')
+                                                    dest.write(chunk)
+                                                require(copied == item.file_size, 'Ukuran entri arsip tidak sesuai.')
+                                                dest.flush()
+                                                os.fsync(dest.fileno())
+                                    finally:
+                                        os.close(cursor)
+                                os.fsync(root)
+                            finally:
+                                os.close(root)
+                            after = os.fstat(fd)
+                            original = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                            current = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                            require((original.st_dev, original.st_ino) == (info.st_dev, info.st_ino) and
+                                    (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                    (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                                    (current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino), 'Arsip atau folder sementara berubah.')
+                            rename_no_replace(dst, temporary, dst, target.name)
+                        finally:
+                            try:
+                                current = os.stat(temporary, dir_fd=dst, follow_symlinks=False)
+                                if stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == (temp_info.st_dev, temp_info.st_ino):
+                                    shutil.rmtree(temporary, dir_fd=dst)
+                            except FileNotFoundError:
+                                pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
+
+
+def transfer(kind, args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target, 'Jalur tujuan tidak valid.')
+    src_dir = parent_fd(source)
+    try:
+        dst_dir = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=src_dir)
+            try:
+                info = os.fstat(fd)
+                require((stat.S_ISREG(info.st_mode) and info.st_nlink == 1) or stat.S_ISDIR(info.st_mode),
+                        'Hanya berkas biasa atau folder.')
+                if kind == 'file_move':
+                    current = os.stat(source.name, dir_fd=src_dir, follow_symlinks=False)
+                    require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Berkas sumber berubah.')
+                    rename_no_replace(src_dir, source.name, dst_dir, target.name)
+                    return {}
+                if stat.S_ISDIR(info.st_mode):
+                    copy_folder(fd, info, src_dir, source.name, target, dst_dir)
+                    return {}
+                require(info.st_size <= COPY_LIMIT, 'Ukuran salinan maksimum 64 MiB.')
+                temporary = '.hera-upload-' + secrets.token_hex(16)
+                out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dst_dir)
+                try:
+                    with os.fdopen(out, 'wb') as dest, os.fdopen(os.dup(fd), 'rb') as src:
+                        remaining = COPY_LIMIT + 1
+                        while remaining:
+                            chunk = src.read(min(LIMIT, remaining))
+                            if not chunk:
+                                break
+                            dest.write(chunk)
+                            remaining -= len(chunk)
+                        require(remaining > 0, 'Ukuran salinan maksimum 64 MiB.')
+                        after = os.fstat(fd)
+                        require(COPY_LIMIT + 1 - remaining == info.st_size and
+                                (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns),
+                                'Berkas sumber berubah selama penyalinan.')
+                        dest.flush()
+                        os.fsync(dest.fileno())
+                    rename_no_replace(dst_dir, temporary, dst_dir, target.name)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=dst_dir)
+                    except FileNotFoundError:
+                        pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst_dir)
+    finally:
+        os.close(src_dir)
+
+
+def permissions(args):
+    path = safe(args.get('path'), check_links=False)
+    mode = args.get('mode')
+    require(path.parts and isinstance(mode, str), 'Izin tidak valid.')
+    parent = parent_fd(path)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if stat.S_ISDIR(info.st_mode):
+                allowed = ('0700', '0750', '0755')
+            else:
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa atau folder.')
+                allowed = ('0600', '0640', '0644', '0700', '0750', '0755')
+            require(mode in allowed, 'Izin tidak tersedia.')
+            os.fchmod(fd, int(mode, 8))
+            return {}
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
+def usage_child(directory, name, relative, device, budget, depth):
+    if budget['scanned'] >= USAGE_ENTRY_LIMIT or time.monotonic() >= budget['deadline']:
+        budget['truncated'] = True
+        return None
+    budget['scanned'] += 1
+    try:
+        name.encode('utf-8')
+        safe(str(relative), check_links=False)
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if info.st_dev != device or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            budget['skipped'] += 1
+            return None
+        if stat.S_ISDIR(info.st_mode):
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                current = os.fstat(fd)
+                require((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino), 'Folder berubah.')
+                key = (current.st_dev, current.st_ino)
+                if key in budget['seen']:
+                    budget['skipped'] += 1
+                    return None
+                budget['seen'].add(key)
+                total = current.st_blocks * 512
+                if depth >= USAGE_DEPTH_LIMIT:
+                    budget['skipped'] += 1
+                    return {'bytes': total, 'folder': True}
+                with os.scandir(fd) as children:
+                    for entry in children:
+                        item = usage_child(fd, entry.name, relative / entry.name, device, budget, depth + 1)
+                        if item is not None:
+                            total += item['bytes']
+                        if budget['truncated']:
+                            break
+                return {'bytes': total, 'folder': True}
+            finally:
+                os.close(fd)
+        key = (info.st_dev, info.st_ino)
+        if key in budget['seen']:
+            return {'bytes': 0, 'folder': False}
+        budget['seen'].add(key)
+        return {'bytes': info.st_blocks * 512, 'folder': False}
+    except (OSError, ValueError, UnicodeError):
+        budget['skipped'] += 1
+        return None
+
+
+def disk_usage(args):
+    path = safe(args.get('path', ''), check_links=False)
+    parent = parent_fd(path)
+    try:
+        fd = os.open(path.name if path.parts else '.', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        root = os.fstat(fd)
+        budget = {'scanned': 0, 'skipped': 0, 'truncated': False,
+                  'deadline': time.monotonic() + USAGE_SECONDS, 'seen': {(root.st_dev, root.st_ino)}}
+        names = []
+        with os.scandir(fd) as children:
+            for entry in children:
+                if len(names) >= USAGE_ROOT_LIMIT or time.monotonic() >= budget['deadline']:
+                    budget['truncated'] = True
+                    break
+                names.append(entry.name)
+        rows = []
+        for name in sorted(names):
+            item = usage_child(fd, name, path / name, root.st_dev, budget, 0)
+            if item is not None:
+                rows.append({'name': name, **item})
+            if budget['truncated']:
+                break
+        rows.sort(key=lambda item: (-item['bytes'], item['name']))
+        return {'entries': rows, 'bytes': sum(item['bytes'] for item in rows),
+                'scanned': budget['scanned'], 'skipped': budget['skipped'], 'truncated': budget['truncated']}
+    finally:
+        os.close(fd)
 
 
 def extract_release(commit, app, target):
@@ -130,6 +814,18 @@ def upload(kind, args, path):
 
 
 def files(kind,args):
+    if kind == 'disk_usage':
+        return disk_usage(args)
+    if kind == 'file_zip':
+        return create_zip(args)
+    if kind == 'file_unzip':
+        return extract_zip(args)
+    if kind == 'file_chmod':
+        return permissions(args)
+    if kind in ('file_trash', 'trash_list', 'trash_restore', 'trash_delete'):
+        return trash_file(kind, args)
+    if kind in ('file_copy', 'file_move'):
+        return transfer(kind, args)
     path = safe(args.get('path',''))
     if kind=='list':
         entries=[]
@@ -139,7 +835,8 @@ def files(kind,args):
             except ValueError:
                 continue
             if p.is_file() or p.is_dir():
-                entries.append(dict(name=p.name,folder=p.is_dir(),size=p.stat().st_size))
+                info = p.stat()
+                entries.append(dict(name=p.name,folder=p.is_dir(),size=info.st_size,mode=stat.S_IMODE(info.st_mode),modified=int(info.st_mtime * 1000)))
             require(len(entries)<=2000,'Folder terlalu besar.')
         fs=os.statvfs('.')
         return dict(entries=sorted(entries,key=lambda e:(not e['folder'],e['name'])),
@@ -220,6 +917,8 @@ if __name__=='__main__':
     user=pwd.getpwnam(name)
     root=Path('/srv/hera/sites')/name
     require(root.is_mount() and root.stat().st_uid==user.pw_uid and user.pw_uid>=1000,'Volume tidak sesuai.')
+    # ZIP filenames may use CP437; Python cannot load its codec after chroot.
+    codecs.lookup('cp437')
     os.chroot(root)
     os.chdir('/')
     os.setgroups([])
@@ -241,9 +940,12 @@ if __name__=='__main__':
         else:
             result=files(kind,json.load(sys.stdin))
     except FileExistsError:
-        result={'error':'Nama sudah dipakai. Buka berkas dulu untuk mengedit.'}
+        result={'error': 'Nama tujuan sudah dipakai.' if kind in ('file_copy', 'file_move', 'file_zip', 'file_unzip', 'trash_restore')
+                else 'Nama sudah dipakai. Buka berkas dulu untuk mengedit.'}
     except ValueError as exc:
         result={'error':str(exc)}
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, RuntimeError, NotImplementedError, struct.error, zlib.error):
+        result={'error':'Arsip ZIP tidak valid atau tidak didukung.'}
     except OSError as exc:
         result={'error':os.strerror(exc.errno)}
     print(json.dumps(result))

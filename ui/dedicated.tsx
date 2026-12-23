@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
 
 type View = {
@@ -30,24 +30,41 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
   const [ram, setRam] = useState("256");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{ action: "dedicate" | "shared" | "discard"; ram?: number; leftover?: "Shared" | "Dedicated" }>();
+  const inFlight = useRef(false);
+  const generation = useRef(0);
+  const active = useRef(false);
 
   async function act(body: object) {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const token = ++generation.current;
     setBusy(true);
     try {
-      setView(await call({ owner: account, ...body }));
-      setError("");
+      const result = await call({ owner: account, ...body });
+      if (active.current && token === generation.current) {
+        setView(result);
+        setError("");
+        setReview(undefined);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (active.current && token === generation.current) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (active.current && token === generation.current) setBusy(false);
     }
   }
   useEffect(() => {
+    active.current = true;
     void act({ action: "get" });
-    // The agent moves the data in the background: follow it while this dialog is open.
-    const timer = setInterval(() => void call({ owner: account, action: "get" }).then(setView, () => undefined), 4000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (inFlight.current) return;
+      const token = ++generation.current;
+      void call({ owner: account, action: "get" }).then((result) => {
+        if (active.current && !inFlight.current && token === generation.current) setView(result);
+      }, () => undefined);
+    }, 4000);
+    return () => { active.current = false; generation.current++; clearInterval(timer); };
   }, [account]);
 
   const moving = view?.state === "running";
@@ -60,7 +77,26 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
       </div>
       {error && <p role="alert">{t(error)}</p>}
       {!view && !error && <p role="status">{t("Memuat…")}</p>}
-      {view && (
+      {view && review ? (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          void act(review.action === "dedicate" ? { action: review.action, ram: review.ram } : { action: review.action });
+        }}>
+          <h3>{review.action === "discard" ? t("Hapus salinan lama") : t("Tinjau pemindahan database")}</h3>
+          <p>{t("Akun:")} <b>{name}</b></p>
+          {review.action === "discard" ? <><p>{t("Lokasi salinan:")} {label(review.leftover ?? view.mode)}</p><p>{t("Hapus salinan lama? Ini tidak bisa dibatalkan.")}</p></> : <>
+            <p>{t("Mode saat ini:")} {label(view.mode)} · {t("Tujuan:")} {review.action === "dedicate" ? t("Khusus (instance sendiri)") : t("Bersama")}</p>
+            {review.action === "dedicate" && <p>{t("RAM instance (MiB)")}: {review.ram}</p>}
+            <p>{t("Situs akun akan berhenti sementara selama pemindahan.")}</p>
+          </>}
+          <div className="row">
+            <button type="button" disabled={busy} onClick={() => setReview(undefined)}>{t("Batal")}</button>
+            <button type="submit" className={review.action === "discard" ? "danger" : "primary"} disabled={busy || moving || !!view.discarding || (review.action === "discard" ? !view.leftover || view.leftover !== review.leftover : view.mode !== view.wanted || (review.action === "dedicate" ? view.mode !== "Shared" : view.mode !== "Dedicated"))}>
+              {review.action === "discard" ? t("Hapus salinan lama") : t("Mulai pemindahan")}
+            </button>
+          </div>
+        </form>
+      ) : view && (
         <>
           <p>
             {t("Mode saat ini:")} <b>{label(view.mode)}</b>
@@ -77,7 +113,7 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
                 : t("Salinan lama masih ada di instance khusus yang dihentikan.")}{" "}
               <button
                 disabled={busy || moving || view.discarding}
-                onClick={() => window.confirm(t("Hapus salinan lama? Ini tidak bisa dibatalkan.")) && void act({ action: "discard" })}
+                onClick={() => setReview({ action: "discard", leftover: view.leftover ?? undefined })}
               >
                 {t("Hapus salinan lama")}
               </button>
@@ -90,8 +126,8 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
                 <input type="number" min={128} max={2048} value={ram} onChange={(e) => setRam(e.target.value)} />
               </label>{" "}
               <button
-                disabled={busy || moving}
-                onClick={() => window.confirm(t("Pindahkan semua database akun ini ke instance khusus? Situs akun berhenti sebentar.")) && void act({ action: "dedicate", ram: Number(ram) })}
+                onClick={() => setReview({ action: "dedicate", ram: Number(ram) })}
+                disabled={busy || moving || !Number.isInteger(Number(ram)) || Number(ram) < 128 || Number(ram) > 2048}
               >
                 {t("Pindah ke instance khusus")}
               </button>
@@ -101,7 +137,7 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
             <p>
               <button
                 disabled={busy || moving}
-                onClick={() => window.confirm(t("Kembalikan semua database akun ini ke instance bersama? Situs akun berhenti sebentar.")) && void act({ action: "shared" })}
+                onClick={() => setReview({ action: "shared" })}
               >
                 {t("Kembali ke instance bersama")}
               </button>

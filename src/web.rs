@@ -307,6 +307,112 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
     )
         .into_response())
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordChange {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(state): State<Db>,
+    headers: HeaderMap,
+    Json(input): Json<PasswordChange>,
+) -> Result<Response, Code> {
+    if input.current_password.len() > 128 || !(12..=128).contains(&input.new_password.len()) {
+        return Err(Code::BAD_REQUEST);
+    }
+    let key = token(&headers)?;
+    let (user, old_digest, rate_key) = {
+        let mut guard = state.lock().map_err(|_| ERR)?;
+        let (user, digest): (i64, String) = guard.0.query_row(
+            "SELECT a.id,a.digest FROM sessions s JOIN actors a ON a.id=s.user_id WHERE s.digest=? AND s.expires>unixepoch()",
+            [&key], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(|_| ERR)?.ok_or(Code::UNAUTHORIZED)?;
+        // This key is longer than any accepted login name, keeping the rate limits separate.
+        let rate_key = format!("password-change:{user:020}:{}", "x".repeat(32));
+        guard.1.retain(|_, attempts| {
+            attempts.retain(|instant| instant.elapsed().as_secs() < 60);
+            !attempts.is_empty()
+        });
+        if guard
+            .1
+            .get(&rate_key)
+            .is_some_and(|q| q.len() >= MAX_FAILURES)
+            || (guard.1.len() >= 4096 && !guard.1.contains_key(&rate_key))
+        {
+            return Err(Code::TOO_MANY_REQUESTS);
+        }
+        // Reserve before hashing so concurrent requests also count against the limit.
+        guard
+            .1
+            .entry(rate_key.clone())
+            .or_default()
+            .push_back(Instant::now());
+        (user, digest, rate_key)
+    };
+    let checked = old_digest.clone();
+    let new_digest = tokio::task::spawn_blocking(move || -> Result<Option<String>, Code> {
+        let argon = Argon2::default();
+        if !PasswordHash::new(&checked).is_ok_and(|hash| {
+            argon
+                .verify_password(input.current_password.as_bytes(), &hash)
+                .is_ok()
+        }) {
+            return Ok(None);
+        }
+        Ok(Some(
+            argon
+                .hash_password(
+                    input.new_password.as_bytes(),
+                    &SaltString::generate(&mut OsRng),
+                )
+                .map_err(|_| ERR)?
+                .to_string(),
+        ))
+    })
+    .await
+    .map_err(|_| ERR)??
+    .ok_or(Code::FORBIDDEN)?;
+    let sessions = {
+        let mut guard = state.lock().map_err(|_| ERR)?;
+        let transaction = guard.0.transaction().map_err(|_| ERR)?;
+        let changed = transaction.execute(
+            "UPDATE users SET digest=?1 WHERE id=?2 AND digest=?3 AND EXISTS(SELECT 1 FROM sessions s JOIN actors a ON a.id=s.user_id WHERE s.digest=?4 AND s.user_id=?2 AND s.expires>unixepoch())",
+            params![new_digest, user, old_digest, key],
+        ).map_err(|_| ERR)?;
+        if changed != 1 {
+            return Err(Code::UNAUTHORIZED);
+        }
+        let sessions: Vec<String> = {
+            let mut statement = transaction
+                .prepare("SELECT digest FROM sessions WHERE user_id=?")
+                .map_err(|_| ERR)?;
+            let rows = statement
+                .query_map([user], |row| row.get(0))
+                .map_err(|_| ERR)?;
+            rows.collect::<Result<_, _>>().map_err(|_| ERR)?
+        };
+        transaction
+            .execute("DELETE FROM sessions WHERE user_id=?", [user])
+            .map_err(|_| ERR)?;
+        transaction.commit().map_err(|_| ERR)?;
+        guard.1.remove(&rate_key);
+        sessions
+    };
+    for session in sessions {
+        crate::management::github::forget(&session);
+    }
+    Ok((
+        [(
+            header::SET_COOKIE,
+            "hera=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        )],
+        Code::NO_CONTENT,
+    )
+        .into_response())
+}
 /// True only when the request came through our own TLS gateway: HTTPS mode is on, the peer is
 /// on loopback, and the gateway said so. A remote client cannot forge this.
 fn via_https(enabled: bool, peer: Option<std::net::IpAddr>, forwarded: &Option<String>) -> bool {
@@ -424,6 +530,7 @@ pub fn serve() -> Result<(), String> {
                 )
                 .route("/api/login", post(login))
                 .route("/api/logout", post(logout))
+                .route("/api/password", post(change_password))
                 .route("/api/me", get(crate::management::me))
                 .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/manage", post(crate::management::manage))

@@ -18,6 +18,7 @@ import dbmove  # noqa: E402
 tmp = Path(tempfile.mkdtemp())
 agent.dbpath = str(tmp / 'hera.db')
 agent.state = tmp / 'state'
+siteops.ROOT = siterestore.ROOT = agent.state
 siteops.BACKUPS = tmp / 'backups'
 siteops.CONFIG = tmp / 'config'
 db = sqlite3.connect(agent.dbpath, isolation_level=None)
@@ -53,6 +54,11 @@ agent.bootcheck.settled = lambda: True
 agent.bootcheck.drift = lambda site, prefix: 'volume tidak terpasang' if site['linux_user'] == 'hp_panel_5' else None
 downloads.start = lambda *a: None
 agent.github_bridge.start = lambda *a: None
+# This scheduler smoke test must not inspect the host's real module state or services.
+module_runs = []
+agent.modules.load_state = lambda: {'profile': None, 'modules': {}, 'history': []}
+agent.modules.process = lambda *args: module_runs.append('process')
+agent.modules.refresh = lambda *args: module_runs.append('refresh')
 def perform(db, job, *a):
     tracked(job['kind'], f"hp_panel_{job['site']}", .4)
     return {'message': 'ok'}
@@ -114,6 +120,7 @@ check(peak['max'] >= 3, f"different sites overlap, peak {peak['max']}")
 messages = dict(db.execute('SELECT site,message FROM deployments'))
 check(messages[5] and not messages[6], 'only the ready site that did not come back after boot is provisioned again')
 check(not agent.pool.busy and not agent.table.extras, 'nothing left busy or registered')
+check('process' in module_runs and 'refresh' in module_runs, 'module scheduling uses the fake module manager')
 check(log and log[-1] == ['hp_panel_1', 'hp_panel_2', 'hp_panel_3', 'hp_panel_4', 'hp_panel_5', 'hp_panel_6'], log[-1:])
 check(len(moves) == 1, f'the request is claimed exactly once: {moves}')
 owner, busy, state = moves[0]

@@ -10,6 +10,7 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 
 1. Masuk ke panel menggunakan akun yang sudah dibuat. Pilih **Ringkasan** untuk melihat direktori alat.
 2. Ketik nama alat atau situs pada kotak pencarian; `Ctrl+K` memindahkan fokus ke pencarian. Alat dikelompokkan menurut fungsi.
+   Pintasan kategori membawa Anda ke kelompok alat; informasi akun dan jumlah situs ditampilkan di samping direktori pada layar lebar.
 3. Jika alat memerlukan situs dan ada beberapa situs yang siap, pilih situs di halaman pemilihan. Menu untuk akun customer lebih terbatas daripada menu admin.
 4. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser.
 
@@ -25,12 +26,22 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 
 Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Perincian aturan peran dan alokasi ada pada [alur pengelolaan](REFERENSI.md#alur-pengelolaan).
 
+## Ubah kata sandi akun sendiri
+
+![Halaman penggantian kata sandi](screenshots/ubah-sandi.png)
+
+1. Buka **Ubah kata sandi** dari menu utama atau kelompok **Preferensi akun**.
+2. Isi kata sandi saat ini, kata sandi baru dan konfirmasinya. Sandi baru harus berukuran 12–128 byte UTF-8.
+3. Pilih **Simpan**. Jika berhasil, seluruh sesi akun ini berakhir dan Anda harus masuk kembali dengan sandi baru. Pekerjaan yang masih mengantre pada sesi yang dicabut dibatalkan; pekerjaan yang sudah berjalan mengikuti pemeriksaan agen yang berlaku.
+
+Percobaan perubahan dibatasi per akun. Sandi panel berbeda dari sandi mailbox, database atau GitHub.
+
 ## Membuat dan mengelola situs
 
 ![Daftar situs dengan data contoh](screenshots/situs.png)
 
 1. Pilih **Tambah situs** atau buka **Situs web**. Isi domain tanpa protokol atau path, pilih pemilik, aplikasi, dan mode yang tersedia.
-2. Menyimpan situs mencatat permintaan di panel. Pada lab Linux, admin memilih **Terapkan di WSL** untuk menjalankan provisioning dan menunggu status siap.
+2. Menyimpan situs mencatat permintaan di panel. Pada instalasi Linux yang sudah disiapkan, admin memilih **Terapkan di server** untuk menjalankan provisioning dan menunggu status siap.
 3. Buka **Kelola** pada situs siap untuk operasi file, Git, backup, volume dan DNS. Setiap alat memiliki halaman kerja sendiri, dengan menu situs di samping. **Kuota** mengatur sumber daya sesuai batas paket dan host.
 4. Untuk menghentikan atau menghapus situs, baca terlebih dahulu [prosedur penghapusan](../deploy/PENGHAPUSAN.md), termasuk masa tunggu, pembatalan, dan backup akhir.
 
@@ -38,9 +49,28 @@ Alokasi disk paket adalah anggaran, bukan pengukuran penggunaan disk aktual. Per
 
 ![File Manager dengan data contoh](screenshots/file-manager.png)
 
-1. Buka **File Manager** dari direktori alat, pilih situs, lalu buka folder yang diperlukan. Jalur dimulai dari volume situs.
-2. Gunakan kontrol pada tab untuk membuat atau mengedit teks, mengunggah berkas, dan mengunduh berkas yang tersedia. Simpan draf sebelum meninggalkan editor.
-3. Editor membatasi teks hingga 256 KiB; unggahan memakai potongan dan dibatasi ruang serta kuota. Jika unggahan terputus, pilih ulang berkas asal yang sama untuk melanjutkan.
+1. Buka **File Manager** dari direktori alat, pilih situs, lalu buka folder yang diperlukan. Jalur dimulai dari volume situs; gunakan navigasi lokasi untuk kembali ke direktori utama atau folder sebelumnya.
+2. Cari berdasarkan nama, saring folder atau berkas, dan urutkan berdasarkan nama, ukuran, atau waktu perubahan terakhir. Gunakan **Tampilkan berkas tersembunyi** untuk mengatur tampilan nama yang diawali titik; berkas yang dilindungi panel seperti `.env` tetap tidak tersedia. Waktu ditampilkan dalam zona waktu browser; waktu folder adalah waktu perubahan entri folder, bukan waktu terbaru dari seluruh isinya. Folder selalu ditampilkan lebih dulu; urutan ukuran hanya membandingkan berkas, bukan ukuran total isi folder. Pilih **Muat ulang berkas** untuk mengambil daftar terbaru; pencarian tetap aktif pada folder yang sama dan dikosongkan saat berpindah folder. Gunakan kontrol yang tersedia untuk membuat atau mengedit teks, mengunggah, dan mengunduh. Simpan draf sebelum meninggalkan editor.
+
+   Untuk membuat folder, pilih **Folder baru**, masukkan satu nama folder, lalu pilih **Buat folder**.
+
+   ![Halaman membuat folder dengan data contoh](screenshots/folder-baru.png)
+3. Editor membatasi teks hingga 256 KiB; browser akan diminta memperingatkan sebelum halaman ditutup atau dimuat ulang saat ada draf atau unggahan aktif. Unggahan memakai potongan dan dibatasi ruang serta kuota. Gunakan **Jeda unggahan** untuk berhenti setelah potongan aktif selesai, atau **Batalkan unggahan** untuk menghapus data sementara. Untuk melanjutkan, pilih ulang berkas asli yang sama. Panel mencocokkan nama, ukuran dan waktu modifikasi, tetapi tidak memverifikasi keseluruhan isi; jangan melanjutkan dengan berkas yang berbeda meskipun metadatanya sama. Jika koneksi terputus saat penyelesaian, muat ulang daftar, hapus pencarian atau filter, dan periksa apakah berkas sudah ada sebelum mencoba lagi.
+
+   ![Unggahan dengan tombol jeda dan batal](screenshots/unggahan.png)
+4. Untuk berkas biasa atau folder, pilih **Salin** atau **Pindahkan**, lalu isi jalur tujuan relatif dari direktori utama, misalnya `www/baru.txt`. Pindah juga dapat mengganti nama. Seluruh isi folder termasuk berkas tersembunyi ikut berpindah dan situs dapat terganggu jika folder aplikasi dipindahkan. Salinan folder dibatasi 64 MiB, 2.000 entri dan 16 tingkat; tautan, berkas khusus, hard link atau nama terlindungi di dalamnya menyebabkan salinan ditolak. Hentikan perubahan pada sumber saat menyalin. Folder salinan memakai izin 0700 dan berkasnya 0600; sesuaikan izin bila diperlukan. Tujuan yang sudah ada tidak ditimpa.
+
+   Salin, pindahkan, arsipkan, ekstrak, dan ubah izin dibuka sebagai halaman kerja tersendiri. Periksa lokasi sumber dan tujuan sebelum menjalankan operasi.
+
+   ![Halaman arsip folder dengan data contoh](screenshots/arsipkan-folder.png)
+5. Pilih **Buang** untuk memindahkan berkas biasa atau folder ke **Tempat sampah**. Untuk folder, tinjau lokasi dan dampaknya pada halaman berikutnya sebelum memindahkan seluruh isinya. Anda dapat mengembalikannya ke lokasi semula selama nama tersebut belum dipakai. Berkas dan folder kosong dapat dihapus permanen setelah peninjauan; pulihkan dan kosongkan folder berisi data terlebih dahulu. Tempat sampah memakai ruang volume; backup lama dapat tetap menyimpan salinan data yang telah dihapus.
+
+   ![Peninjauan penghapusan permanen dengan data contoh](screenshots/hapus-permanen.png)
+6. Pilih **Izin** pada berkas atau folder untuk melihat dan mengganti izin akses yang tersedia. Pilihan yang memberi akses kepada grup atau pengguna lain dapat membuat data terbaca oleh pengguna lain di server; sesuaikan dengan kebutuhan aplikasi.
+7. Pilih **Arsipkan** pada berkas atau folder dan tentukan nama tujuan berakhiran `.zip`. Untuk arsip ZIP yang sudah ada, pilih **Ekstrak** dan tentukan folder baru. Arsip dan hasil ekstraksi dibatasi 64 MiB, 2.000 entri dan 16 tingkat; nama terlindungi, tautan, berkas khusus dan arsip terenkripsi ditolak. Hasil ekstraksi memiliki izin privat. Hentikan perubahan pada sumber saat membuat atau mengekstrak arsip.
+8. Pilih **Pemakaian disk** untuk memperkirakan blok disk yang dipakai item yang terlihat di folder saat ini. Pilih nama folder untuk menelusurinya. Angka tersebut bukan total kuota volume: nama terlindungi, tempat sampah, tautan dan perangkat lain tidak dihitung, dan hasil dapat terpotong atau melewati item yang tidak dapat dibaca.
+
+![Perkiraan pemakaian disk dengan data contoh](screenshots/pemakaian-disk.png)
 
 Lihat [operasi File Manager](../deploy/OPERASI.md#file-manager) untuk pembatasan berkas, konflik penyimpanan dan kemampuan yang belum tersedia.
 
@@ -67,8 +97,15 @@ Alur lengkap dan batas pengujiannya ada di [panduan staging](../deploy/STAGING.m
 
 ![Halaman backup dengan data contoh](screenshots/backup.png)
 
-1. Buka **Backup**, pilih situs, dan buat snapshot atau atur jadwal yang tersedia. Periksa hasilnya pada daftar snapshot.
-2. Pilih snapshot untuk memulihkan satu berkas atau membuat salinan situs terverifikasi. **Pulihkan penuh** mengganti data situs aktif dan meminta konfirmasi kata sandi admin.
+1. Buka **Backup**, pilih situs, dan buat snapshot atau atur jadwal yang tersedia. Periksa hasilnya pada daftar snapshot lokal. Gunakan **Snapshot lebih lama** atau **Snapshot lebih baru** untuk berpindah halaman; setiap halaman menampilkan hingga 20 snapshot. Navigasi halaman memerlukan agen yang diperbarui bersama panel. Jika daftar berubah saat berpindah halaman, muat ulang dan periksa kembali pilihan snapshot.
+2. Pilih snapshot dan **Pulihkan berkas** untuk membuka halaman pemulihan. Masukkan jalur relatif dari direktori utama situs, misalnya `www/index.php`. Hasil berada di folder yang sama dengan akhiran `.restore-` acak; berkas asli tidak ditimpa. **Pulihkan situs ke salinan** meninjau lalu membuat salinan terverifikasi di direktori privat server, bukan situs baru yang langsung aktif; sediakan ruang host. **Pulihkan penuh** membuka halaman peninjauan snapshot dan situs yang akan diganti; konfirmasi dengan kata sandi admin untuk mengganti data situs aktif.
+
+   ![Halaman pemulihan satu berkas dengan data contoh](screenshots/pemulihan-berkas.png)
+
+   ![Halaman pemulihan ke salinan dengan data contoh](screenshots/pemulihan-salinan.png)
+
+   ![Halaman peninjauan pemulihan penuh dengan data contoh](screenshots/pemulihan-penuh.png)
+
 3. Sediakan ruang yang cukup dan simpan kunci backup di tempat terpisah. Untuk salinan kedua dan latihan restore, ikuti petunjuk operator.
 
 Backup file dan database tidak dibekukan pada waktu yang persis sama. Persyaratan, batas restore, dan pemulihan eksternal dijelaskan di [backup dan volume](../deploy/OPERASI.md#backup-dan-volume).
@@ -91,7 +128,9 @@ Jangan membagikan token dalam chat atau memasukkannya ke repositori. Integrasi C
 
 ## Database khusus
 
-Admin dapat membuka **Akun hosting → Database**, meninjau alokasi RAM, lalu meminta pemindahan ke instance MariaDB khusus atau kembali ke shared sesuai pilihan yang tersedia. Pemindahan menghentikan situs akun sementara dan memeriksa hasil impor. Baca [database khusus](../deploy/DEDICATED-DB.md) sebelum menjalankannya; pengujian lab penuh masih diperlukan.
+Admin dapat membuka **Akun hosting → Database**, meninjau alokasi RAM, lalu meminta pemindahan ke instance MariaDB khusus atau kembali ke shared sesuai pilihan yang tersedia. Halaman peninjauan menunjukkan akun, tujuan, RAM dan dampak sebelum permintaan dikirim; pembatalan pada halaman ini tidak memulai pemindahan. Pemindahan menghentikan situs akun sementara dan memeriksa hasil impor. Penghapusan salinan lama juga memiliki halaman peninjauan tersendiri. Baca [database khusus](../deploy/DEDICATED-DB.md) sebelum menjalankannya; pengujian lab penuh masih diperlukan.
+
+![Peninjauan pemindahan database dengan data contoh](screenshots/database-tinjau.png)
 
 ## Monitoring
 

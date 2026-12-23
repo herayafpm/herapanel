@@ -1,5 +1,6 @@
 """Bounded, site-scoped WSL operations for the provisioning agent."""
 import json
+from datetime import datetime
 import fcntl
 import os
 from pathlib import Path
@@ -129,7 +130,7 @@ def check_volume(site):
 
 def git(name, *args):
     repo=Path('/var/lib/hera-git')/name
-    require(repo.is_dir(),'Hubungkan mirror Git situs di WSL terlebih dahulu.')
+    require(repo.is_dir(),'Hubungkan mirror Git situs di server terlebih dahulu.')
     return cmd('runuser','-u','hera-git','--','git','--git-dir='+str(repo),*args)
 
 
@@ -215,6 +216,21 @@ def staging_info(db,job,query,descriptor):
     return dict(site=link['site'],domain=link['domain'],release=active(descriptor(row)['linux_user']) if row else '')
 
 
+def snapshot_page(name, offset):
+    """Return a bounded page of local snapshots, newest entries first."""
+    require(type(offset) is int and 0 <= offset <= 2**31 - 1 and offset % 20 == 0, 'Halaman snapshot tidak valid.')
+    snapshots = []
+    if (BACKUPS/name/'repo/config').exists():
+        snapshots = json.loads(restic(name, 'snapshots', '--json', '--tag', name))
+        snapshots.sort(key=lambda s: (datetime.fromisoformat(s['time'].replace('Z', '+00:00')).timestamp(), s['id']))
+    total = len(snapshots)
+    offset = min(offset, max(0, (total - 1) // 20 * 20))
+    end = total - offset
+    page = snapshots[max(0, end - 20):end][::-1]
+    return dict(snapshots=[dict(id=s['id'], time=s['time'], copied=(BACKUPS/name/('copied-'+s['id'])).exists()) for s in page],
+                snapshot_total=total, snapshot_offset=offset)
+
+
 def perform(db,job,query,descriptor,reload,restore_full):
     def auth():
         row=db.execute(query+""" WHERE d.site=? AND d.generation=? AND d.state='ready'
@@ -232,14 +248,12 @@ def perform(db,job,query,descriptor,reload,restore_full):
     kind=job['kind']
     data=json.loads(job['payload'])
     if kind=='info':
-        snaps=[]
-        if (BACKUPS/name/'repo/config').exists():
-            snaps=[dict(id=s['id'],time=s['time'],copied=(BACKUPS/name/('copied-'+s['id'])).exists()) for s in json.loads(restic(name,'snapshots','--json','--tag',name))[-20:]]
-        return dict(snapshots=snaps,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
+        page=snapshot_page(name, data.get('snapshot_offset', 0))
+        return dict(**page,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
                     schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor))
-    if kind in ('list','read','write','mkdir','upload_start','upload_chunk','upload_finish','upload_cancel'):
+    if kind in ('list','read','write','mkdir','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':
         hours=data.get('hours')

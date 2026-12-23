@@ -1,4 +1,4 @@
-"""Run against the demo after provisioning. Writes two small file fixtures."""
+"""Run against the demo after provisioning. Writes small file fixtures."""
 import base64
 import http.client
 import json
@@ -49,8 +49,63 @@ for sid in (1,3):
     assert 'version' in op(sid,'write',path=path,content='Qg==',version=version)
     assert 'error' in op(sid,'write',path=path,content='Qw==',version=version)
     assert op(sid,'read',path=path)['content']=='Qg=='
+    assert 'error' not in op(sid,'file_chmod',path=path,mode='0644')
+    assert next(row for row in op(sid,'list',path='')['entries'] if row['name']==path)['mode']==0o644
+    assert 'error' in op(sid,'file_chmod',path=path,mode='0777')
+    assert 'error' not in op(sid,'file_chmod',path=path,mode='0600')
+    copied=path+'.copy'
+    moved=path+'.moved'
+    assert 'error' not in op(sid,'file_copy',path=path,target=copied)
+    assert op(sid,'read',path=copied)['content']=='Qg=='
+    assert 'error' in op(sid,'file_copy',path=path,target=copied)
+    assert 'error' in op(4-sid,'file_move',path=copied,target=moved)
+    assert 'error' not in op(sid,'file_move',path=copied,target=moved)
+    assert op(sid,'read',path=moved)['content']=='Qg=='
+    assert 'error' not in op(sid,'file_trash',path=moved)
+    entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved)
+    assert 'error' in op(4-sid,'trash_restore',id=entry['id'])
+    assert 'error' not in op(sid,'trash_restore',id=entry['id'])
+    assert op(sid,'read',path=moved)['content']=='Qg=='
+    assert 'error' not in op(sid,'file_trash',path=moved)
+    entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved)
+    assert 'error' not in op(sid,'trash_delete',id=entry['id'])
+    assert 'error' in op(sid,'read',path=moved)
     assert 'error' in op(sid,'read',path='../etc/passwd')
     assert 'error' in op(sid,'read',path='www/wp-config.php')
+    upload=dict(path='test-upload-'+secrets.token_hex(5),upload='a'*64,size=6)
+    assert op(sid,'upload_start',**upload)['offset']==0
+    assert op(sid,'upload_chunk',**upload,offset=0,content='YWJj')['offset']==3
+    assert op(sid,'upload_start',**upload)['offset']==3
+    assert 'error' not in op(sid,'upload_cancel',**upload)
+    assert op(sid,'upload_start',**upload)['offset']==0
+    assert 'error' not in op(sid,'upload_cancel',**upload)
+    assert 'error' in op(sid,'read',path=upload['path'])
+    folder='test-folder-'+secrets.token_hex(5)
+    moved_folder=folder+'-moved'
+    assert 'error' not in op(sid,'mkdir',path=folder)
+    assert 'version' in op(sid,'write',path=folder+'/inside.txt',content='Qg==')
+    assert 'error' in op(4-sid,'file_move',path=folder,target=moved_folder)
+    assert 'error' not in op(sid,'file_move',path=folder,target=moved_folder)
+    assert op(sid,'read',path=moved_folder+'/inside.txt')['content']=='Qg=='
+    usage=op(sid,'disk_usage',path=moved_folder)
+    assert not usage['truncated'] and next(row for row in usage['entries'] if row['name']=='inside.txt')['folder'] is False
+    assert usage['bytes'] >= 0 and usage['scanned'] >= 1
+    folder_copy=moved_folder+'-copy'
+    assert 'error' not in op(sid,'file_copy',path=moved_folder,target=folder_copy)
+    assert op(sid,'read',path=folder_copy+'/inside.txt')['content']=='Qg=='
+    assert 'error' in op(sid,'file_copy',path=moved_folder,target=folder_copy)
+    folder_archive=moved_folder+'.zip'
+    extracted=moved_folder+'-extracted'
+    assert 'error' not in op(sid,'file_zip',path=moved_folder,target=folder_archive)
+    assert 'error' not in op(sid,'file_unzip',path=folder_archive,target=extracted)
+    assert op(sid,'read',path=extracted+'/'+moved_folder+'/inside.txt')['content']=='Qg=='
+    assert 'error' in op(sid,'file_unzip',path=folder_archive,target=extracted)
+    assert 'error' not in op(sid,'file_trash',path=moved_folder)
+    entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved_folder)
+    assert entry['folder'] and not entry['empty']
+    assert 'error' in op(sid,'trash_delete',id=entry['id'])
+    assert 'error' not in op(sid,'trash_restore',id=entry['id'])
+    assert op(sid,'read',path=moved_folder+'/inside.txt')['content']=='Qg=='
     print('PASS file isolation and conflict',sid,flush=True)
 
 post('ops',dict(site=3,kind='resize',payload={'size':1}),400)
