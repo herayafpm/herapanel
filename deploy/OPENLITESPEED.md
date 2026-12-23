@@ -35,6 +35,11 @@ Teruji tanpa OpenLiteSpeed (`python3 -B tests/agent-ols.py`, `tests/modules.py`)
 peralihan revisi, pemulihan saat uji atau muat ulang gagal, pemilihan web server oleh agen dan probe, perencana
 (pilihan, penolakan pergantian, peringatan eksperimental).
 
+Pilot terisolasi `tests/wsl-openlitespeed.py` dengan image OpenLiteSpeed asli di Docker lulus untuk dua UID uji
+(32101 dan 32102): proses PHP berjalan dengan identitas terpisah, soket `lsphp`, batas cgroup, penolakan konfigurasi
+salah dan pemulihan setelah restart. Uji itu tidak memvalidasi konfigurasi yang dihasilkan `lab/ols.py` maupun integrasi
+dengan PHP-FPM dan situs HeraPanel.
+
 **Belum teruji, harus dilihat pertama kali di lab:**
 
 - Paket OpenLiteSpeed tidak ada di Ubuntu; repositori LiteSpeed tidak terjangkau dari sesi pengembangan, jadi

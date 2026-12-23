@@ -125,6 +125,8 @@ sudo python3 -B tests/wsl-mail-retry.py
 sudo journalctl -u hera-mail-postfix -u hera-mail-dovecot -u hera-mail-php -u hera-webmail
 ```
 
+Paket `rclone` 1.60 di Ubuntu 24.04 belum memiliki `serve s3`; pasang rclone yang lebih baru (misalnya rilis resmi di `/usr/local/bin`) sebelum menjalankan uji S3. Pada 23 Desember 2026 seluruh perintah uji di atas ditambah `wsl-mail-notice-backoff.py` dan `wsl-mail-continuity.py` lulus di lab WSL Ubuntu 24.04.
+
 Uji membuat pesan sintetis di kedua mailbox. Alur pengujian mencakup autentikasi submission, penolakan relay, pemeriksaan identitas pengirim, akses IMAP, baca dan kirim melalui Roundcube, serta restore pesan ke folder terpisah dengan pesan yang lebih baru tetap tersedia.
 
 Uji kontrol membuat mailbox sintetis tambahan melalui API dashboard. Uji tersebut memeriksa penggantian kata sandi, perubahan rute alias, kuota IMAP dan LMTP, penyaringan Sieve, balasan otomatis, serta penolakan penerima ke-11.
