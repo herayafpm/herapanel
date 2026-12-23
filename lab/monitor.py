@@ -102,6 +102,25 @@ class Host:
             return os.path.join(self.cgroup, f'hera_{name}.slice')
         return os.path.join(self.cgroup, 'user.slice', f'user-{self.uid_of(name)}.slice')
 
+    def site_volume(self, site):
+        # O_PATH does not require permission to read the site's private directory.
+        # A missing mount must never be reported as the capacity of its parent.
+        site_id = site['id']
+        if type(site_id) is not int or not 0 < site_id < 10**12:
+            raise ValueError('invalid site id')
+        flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        base = os.open('/srv/hera/sites', flags)
+        try:
+            volume = os.open(f'hp_panel_{site_id}', flags, dir_fd=base)
+            try:
+                if os.fstat(base).st_dev == os.fstat(volume).st_dev:
+                    raise ValueError('site volume is not mounted')
+                return os.fstatvfs(volume)
+            finally:
+                os.close(volume)
+        finally:
+            os.close(base)
+
 
 class Sampler:
     """Turns counters into rates from the time that really passed. A reset or a first reading gives nothing."""
@@ -176,7 +195,18 @@ class Sampler:
                 out.append(('cpu_pct', rate[0] / 1e4))
             return out
 
-        return [(scope, metric, value) for metric, value in self.guarded(counters)]
+        def volume():
+            stat = host.site_volume(site)
+            out = []
+            if stat.f_blocks:
+                out.append(('volume_used_pct', 100.0 * (stat.f_blocks - stat.f_bfree) / stat.f_blocks))
+                out.append(('volume_used_mib', (stat.f_blocks - stat.f_bfree) * stat.f_frsize / 1048576))
+                out.append(('volume_total_mib', stat.f_blocks * stat.f_frsize / 1048576))
+            if stat.f_files:
+                out.append(('volume_inode_pct', 100.0 * (stat.f_files - stat.f_ffree) / stat.f_files))
+            return out
+
+        return [(scope, metric, value) for metric, value in self.guarded(counters) + self.guarded(volume)]
 
 
 PROBE_KEY = os.environ.get('HERA_PROBE_KEY', '/var/lib/hera-agent/probe.key')

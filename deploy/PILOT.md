@@ -13,6 +13,8 @@ Panel lab menggunakan Nginx. Rincian di bawah mengikuti [urutan penerimaan](../R
 
 ## Menjalankan kembali pengujian
 
+Setelah putaran pilot pada tabel di atas, pemindahan database juga diuji dengan dua instance MariaDB sementara pada WSL. Uji tersebut tidak menjalankan unit systemd, rute situs, atau database lab; rincian ada di [status uji database khusus](DEDICATED-DB.md#status-uji).
+
 Gunakan root repositori untuk semua perintah. Jalankan uji panel pada lab sintetis dengan situs, akun dan layanan yang disiapkan sesuai [README](../README.md). Uji email membuat pesan dan mailbox uji. Uji operasi menulis berkas contoh. Uji kontinuitas menghentikan panel dan menangguhkan satu situs pemulihan Native selama pengujian, lalu mengaktifkan keduanya kembali.
 
 ```sh

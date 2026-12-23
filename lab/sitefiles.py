@@ -28,6 +28,10 @@ USAGE_ENTRY_LIMIT = 10000
 USAGE_ROOT_LIMIT = 2000
 USAGE_DEPTH_LIMIT = 16
 USAGE_SECONDS = 5.0
+SEARCH_ENTRY_LIMIT = 10000
+SEARCH_RESULT_LIMIT = 200
+SEARCH_DEPTH_LIMIT = 16
+SEARCH_SECONDS = 5.0
 
 
 def require(ok, message):
@@ -697,6 +701,75 @@ def usage_child(directory, name, relative, device, budget, depth):
         return None
 
 
+def file_search(args):
+    path = safe(args.get('path', ''), check_links=False)
+    query = args.get('query')
+    hidden = args.get('hidden', True)
+    require(isinstance(query, str) and 1 <= len(query) <= 180 and query.strip() and
+            '/' not in query and '\\' not in query and not any(ord(c) < 32 for c in query) and
+            type(hidden) is bool, 'Pencarian tidak valid.')
+    parent = parent_fd(path)
+    try:
+        fd = os.open(path.name if path.parts else '.', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        root = os.fstat(fd)
+        state = {'entries': [], 'scanned': 0, 'skipped': 0, 'truncated': False,
+                 'deadline': time.monotonic() + SEARCH_SECONDS, 'seen': {(root.st_dev, root.st_ino)}}
+        needle = query.casefold()
+
+        def visit(directory, relative, depth):
+            with os.scandir(directory) as children:
+                for child in children:
+                    if state['scanned'] >= SEARCH_ENTRY_LIMIT or time.monotonic() >= state['deadline']:
+                        state['truncated'] = True
+                        break
+                    state['scanned'] += 1
+                    try:
+                        name = child.name
+                        name.encode('utf-8')
+                        item_path = relative / name
+                        safe(str(item_path), check_links=False)
+                        if not hidden and name.startswith('.'):
+                            continue
+                        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                        folder = stat.S_ISDIR(info.st_mode)
+                        if info.st_dev != root.st_dev or not (folder or stat.S_ISREG(info.st_mode)):
+                            state['skipped'] += 1
+                            continue
+                        if needle in name.casefold():
+                            state['entries'].append({'path': str(item_path), 'folder': folder})
+                            if len(state['entries']) >= SEARCH_RESULT_LIMIT:
+                                state['truncated'] = True
+                                break
+                        if folder:
+                            if depth + 1 >= SEARCH_DEPTH_LIMIT:
+                                state['skipped'] += 1
+                                continue
+                            next_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                            try:
+                                actual = os.fstat(next_fd)
+                                require((actual.st_dev, actual.st_ino) == (info.st_dev, info.st_ino), 'Folder berubah.')
+                                key = (actual.st_dev, actual.st_ino)
+                                if key in state['seen']:
+                                    state['skipped'] += 1
+                                else:
+                                    state['seen'].add(key)
+                                    visit(next_fd, item_path, depth + 1)
+                            finally:
+                                os.close(next_fd)
+                            if state['truncated']:
+                                break
+                    except (OSError, ValueError, UnicodeError):
+                        state['skipped'] += 1
+        visit(fd, path, 0)
+        state['entries'].sort(key=lambda item: (item['path'].casefold(), item['path']))
+        return {key: state[key] for key in ('entries', 'scanned', 'skipped', 'truncated')}
+    finally:
+        os.close(fd)
+
+
 def disk_usage(args):
     path = safe(args.get('path', ''), check_links=False)
     parent = parent_fd(path)
@@ -814,6 +887,8 @@ def upload(kind, args, path):
 
 
 def files(kind,args):
+    if kind == 'file_search':
+        return file_search(args)
     if kind == 'disk_usage':
         return disk_usage(args)
     if kind == 'file_zip':

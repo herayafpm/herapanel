@@ -54,6 +54,8 @@ def check(domain):
     return up[domain], 12.0
 
 host = monitor.Host(str(proc), str(cg), '/', statvfs, uid_of=lambda name: 1234)
+Volume = namedtuple('Volume', 'f_blocks f_bfree f_frsize f_files f_ffree')
+host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75) if site['id'] == 1 else (_ for _ in ()).throw(OSError('unmounted'))
 store = monitor.connect(str(tmp / 'metrics.db'))
 mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check)
 
@@ -80,6 +82,13 @@ assert latest('site:1', 'cpu_pct') is None
 assert latest('server', 'mem_avail_pct') == 25.0 and latest('server', 'mem_psi') == 1.5
 assert latest('server', 'swap_used_pct') is None, 'no swap configured, nothing invented'
 assert latest('site:1', 'mem_mib') == 64 and latest('site:1', 'pids') == 5
+assert latest('site:1', 'volume_used_pct') == 75 and latest('site:1', 'volume_inode_pct') == 25
+assert latest('site:1', 'volume_used_mib') == 3 and latest('site:1', 'volume_total_mib') == 4
+assert latest('site:2', 'volume_used_pct') is None, 'unmounted volume is not a zero or host disk'
+separate = monitor.Sampler(host)
+host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75)
+assert dict((metric, value) for _, metric, value in separate.site(T0, {'id': 2, 'mode': 'Container'}))['volume_used_pct'] == 75, 'volume remains available when cgroup is missing'
+host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75) if site['id'] == 1 else (_ for _ in ()).throw(OSError('unmounted'))
 assert latest('site:2', 'mem_mib') is None, 'missing cgroup is missing data, not zero'
 assert latest('site:3', 'http_up') is None and sorted(checked) == ['one.test', 'two.test'], 'paused site is not checked'
 

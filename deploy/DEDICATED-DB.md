@@ -33,5 +33,6 @@ Diuji dengan panel asli (`tests/dedicated.cjs`) dan agen dengan MariaDB palsu di
 urutan langkah, penguncian, verifikasi, satu titik peralihan, kegagalan di tiap langkah, jalan pulang, hapus salinan
 lama, pemulihan setelah agen mati, serta pemesanan semua situs oleh scheduler. Ada uji mutasi.
 
-Belum diuji di lab WSL: `mariadbd` instance kedua, `MemoryMax` pada unit, bind mount baru setelah reconcile,
-kesamaan `CHECKSUM TABLE` pada data nyata, serta dump dan impor database besar.
+Uji `sudo python3 -B tests/wsl-database-move.py` menjalankan dua `mariadbd` sementara tanpa jaringan, soket di direktori sementara, dan SQLite sementara. Uji mencakup perpindahan dua arah, `CHECKSUM TABLE`, isolasi akun lain, backup dari instance khusus, impor dump ke skema sementara, dan pembatalan saat verifikasi dibuat gagal. Tes juga menjalankan antrean agen untuk pemeriksaan metadata database dengan sesi pemilik, menolak akun lain dan parameter skema palsu, serta memeriksa pencabutan sesi. Pemeriksaan mount volume, penghentian situs dan pembaruan rute disimulasikan; tes tidak memakai layanan database lab.
+
+Belum diuji sebagai alur penuh di lab WSL: unit instance kedua, `MemoryMax` systemd, bind mount baru setelah reconcile, serta dump dan impor database besar.

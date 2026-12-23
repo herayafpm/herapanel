@@ -5,6 +5,7 @@ import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
 import { Modules } from "./modules";
 import { DedicatedDb } from "./dedicated";
+import { DatabaseInventory } from "./database-inventory";
 import { PasswordSettings } from "./password";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -161,6 +162,7 @@ function Dashboard({
   const [toolTab, setToolTab] = useState(0);
   const [pickTab, setPickTab] = useState<number | null>(null);
   const [dbAccount,openDb] = useState<Item|null>(null);
+  const [databaseInventory, showDatabaseInventory] = useState(false);
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
   const [modulesOpen, showModules] = useState(false);
@@ -299,6 +301,7 @@ function Dashboard({
       { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
     ] }] : []),
     { id: "services", name: t("Server dan layanan"), items: [
+      ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => showDatabaseInventory(true) }] : []),
       { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
       ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
       ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
@@ -427,6 +430,7 @@ function Dashboard({
     );
   };
   const workspace = (content: React.ReactNode) => <main className="workspace"><div className="workspace-brand"><Logo /></div>{content}</main>;
+  if (databaseInventory && me.linux) return workspace(<DatabaseInventory sites={me.sites} admin={admin} actorId={me.id} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />);
   if (dbAccount) return workspace(<DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />);
   if (tools) return workspace(<Operations site={tools} initialTab={toolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);
   if (pickTab !== null) return workspace(<SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />);

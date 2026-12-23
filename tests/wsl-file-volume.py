@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='hera-volume-test-') as temp:
     root = Path(temp)
     staging = root / 'sites'
     staging.mkdir()
-    fixtures = [('fixture_one', 31001), ('fixture_two', 31002)]
+    fixtures = [('hp_panel_810001', 31001), ('hp_panel_810002', 31002)]
     for name, _ in fixtures:
         (staging / name).mkdir()
     mounted = []
@@ -70,6 +70,31 @@ with tempfile.TemporaryDirectory(prefix='hera-volume-test-') as temp:
             os.chown(volume, uid, uid)
             volume.chmod(0o700)
 
+        # Read filesystem counters as an unrelated unprivileged account, without
+        # being able to open or list either site's private directory.
+        (sites / 'hp_panel_810003').mkdir()
+        (sites / 'hp_panel_810004').symlink_to(sites / fixtures[0][0])
+        monitor_dir = worker.parent
+        probe = '''import os,sys
+sys.path.insert(0, sys.argv[1])
+import monitor
+host = monitor.Host()
+stat = host.site_volume({'id': 810001})
+assert stat.f_blocks > 0 and stat.f_files > 0
+for value in (810003, 810004, -1, '../etc', True):
+    try:
+        host.site_volume({'id': value})
+    except (OSError, ValueError):
+        pass
+    else:
+        raise AssertionError('unmounted, symlink or invalid site accepted')
+'''
+        def unprivileged():
+            os.setgroups([])
+            os.setgid(31002)
+            os.setuid(31002)
+        subprocess.run([sys.executable, '-B', '-c', probe, str(monitor_dir)], check=True, preexec_fn=unprivileged)
+
         one, uid1 = fixtures[0]
         two, uid2 = fixtures[1]
         content = base64.b64encode(b'volume test').decode()
@@ -84,9 +109,14 @@ with tempfile.TemporaryDirectory(prefix='hera-volume-test-') as temp:
         assert entry['mode'] == 0o644 and isinstance(entry['modified'], int)
         assert 'error' not in op(one, uid1, 'mkdir', path='folder')
         assert 'version' in op(one, uid1, 'write', path='folder/nested.txt', content=content)
+        assert 'version' in op(one, uid1, 'write', path='folder/Café.txt', content=content)
         assert 'error' not in op(one, uid1, 'file_copy', path='folder', target='folder-copy')
         assert 'error' not in op(one, uid1, 'file_move', path='folder-copy', target='folder-moved')
         assert op(one, uid1, 'read', path='folder-moved/nested.txt')['content'] == content
+        found = op(one, uid1, 'file_search', path='', query='nested', hidden=True)
+        assert {row['path'] for row in found['entries']} == {'folder/nested.txt', 'folder-moved/nested.txt'}
+        assert len(op(one, uid1, 'file_search', path='', query='CAFÉ', hidden=True)['entries']) == 2
+        assert not op(two, uid2, 'file_search', path='', query='nested', hidden=True)['entries']
         (sites / one / 'link').symlink_to('/etc/passwd')
         assert 'error' in op(one, uid1, 'read', path='link')
         os.link(sites / one / 'source.txt', sites / one / 'hardlink')

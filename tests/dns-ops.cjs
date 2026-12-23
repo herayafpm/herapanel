@@ -26,7 +26,7 @@ const TOKEN = "tok_" + "x".repeat(30);
       assert.equal(r.status, 204);
       return r.headers.get("set-cookie").split(";")[0];
     };
-    const admin = await login("admin"), reseller = await login("studio"), customer = await login("aksara");
+    const admin = await login("admin"), reseller = await login("studio"), customer = await login("aksara"), other = await login("bumi");
     const post = (route, body, cookie = admin) => fetch(origin + route, { method: "POST", headers: { "content-type": "application/json", "x-hera": "1", cookie }, body: JSON.stringify(body) });
     assert.equal((await post("/api/manage", { action: "Deploy", id: 1, cpu: 100, ram: 512, disk: 1, tasks: 64 })).status, 200);
     py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute(\"UPDATE deployments SET state='ready'\");c.commit()");
@@ -41,7 +41,23 @@ const TOKEN = "tok_" + "x".repeat(30);
     assert.equal((await queue("dns_setup", "not an object")).status, 400);
     assert.equal((await queue("dns_setup", setup, admin, 3)).status, 403, "a site that is not deployed");
 
-    for (const kind of ["list", "read", "write", "mkdir", "upload_start", "upload_chunk", "upload_finish", "upload_cancel", "disk_usage", "file_copy", "file_move", "file_chmod", "file_zip", "file_unzip", "file_trash", "trash_list", "trash_restore", "trash_delete"]) {
+    assert.equal((await queue("database_inspect", { database: "hp_panel_4" }, customer)).status, 400, "inspection accepts no chosen schema");
+    assert.equal((await queue("database_inspect", {}, reseller)).status, 403, "reseller cannot inspect another owner's site");
+    assert.equal((await queue("database_inspect", {}, other)).status, 403, "other customer cannot inspect this site");
+    const ownInspection = await queue("database_inspect", {}, customer);
+    assert.equal(ownInspection.status, 200, "owner can inspect their own site");
+    const ownJob = (await ownInspection.json()).job;
+    assert.equal((await post("/api/ops", { site: 1, kind: "database_inspect", job: ownJob }, customer)).status, 200);
+    assert.equal((await post("/api/ops", { site: 1, kind: "database_inspect", job: ownJob }, other)).status, 403);
+    assert.equal((await post("/api/ops", { site: 1, kind: "list", job: ownJob }, customer)).status, 403);
+    py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute(\"UPDATE operations SET kind='list' WHERE id=?\",(sys.argv[2],));c.commit()", String(ownJob));
+    assert.equal((await post("/api/ops", { site: 1, kind: "database_inspect", job: ownJob }, customer)).status, 403, "cannot disguise another job kind");
+    py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute(\"UPDATE operations SET state='done',result='{}',payload='{}' WHERE id=?\",(sys.argv[2],));c.commit()", String(ownJob));
+    py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute('INSERT INTO paused(site) VALUES(1)');c.commit()");
+    assert.equal((await queue("database_inspect", {}, customer)).status, 403, "paused site cannot be inspected");
+    py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute('DELETE FROM paused WHERE site=1');c.commit()");
+
+    for (const kind of ["list", "read", "write", "mkdir", "upload_start", "upload_chunk", "upload_finish", "upload_cancel", "file_search", "disk_usage", "file_copy", "file_move", "file_chmod", "file_zip", "file_unzip", "file_trash", "trash_list", "trash_restore", "trash_delete"]) {
       const payload = { path: "www/source.txt", target: "www/target.txt" };
       assert.equal((await queue(kind, payload, reseller)).status, 403, kind + " for reseller");
       assert.equal((await queue(kind, payload, customer)).status, 403, kind + " for customer");

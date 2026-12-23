@@ -55,6 +55,10 @@ Percobaan perubahan dibatasi per akun. Sandi panel berbeda dari sandi mailbox, d
    Untuk membuat folder, pilih **Folder baru**, masukkan satu nama folder, lalu pilih **Buat folder**.
 
    ![Halaman membuat folder dengan data contoh](screenshots/folder-baru.png)
+
+   Pilih **Cari di subfolder** untuk mencari nama dari lokasi saat ini, lalu buka folder hasil atau folder induk berkas. Pencarian tidak membaca isi berkas, tidak mengikuti tautan, dan melewati nama terlindungi serta perangkat lain. Hasil dibatasi 200 item, 10.000 entri, 16 tingkat atau lima detik; tanda hasil tidak lengkap berarti sebagian item dilewati atau batas tercapai.
+
+   ![Pencarian subfolder dengan data contoh](screenshots/cari-subfolder.png)
 3. Editor membatasi teks hingga 256 KiB; browser akan diminta memperingatkan sebelum halaman ditutup atau dimuat ulang saat ada draf atau unggahan aktif. Unggahan memakai potongan dan dibatasi ruang serta kuota. Gunakan **Jeda unggahan** untuk berhenti setelah potongan aktif selesai, atau **Batalkan unggahan** untuk menghapus data sementara. Untuk melanjutkan, pilih ulang berkas asli yang sama. Panel mencocokkan nama, ukuran dan waktu modifikasi, tetapi tidak memverifikasi keseluruhan isi; jangan melanjutkan dengan berkas yang berbeda meskipun metadatanya sama. Jika koneksi terputus saat penyelesaian, muat ulang daftar, hapus pencarian atau filter, dan periksa apakah berkas sudah ada sebelum mencoba lagi.
 
    ![Unggahan dengan tombol jeda dan batal](screenshots/unggahan.png)
@@ -128,6 +132,12 @@ Jangan membagikan token dalam chat atau memasukkannya ke repositori. Integrasi C
 
 ## Database khusus
 
+Menu **Database situs** menampilkan nama database bawaan untuk situs yang dapat dilihat akun Anda. Gunakan pencarian untuk menemukan domain, pemilik, atau nama database. Pemilik situs dan admin dapat memilih **Periksa database** untuk memeriksa keberadaan, jumlah tabel/view, dan perkiraan ukuran dari MariaDB pada saat itu. Pilih **Lihat tabel** untuk melihat dan menyaring metadata hingga 100 tabel/view; penyaringan hanya mencakup hasil yang sudah dimuat. Angka ukuran adalah perkiraan mesin database, bukan kuota. Pemeriksaan memerlukan panel dan agen yang diperbarui. Pembuatan database dan pengguna tambahan belum tersedia.
+
+![Daftar tabel database dengan data contoh](screenshots/database-tabel.png)
+
+![Inventaris database situs dengan data contoh](screenshots/database-situs.png)
+
 Admin dapat membuka **Akun hosting → Database**, meninjau alokasi RAM, lalu meminta pemindahan ke instance MariaDB khusus atau kembali ke shared sesuai pilihan yang tersedia. Halaman peninjauan menunjukkan akun, tujuan, RAM dan dampak sebelum permintaan dikirim; pembatalan pada halaman ini tidak memulai pemindahan. Pemindahan menghentikan situs akun sementara dan memeriksa hasil impor. Penghapusan salinan lama juga memiliki halaman peninjauan tersendiri. Baca [database khusus](../deploy/DEDICATED-DB.md) sebelum menjalankannya; pengujian lab penuh masih diperlukan.
 
 ![Peninjauan pemindahan database dengan data contoh](screenshots/database-tinjau.png)
@@ -135,6 +145,8 @@ Admin dapat membuka **Akun hosting → Database**, meninjau alokasi RAM, lalu me
 ## Monitoring
 
 Buka **Monitoring** untuk melihat kesehatan dan riwayat server atau situs sesuai hak akun. Status bergantung pada data layanan pengumpul; data yang kedaluwarsa bukan bukti situs sehat. Lihat [monitoring](../deploy/MONITORING.md) untuk metrik, peringatan dan keterbatasannya.
+
+Kolom volume dan inode menunjukkan penggunaan filesystem situs yang terpasang. Kapasitas filesystem dapat berbeda dari ukuran volume yang dialokasikan; bila volume tidak terbaca, nilainya tidak diperbarui dan akhirnya ditandai kedaluwarsa.
 
 ## Module Manager
 

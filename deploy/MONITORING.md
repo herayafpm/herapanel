@@ -8,9 +8,12 @@ Tahap pertama dari [Hybrid Monitoring](../RANCANGAN.md#hybrid-monitoring-dengan-
 | --- | --- | --- |
 | Server | CPU, RAM tersedia, tekanan memori (PSI), swap, disk, inode, trafik jaringan | 10 detik |
 | Situs | CPU (persen satu inti, sama dengan satuan batas paket), memori, jumlah proses dari cgroup v2 | 10 detik |
+| Situs | Penggunaan volume ext4, kapasitas filesystem, dan inode terpakai | 10 detik |
 | Situs | Permintaan `GET /` lewat Nginx lokal `127.0.0.1:18788` dengan Host situs, status dan waktu respons | 60 detik, maksimal 4 serentak, batas waktu 3 detik |
 
 Laju dihitung dari selisih penghitung dan waktu nyata. Pembacaan pertama dan penghitung yang turun (restart, cgroup baru) tidak menghasilkan nilai. Sumber yang tidak terbaca berarti data tidak ada, bukan nol. Situs yang dijeda, ditangguhkan, atau belum `ready` tidak diperiksa dan tidak memicu peringatan.
+
+Kapasitas adalah kapasitas filesystem yang terpasang, bukan alokasi paket atau ukuran berkas image. Jika volume tidak terpasang, metrik tidak diperbarui dan nilai lama akan ditandai kedaluwarsa. Penggunaan volume belum menghasilkan peringatan otomatis.
 
 ## Riwayat dan anggaran
 

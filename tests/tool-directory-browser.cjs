@@ -7,12 +7,12 @@ const assert = require("node:assert/strict");
 
 const root = path.resolve(__dirname, "..", "ui");
 const sites = [
-  { id: 1, domain: "one.example", owner: "customer", app: "PHP", mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
-  { id: 2, domain: "two.example", owner: "customer", app: "WordPress", mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
+  { id: 1, domain: "one.example", owner: "customer", ownerId: 2, app: "PHP", mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
+  { id: 2, domain: "two.example", owner: "other", ownerId: 3, app: "WordPress", mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
 ];
 const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, sites, accounts: [{ id: 2, name: "customer", role: "customer", used: 2, slots: 5, disk: 10, package: "Basic" }], plans: [] };
-const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, sites,
-  accounts: [{ id: 2, name: "customer", package: "Basic", used: 2, slots: 5, disk: 10 }], plans: [] };
+const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, sites: [sites[0]],
+  accounts: [{ id: 2, name: "customer", package: "Basic", used: 1, slots: 5, disk: 10 }], plans: [] };
 
 (async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -31,6 +31,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const databaseRequests = [];
   let dbView = { mode: "Shared", wanted: "Shared", state: "idle", budget: { budget: 1024, reserved: 0 } };
   let holdDb = false, releaseDb, markDb;
+  let inspectFails = false;
   const dbHeld = new Promise((resolve) => { markDb = resolve; });
   let holdMe = false, releaseMe;
   let markHeld;
@@ -76,7 +77,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       }
       if (pathname === "/api/mail") return route.fulfill({ json: { backups: [], domains: [], mailboxes: [], aliases: [], schedules: [], offsite: [] } });
       if (pathname === "/api/modules") return route.fulfill({ json: { modules: [], collector: { state: "missing", updated: 0 }, plan: null } });
-      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 0, collector: { state: "missing", last: null }, server: null, sites: [], totals: null, alerts: [] } });
+      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [] } });
       if (pathname === "/api/staging") return route.fulfill({ json: { role: "production", staging: null } });
       if (pathname === "/api/ops") {
         const body = route.request().postDataJSON();
@@ -91,6 +92,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           entries: usagePath ? [{ name: "index.php", bytes: 4096, folder: false }] : [{ name: "www", bytes: 8192, folder: true }, { name: "contoh.txt", bytes: 4096, folder: false }],
           bytes: usagePath ? 4096 : 12288, scanned: 3, skipped: 1, truncated: false,
         } } });
+        if (body.kind === "file_search") return route.fulfill({ json: { state: "done", result: {
+          entries: [{ path: "www/assets", folder: true }, { path: "www/docs/report.txt", folder: false }],
+          scanned: 8, skipped: 1, truncated: false,
+        } } });
+        if (body.kind === "database_inspect") return route.fulfill({ json: inspectFails
+          ? { state: "error", result: { error: "Database tidak dapat diperiksa. Periksa layanan MariaDB." } }
+          : { state: "done", result: { present: true, tables: 3, bytes: 2097152, items: [{ name: "wp_posts", kind: "table", bytes: 1048576 }, { name: "active_users", kind: "view", bytes: 0 }], truncated: true } } });
         if (body.kind.startsWith("upload_")) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
           if (body.kind === "upload_chunk" && holdChunk) await new Promise((resolve) => { holdChunk = false; releaseChunk = resolve; markChunk(); });
@@ -150,6 +158,53 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       }
     };
     await capture("dashboard", true);
+    await page.getByRole("button", { name: "Database situs" }).click();
+    await page.getByRole("heading", { name: "Database situs" }).waitFor();
+    await page.getByText("hp_panel_1", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Periksa database one.example" }).click();
+    await page.getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "database_inspect").at(-1).payload, {});
+    await page.getByRole("button", { name: "Lihat tabel one.example" }).click();
+    await page.getByRole("heading", { name: "Tabel dan view" }).waitFor();
+    await page.getByText("wp_posts", { exact: true }).waitFor();
+    await page.getByText("Daftar mungkin tidak lengkap karena batas 100 objek atau perubahan saat pemeriksaan.").waitFor();
+    await page.getByLabel("Cari tabel atau view").fill("wp_");
+    assert.equal(await page.getByText("active_users", { exact: true }).count(), 0);
+    await page.getByLabel("Cari tabel atau view").fill("not-found");
+    await page.getByText("Tidak ada hasil.").waitFor();
+    await page.getByLabel("Cari tabel atau view").fill("");
+    await capture("database-tabel");
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await capture("database-tabel-dark");
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "database tables overflow on mobile");
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByRole("button", { name: "Kembali ke database" }).click();
+    inspectFails = true;
+    await page.getByRole("button", { name: "Periksa database one.example" }).click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(await page.getByRole("alert").textContent(), "Database tidak dapat diperiksa. Periksa layanan MariaDB.");
+    assert.equal(await page.locator(".database-item").filter({ hasText: "one.example" }).getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").count(), 0, "failed recheck must not show stale results");
+    inspectFails = false;
+    await page.getByRole("button", { name: "Periksa database one.example" }).click();
+    await page.getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").waitFor();
+    await page.getByRole("button", { name: "Lihat tabel one.example" }).click();
+    await page.getByText("wp_posts", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Kembali ke database" }).click();
+    await page.getByRole("button", { name: "Periksa database two.example" }).click();
+    await page.locator(".database-item").filter({ hasText: "two.example" }).getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").waitFor();
+    await capture("database-situs");
+    await page.getByLabel("Cari database atau situs").fill("two.example");
+    assert.equal(await page.getByText("hp_panel_1", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("hp_panel_2", { exact: true }).count(), 1);
+    await page.getByLabel("Cari database atau situs").fill("missing");
+    await page.getByText("Tidak ada hasil.").waitFor();
+    await page.getByLabel("Cari database atau situs").fill("one.example");
+    await page.getByRole("button", { name: "Backup situs" }).click();
+    await page.getByRole("heading", { name: "Backup", exact: true }).waitFor();
+    await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar" }).click();
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     await page.getByRole("button", { name: "Git", exact: true }).click();
     assert.equal(await page.getByRole("region", { name: "Pilih situs" }).getByText("one.example").count(), 1);
     await capture("pilih-situs");
@@ -199,6 +254,29 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "▸ www" }).waitFor();
     await page.getByLabel("Jenis berkas").selectOption("all");
     await page.getByLabel("Urutkan berkas").selectOption("name-asc");
+    await page.getByRole("button", { name: "Cari di subfolder" }).click();
+    const checkbox = await page.getByLabel("Sertakan nama tersembunyi").boundingBox();
+    const checkboxLabel = await page.locator(".search-hidden span").boundingBox();
+    assert.ok(Math.abs(checkbox.x - checkboxLabel.x) < 20, "hidden-name checkbox is detached from its label");
+    await page.getByLabel("Nama yang dicari").fill("report");
+    await page.getByRole("button", { name: "Cari", exact: true }).click();
+    await page.getByText("www/docs/report.txt").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "file_search").at(-1).payload, { path: "", query: "report", hidden: false });
+    await capture("cari-subfolder");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "search results overflow on mobile");
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByLabel("Nama yang dicari").fill("other");
+    assert.equal(await page.getByText("www/docs/report.txt").count(), 0, "editing the query clears stale results");
+    await page.getByLabel("Nama yang dicari").fill("report");
+    await page.getByLabel("Sertakan nama tersembunyi").check();
+    await page.getByRole("button", { name: "Cari", exact: true }).click();
+    await page.getByText("www/docs/report.txt").waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "file_search").at(-1).payload.hidden, true);
+    await page.getByRole("button", { name: "Buka folder induk" }).click();
+    await page.getByRole("navigation", { name: "Lokasi folder" }).waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "list").at(-1).payload.path, "www/docs");
+    await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "Direktori utama" }).click();
     await page.getByRole("button", { name: "Folder baru" }).click();
     await page.getByRole("heading", { name: "Folder baru" }).waitFor();
     await page.getByLabel("Nama folder").fill("bad/name");
@@ -482,6 +560,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       await page.locator("aside").getByRole("button", { name }).click();
       const panel = page.getByRole("region", { name });
       await panel.waitFor();
+      if (name === "Monitoring") {
+        const row = panel.getByRole("row").filter({ hasText: "one.example" });
+        await row.getByText("75.0 % (3.0 / 4.0 MiB)").waitFor();
+        await row.getByText(/Kedaluwarsa \(terakhir 25.0 %/).waitFor();
+      }
       assert.equal(await page.locator("dialog[open]").count(), 0);
       await panel.getByRole("button", { name: name === "Monitoring" ? "Kembali" : "Tutup", exact: true }).click();
     }
@@ -522,6 +605,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Tambah situs", exact: true }).count(), 1);
+    await page.getByRole("button", { name: "Database situs" }).click();
+    await page.getByText("hp_panel_1", { exact: true }).waitFor();
+    assert.equal(await page.getByText("hp_panel_2", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Backup situs" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Periksa database one.example" }).count(), 1);
+    await page.getByRole("button", { name: "Periksa database one.example" }).click();
+    await page.getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "database inventory overflows on mobile");
+    await page.getByRole("button", { name: "Lihat tabel one.example" }).click();
+    await page.getByText("wp_posts", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Kembali ke database" }).click();
+    await page.getByRole("button", { name: "Kembali ke daftar" }).click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile page overflows horizontally");
     session = { ...admin, linux: false, mail: false };
     await page.reload();

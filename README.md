@@ -33,7 +33,7 @@ Perubahan dokumentasi, perbaikan bug dan pengujian diterima. Mulai dari [CONTRIB
 | Fitur | Panduan |
 | --- | --- |
 | Situs, file, Git, backup, volume dan DNS | [Panduan pengguna](docs/PANDUAN.md) · [Operasi situs](deploy/OPERASI.md) |
-| Akun, paket dan database khusus | [Akun dan paket](docs/PANDUAN.md#akun-dan-paket) · [Database khusus](deploy/DEDICATED-DB.md) |
+| Akun, paket dan database situs | [Akun dan paket](docs/PANDUAN.md#akun-dan-paket) · [Database situs](docs/PANDUAN.md#database-khusus) · [Database khusus](deploy/DEDICATED-DB.md) |
 | GitHub dan staging | [GitHub App](deploy/GITHUB-APP.md) · [Webhook](deploy/WEBHOOK.md) · [Staging](deploy/STAGING.md) |
 | DNS dan HTTPS | [Cloudflare](deploy/CLOUDFLARE.md) · [HTTPS panel](deploy/HTTPS.md) |
 | Layanan server | [Monitoring](deploy/MONITORING.md) · [Module Manager](deploy/MODULES.md) · [Email](deploy/EMAIL-INTERNAL.md) |

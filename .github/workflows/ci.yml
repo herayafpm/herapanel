@@ -56,7 +56,10 @@ jobs:
           python3 -B tests/sitefiles-usage.py
           python3 -B tests/sitefiles-upload.py
           python3 -B tests/sitefiles-list.py
+          python3 -B tests/sitefiles-search.py
           python3 -B tests/siteops-snapshots.py
+          python3 -B tests/siteops-database-inspect.py
+          python3 -B tests/agent-database-inspect.py
           python3 -B tests/agent-staging.py
           python3 -B tests/agent-dedicated.py
           python3 -B tests/agent-cloudflare.py

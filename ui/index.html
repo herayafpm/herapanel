@@ -807,6 +807,16 @@
 .workspace-brand .logo{padding:0}
 .workspace-card{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 8px 28px #1225440a}
 .editor-page{max-width:720px;margin:auto}
+.database-inventory{max-width:1000px;margin:auto}.database-heading{align-items:flex-start;gap:16px;flex-wrap:wrap}.database-heading h1{margin:0;font-size:24px}.database-heading p{margin-top:5px;color:var(--muted)}
+.database-note{margin:22px 0 16px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--muted)}
+.database-error{margin:12px 0;color:#b8293d}:root.dark .database-error{color:#ff9fa9}.database-inspection{margin-top:12px!important}
+.database-inventory [role=status]{margin:10px 0 14px;color:var(--muted)}
+.database-search{display:grid;gap:6px;max-width:440px;font-weight:600}.database-search input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+.database-list{margin-top:18px}.database-item{display:flex;justify-content:space-between;gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}.database-item-main{min-width:0;overflow-wrap:anywhere}.database-item h2{font-size:16px;margin:0 0 8px}.database-item p{margin:4px 0}.database-item p span,.database-item-status small{display:block;color:var(--muted);font-size:12px}.database-item code{overflow-wrap:anywhere}
+.database-item-status{display:flex;min-width:130px;align-items:flex-start;flex-direction:column;gap:6px}.database-item-status button{padding:8px 10px;border:1px solid var(--line);border-radius:8px}.database-empty{margin:24px 0;color:var(--muted)}
+.database-object{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}.database-object>div{min-width:0;overflow-wrap:anywhere}.database-object small{display:block;color:var(--muted);margin-top:3px}.database-object span{color:var(--muted);white-space:nowrap}
+@media(max-width:600px){.database-item{flex-direction:column;gap:12px}.database-item-status{min-width:0}}
+@media(max-width:600px){.database-object{align-items:flex-start;flex-direction:column;gap:5px}}
 .site-picker{max-width:720px;margin:auto}
 .site-picker-list{max-height:none}
 .ops{width:100%;overflow-wrap:anywhere}
@@ -843,6 +853,10 @@
 .ops .file-transfer h3{margin:0 0 8px}.ops .file-transfer p{margin:8px 0;color:var(--muted)}
 .ops .file-transfer label{display:grid;gap:6px;margin:12px 0}.ops .file-transfer .row{gap:8px;flex-wrap:wrap}
 .ops .file-transfer select{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+.ops .file-transfer .search-hidden{display:block}.ops .file-transfer .search-hidden span{display:flex;align-items:center;gap:8px}.ops .file-transfer .search-hidden input{width:auto;margin:0}
+.ops .search-results{margin-top:24px}.ops .search-results h3{margin:0 0 8px}.ops .search-results p{margin:8px 0;color:var(--muted)}
+.ops .search-result{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.ops .search-result>div{min-width:0;overflow-wrap:anywhere}.ops .search-result small{display:block;color:var(--muted);margin-top:3px}
+@media(max-width:600px){.ops .search-result{align-items:flex-start;flex-direction:column}}
 .ops .upload-progress{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
 .ops .upload-progress p{margin:0 0 8px;overflow-wrap:anywhere}.ops .upload-progress .row{gap:8px;flex-wrap:wrap;margin-top:10px}
 .fileline button{border:none;overflow-wrap:anywhere}

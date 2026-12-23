@@ -9,6 +9,8 @@ const names: Record<string, [string, string]> = {
   swap_used_pct: ["Swap terpakai", "%"], disk_used_pct: ["Disk terpakai", "%"], inode_used_pct: ["Inode terpakai", "%"],
   net_rx_kbps: ["Jaringan masuk", "kbps"], net_tx_kbps: ["Jaringan keluar", "kbps"],
   mem_mib: ["Memori", "MiB"], pids: ["Proses", ""], http_up: ["HTTP lokal", ""], http_ms: ["Waktu respons", "ms"],
+  volume_used_pct: ["Volume terpakai", "%"], volume_inode_pct: ["Inode volume terpakai", "%"],
+  volume_used_mib: ["Volume terpakai", "MiB"], volume_total_mib: ["Kapasitas filesystem", "MiB"],
 };
 const clock = (ts: number) => stamp(ts * 1000);
 const number = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1));
@@ -106,8 +108,8 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
             <p>{t("Total situs: CPU")} {number(data.totals.cpu_pct)}{t("% dari satu inti, memori")} {number(data.totals.mem_mib)} {t("MiB.")}</p>
           )}
           {data.sites.length === 0 ? <p>{t("Belum ada situs yang diukur.")}</p> : (
-            <table>
-              <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("HTTP")}</th><th></th></tr></thead>
+            <div style={{ overflowX: "auto" }}><table>
+              <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("Volume terpakai")}</th><th>{t("Inode volume terpakai")}</th><th>{t("HTTP")}</th><th></th></tr></thead>
               <tbody>{data.sites.map((site) => (
                 <tr key={site.id}>
                   <td>{site.domain}</td>
@@ -115,11 +117,13 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
                   <td>{show("cpu_pct", site.metrics.cpu_pct)} ({site.cpu}%)</td>
                   <td>{show("mem_mib", site.metrics.mem_mib)} ({site.ram} {t("MiB)")}</td>
                   <td>{show("pids", site.metrics.pids)} ({site.tasks})</td>
+                  <td>{show("volume_used_pct", site.metrics.volume_used_pct)}{site.metrics.volume_used_mib && site.metrics.volume_total_mib && !site.metrics.volume_used_mib.stale && !site.metrics.volume_total_mib.stale ? t(" ({used} / {total} MiB)", { used: number(site.metrics.volume_used_mib.v), total: number(site.metrics.volume_total_mib.v) }) : ""}</td>
+                  <td>{show("volume_inode_pct", site.metrics.volume_inode_pct)}</td>
                   <td>{show("http_up", site.metrics.http_up)}{site.metrics.http_ms && !site.metrics.http_ms.stale ? `, ${number(site.metrics.http_ms.v)} ms` : ""}</td>
                   <td><button aria-pressed={scope === `site:${site.id}`} onClick={() => pick(scope === `site:${site.id}` ? undefined : `site:${site.id}`)}>{t("Grafik")}</button></td>
                 </tr>
               ))}</tbody>
-            </table>
+            </table></div>
           )}
           {scope && data.series && (
             <section>

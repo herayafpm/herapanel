@@ -68,6 +68,47 @@ def external(name,snap):
     return {'message':'Snapshot disalin ke repositori kedua.'}
 
 
+def inspect_database(site):
+    """Read status for the provisioned site's own schema; never accept a schema from the request."""
+    name = site['linux_user']
+    require(re.fullmatch(r'hp_panel_[1-9][0-9]{0,11}', name) and site['database'] == name,
+            'Identitas database tidak valid.')
+    query = f"""SELECT EXISTS(SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{name}'),
+      (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}'),
+      (SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH),0) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}');
+      SELECT HEX(TABLE_NAME), CASE TABLE_TYPE WHEN 'BASE TABLE' THEN 'table' WHEN 'VIEW' THEN 'view' ELSE 'other' END,
+      COALESCE(DATA_LENGTH,0) + COALESCE(INDEX_LENGTH,0) FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA='{name}' ORDER BY TABLE_NAME LIMIT 101;"""
+    try:
+        result = subprocess.run(['mariadb', '--no-defaults', '--socket=' + site.get('dbsock', endpoint),
+                                 '-uroot', '--batch', '--skip-column-names'], input=query.encode(),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=10)
+        require(len(result.stdout) <= 131072, 'Respons database tidak valid.')
+        lines = result.stdout.decode('ascii').splitlines()
+        require(lines, 'Respons database tidak valid.')
+        parts = lines[0].split('\t')
+        require(len(parts) == 3 and all(re.fullmatch(r'[0-9]{1,20}', value) for value in parts),
+                'Respons database tidak valid.')
+        present, tables, size = map(int, parts)
+        require(present in (0, 1) and tables <= 2**53 - 1 and size <= 2**53 - 1 and len(lines) <= 102,
+                'Respons database tidak valid.')
+        require(present == 1 or (tables == 0 and size == 0 and len(lines) == 1), 'Respons database tidak valid.')
+        items = []
+        for line in lines[1:101]:
+            values = line.split('\t')
+            require(len(values) == 3 and re.fullmatch(r'(?:[0-9A-F]{2}){1,256}', values[0]) and
+                    values[1] in ('table', 'view', 'other') and re.fullmatch(r'[0-9]{1,20}', values[2]),
+                    'Respons database tidak valid.')
+            table_name = bytes.fromhex(values[0]).decode('utf-8')
+            table_size = int(values[2])
+            require(table_size <= 2**53 - 1, 'Respons database tidak valid.')
+            items.append(dict(name=table_name, kind=values[1], bytes=table_size))
+        return dict(present=bool(present), tables=tables, bytes=size, items=items,
+                    truncated=len(lines) > 101 or tables > len(items))
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise ValueError('Database tidak dapat diperiksa. Periksa layanan MariaDB.') from None
+
+
 def backup(site, *, copy_external=True, timeout=300):
     name=site['linux_user']
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
@@ -235,8 +276,9 @@ def perform(db,job,query,descriptor,reload,restore_full):
     def auth():
         row=db.execute(query+""" WHERE d.site=? AND d.generation=? AND d.state='ready'
          AND EXISTS(SELECT 1 FROM actors a JOIN sessions se ON a.id=se.user_id
-         WHERE a.id=? AND a.role='admin' AND se.digest=? AND se.expires>unixepoch())""",
-         (job['site'],job['generation'],job['actor'],job['session'])).fetchone()
+         WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
+         AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
+         (job['site'],job['generation'],job['actor'],job['session'],job['kind']=='database_inspect')).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -253,7 +295,10 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor))
-    if kind in ('list','read','write','mkdir','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
+    if kind=='database_inspect':
+        require(data == {}, 'Parameter pemeriksaan database tidak valid.')
+        return inspect_database(site)
+    if kind in ('list','read','write','mkdir','file_search','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':
         hours=data.get('hours')

@@ -25,6 +25,7 @@ type Entry = { name: string; size: number; folder: boolean; mode?: number; modif
 const validModified = (value?: number): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8640000000000000;
 type TrashEntry = { id: string; path: string; size: number; deleted: number; folder?: boolean; empty?: boolean };
 type DiskUsage = { entries: { name: string; bytes: number; folder: boolean }[]; bytes: number; scanned: number; skipped: number; truncated: boolean };
+type FileSearch = { entries: { path: string; folder: boolean }[]; scanned: number; skipped: number; truncated: boolean };
 type UploadProgress = { name: string; offset: number; size: number; phase: "uploading" | "stopping" | "finishing" };
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 function transferLabel(kind: TransferKind, folder?: boolean) {
@@ -93,6 +94,10 @@ export function Operations({
     [trash, showTrash] = useState<TrashEntry[] | null>(null),
     [trashReview, setTrashReview] = useState<{ kind: "folder"; name: string } | { kind: "permanent"; entry: TrashEntry } | null>(null),
     [usage, showUsage] = useState<DiskUsage | null>(null),
+    [searchingFiles, setSearchingFiles] = useState(false),
+    [searchQuery, setSearchQuery] = useState(""),
+    [searchHidden, setSearchHidden] = useState(true),
+    [searchResult, setSearchResult] = useState<FileSearch | null>(null),
     [free, available] = useState(0),
     [search, filter] = useState(""),
     [fileKind, setFileKind] = useState<"all" | "folder" | "file">("all"),
@@ -116,8 +121,8 @@ export function Operations({
   const uploadStop = useRef<"pause" | "cancel" | null>(null);
   const uploadPhase = useRef<"idle" | "uploading" | "finishing">("idle");
   useEffect(() => {
-    if (transfer || permission || creatingFolder || trashReview) { notify(""); fail(""); }
-  }, [transfer, permission, creatingFolder, trashReview]);
+    if (transfer || permission || creatingFolder || trashReview || searchingFiles) { notify(""); fail(""); }
+  }, [transfer, permission, creatingFolder, trashReview, searchingFiles]);
   useEffect(() => {
     if (!dirty && !uploadProgress) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -187,6 +192,8 @@ export function Operations({
     setPermission(null);
     showTrash(null);
     setTrashReview(null);
+    setSearchingFiles(false);
+    setSearchResult(null);
     showUsage(null);
   }
   async function listTrash() {
@@ -276,6 +283,8 @@ export function Operations({
     setPermission(null);
     showTrash(null);
     setTrashReview(null);
+    setSearchingFiles(false);
+    setSearchResult(null);
     showUsage(null);
   }
   function exit() {
@@ -448,6 +457,33 @@ export function Operations({
                 <div className="row"><button type="button" onClick={() => { setTrashReview(null); fail(""); }}>{t("Batal")}</button>
                   <button type="submit" className="danger">{trashReview.kind === "folder" ? t("Pindahkan ke tempat sampah") : t("Hapus permanen")}</button></div>
               </form>
+            ) : searchingFiles ? (
+              <section className="file-search" aria-label={t("Cari di subfolder")}>
+                <form className="file-transfer" onSubmit={(event) => {
+                  event.preventDefault();
+                  const query = searchQuery.trim();
+                  if (!query || /[\\/]/.test(query)) return;
+                  action(async () => setSearchResult(await run("file_search", { path, query, hidden: searchHidden })));
+                }}>
+                  <h3>{t("Cari di subfolder")}</h3>
+                  <p>{t("Cari nama berkas dan folder mulai dari:")} /{path}</p>
+                  <p>{t("Pencarian melewati nama terlindungi, tautan dan perangkat lain. Hasil dibatasi hingga 200 item, 10.000 entri, 16 tingkat atau 5 detik.")}</p>
+                  <label>{t("Nama yang dicari")}<input autoFocus value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setSearchResult(null); }} maxLength={180} required /></label>
+                  <label className="search-hidden"><span><input type="checkbox" checked={searchHidden} onChange={(event) => { setSearchHidden(event.target.checked); setSearchResult(null); }} /> {t("Sertakan nama tersembunyi")}</span></label>
+                  <div className="row"><button type="button" onClick={() => { setSearchingFiles(false); setSearchResult(null); fail(""); }}>{t("Kembali ke berkas")}</button>
+                    <button type="submit" className="primary" disabled={!searchQuery.trim() || /[\\/]/.test(searchQuery)}>{t("Cari")}</button></div>
+                </form>
+                {searchResult && <div className="search-results">
+                  <h3>{t("Hasil pencarian")}</h3>
+                  <p>{t("Diperiksa:")} {searchResult.scanned} · {t("Dilewati:")} {searchResult.skipped}</p>
+                  {(searchResult.truncated || searchResult.skipped > 0) && <p role="status">{t("Hasil tidak lengkap karena batas pemeriksaan atau item yang dilewati.")}</p>}
+                  {!searchResult.entries.length && <p>{t("Tidak ada hasil.")}</p>}
+                  {searchResult.entries.map((item) => <div className="search-result" key={item.path}>
+                    <div><b>{item.path}</b><small>{item.folder ? t("Folder") : t("Berkas")}</small></div>
+                    <button onClick={() => { if (item.path.split("/").some((part) => part.startsWith("."))) setShowHidden(true); action(() => list(item.folder ? item.path : item.path.split("/").slice(0, -1).join("/"))); }}>{item.folder ? t("Buka folder") : t("Buka folder induk")}</button>
+                  </div>)}
+                </div>}
+              </section>
             ) : trash !== null ? (
               <section className="trash-list" aria-label={t("Tempat sampah")}>
                 <div className="ophead"><h3>{t("Tempat sampah")}</h3><button onClick={() => action(() => list())}>{t("Kembali ke berkas")}</button></div>
@@ -571,6 +607,7 @@ export function Operations({
                     <option value="modified-asc">{t("Diubah terlama")}</option>
                   </select></label>
                   <button onClick={() => action(() => list())}>{t("Muat ulang berkas")}</button>
+                  <button onClick={() => { setSearchQuery(""); setSearchResult(null); setSearchHidden(showHidden); setSearchingFiles(true); }}>{t("Cari di subfolder")}</button>
                   <button
                     onClick={() => {
                       reset();
@@ -638,6 +675,7 @@ export function Operations({
                       <button aria-label={t("Arsipkan ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_zip", name: x.name, folder: x.folder}); setDestination(""); }}>{t("Arsipkan")}</button>
                       {!x.folder && x.name.toLowerCase().endsWith(".zip") && <button aria-label={t("Ekstrak ") + x.name} onClick={() => { setPermission(null); setTransfer({kind: "file_unzip", name: x.name}); setDestination(""); }}>{t("Ekstrak")}</button>}
                       <button aria-label={t("Ubah izin ") + x.name} onClick={() => {
+                        notify(""); fail("");
                         const current = typeof x.mode === "number" ? x.mode.toString(8).padStart(4, "0") : "";
                         const choices = x.folder ? ["0700", "0750", "0755"] : ["0600", "0640", "0644", "0700", "0750", "0755"];
                         setTransfer(null); setPermission({ name: x.name, folder: x.folder, mode: choices.includes(current) ? current : "" });
