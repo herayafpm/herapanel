@@ -148,6 +148,8 @@ Buka **Monitoring** untuk melihat kesehatan dan riwayat server atau situs sesuai
 
 Kolom volume dan inode menunjukkan penggunaan filesystem situs yang terpasang. Kapasitas filesystem dapat berbeda dari ukuran volume yang dialokasikan; bila volume tidak terbaca, nilainya tidak diperbarui dan akhirnya ditandai kedaluwarsa.
 
+Peringatan volume dan inode muncul setelah penggunaan di atas 85% selama 10 menit. Peringatan baru ditutup setelah enam sampel normal; hilangnya data tidak dianggap sebagai pemulihan.
+
 ## Module Manager
 
 Admin membuka **Module Manager**, memilih profil atau modul, lalu meninjau dependensi, konflik dan rencana. Panel menampilkan perintah yang dapat ditinjau dan dijalankan operator di server; memilih profil di dashboard tidak langsung memasang paket. Lihat [panduan modul](../deploy/MODULES.md) dan [OpenLiteSpeed eksperimental](../deploy/OPENLITESPEED.md).

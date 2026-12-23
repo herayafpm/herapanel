@@ -185,4 +185,37 @@ count = len(alerts())
 again = monitor.Monitor(store, host, str(panel), check=check)
 again.alerts.observe(now, 'server', 'disk', True, 'x', 1, 1)
 assert len(alerts()) == count == 1
+
+# Volume and inode alerts are independent and missing data breaks streaks
+# without resolving an alert or reporting a recovery.
+volume_store = monitor.connect(':memory:')
+volume_mon = monitor.Monitor(volume_store, host, str(panel))
+volume_mon.sites, volume_mon.next_check = [{'id': 1}], float('inf')
+volume_state = {'volume_used_pct': 90, 'volume_inode_pct': 90}
+volume_mon.sampler.server = lambda unused: []
+volume_mon.sampler.site = lambda unused, site: [('site:1', key, value) for key, value in volume_state.items()]
+def volume_alerts():
+    return volume_store.execute('SELECT kind FROM alerts WHERE resolved IS NULL ORDER BY kind').fetchall()
+for i in range(59):
+    volume_mon.tick(T0 + i * 10)
+assert not volume_alerts()
+volume_state.pop('volume_used_pct')
+volume_mon.tick(T0 + 590)
+assert volume_alerts() == [('volume_inode',)]
+volume_state['volume_used_pct'] = 90
+for i in range(59):
+    volume_mon.tick(T0 + 600 + i * 10)
+assert volume_alerts() == [('volume_inode',)]
+volume_mon.tick(T0 + 1190)
+assert volume_alerts() == [('volume',), ('volume_inode',)]
+volume_state.clear()
+for i in range(10):
+    volume_mon.tick(T0 + 1200 + i * 10)
+assert len(volume_alerts()) == 2, 'missing readings cannot resolve alerts'
+volume_state.update(volume_used_pct=20, volume_inode_pct=20)
+for i in range(5):
+    volume_mon.tick(T0 + 1300 + i * 10)
+assert len(volume_alerts()) == 2
+volume_mon.tick(T0 + 1350)
+assert not volume_alerts()
 print('monitor OK')

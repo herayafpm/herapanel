@@ -77,7 +77,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       }
       if (pathname === "/api/mail") return route.fulfill({ json: { backups: [], domains: [], mailboxes: [], aliases: [], schedules: [], offsite: [] } });
       if (pathname === "/api/modules") return route.fulfill({ json: { modules: [], collector: { state: "missing", updated: 0 }, plan: null } });
-      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [] } });
+      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [{ scope: "site:1", domain: "one.example", kind: "volume_inode", opened: 1699999000, updated: 1700000000, resolved: null, detail: "Inode volume terpakai 90%." }] } });
       if (pathname === "/api/staging") return route.fulfill({ json: { role: "production", staging: null } });
       if (pathname === "/api/ops") {
         const body = route.request().postDataJSON();
@@ -561,6 +561,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       const panel = page.getByRole("region", { name });
       await panel.waitFor();
       if (name === "Monitoring") {
+        await panel.getByText(/Inode volume situs/).waitFor();
         const row = panel.getByRole("row").filter({ hasText: "one.example" });
         await row.getByText("75.0 % (3.0 / 4.0 MiB)").waitFor();
         await row.getByText(/Kedaluwarsa \(terakhir 25.0 %/).waitFor();

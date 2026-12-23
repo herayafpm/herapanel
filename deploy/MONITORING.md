@@ -13,7 +13,7 @@ Tahap pertama dari [Hybrid Monitoring](../RANCANGAN.md#hybrid-monitoring-dengan-
 
 Laju dihitung dari selisih penghitung dan waktu nyata. Pembacaan pertama dan penghitung yang turun (restart, cgroup baru) tidak menghasilkan nilai. Sumber yang tidak terbaca berarti data tidak ada, bukan nol. Situs yang dijeda, ditangguhkan, atau belum `ready` tidak diperiksa dan tidak memicu peringatan.
 
-Kapasitas adalah kapasitas filesystem yang terpasang, bukan alokasi paket atau ukuran berkas image. Jika volume tidak terpasang, metrik tidak diperbarui dan nilai lama akan ditandai kedaluwarsa. Penggunaan volume belum menghasilkan peringatan otomatis.
+Kapasitas adalah kapasitas filesystem yang terpasang, bukan alokasi paket atau ukuran berkas image. Jika volume tidak terpasang, metrik tidak diperbarui dan nilai lama akan ditandai kedaluwarsa. Tidak tersedianya metrik memutus hitungan berturut-turut, tetapi tidak menutup peringatan yang sudah terbuka.
 
 ## Riwayat dan anggaran
 
@@ -24,6 +24,7 @@ Kapasitas adalah kapasitas filesystem yang terpasang, bukan alokasi paket atau u
 | Kondisi | Dibuka | Ditutup |
 | --- | --- | --- |
 | Disk server di atas 85% | 60 sampel berturut-turut (10 menit) | 6 sampel normal |
+| Volume atau inode situs di atas 85% | 60 sampel berturut-turut (10 menit) | 6 sampel normal |
 | HTTP situs gagal (tanpa respons atau status 5xx) | 3 pemeriksaan berturut-turut | 2 pemeriksaan berhasil |
 
 Kejadian berulang digabung dalam satu peringatan per objek dan jenis. Tahap ini hanya menampilkan peringatan di dashboard. Pengumpul tidak me-restart apa pun.

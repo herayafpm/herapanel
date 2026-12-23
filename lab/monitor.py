@@ -366,6 +366,20 @@ class Monitor:
                 if (scope, metric) == ('server', 'disk_used_pct'):
                     self.alerts.observe(now, 'server', 'disk', value > DISK_LIMIT,
                                         f'Disk terpakai {value:.0f}% (batas {DISK_LIMIT:.0f}%).', DISK_OPEN_AFTER, DISK_CLEAR_AFTER)
+            # Missing measurements break both streaks, but cannot resolve an
+            # existing alert: an unavailable volume is not evidence of recovery.
+            observed = {(scope, metric): value for scope, metric, value in samples}
+            for site in self.sites:
+                scope = f"site:{site['id']}"
+                for metric, kind, label in (('volume_used_pct', 'volume', 'Volume'),
+                                             ('volume_inode_pct', 'volume_inode', 'Inode volume')):
+                    value = observed.get((scope, metric))
+                    if value is None:
+                        self.alerts.streak.pop((scope, kind), None)
+                    else:
+                        self.alerts.observe(now, scope, kind, value > DISK_LIMIT,
+                                            f'{label} terpakai {value:.0f}% (batas {DISK_LIMIT:.0f}%).',
+                                            DISK_OPEN_AFTER, DISK_CLEAR_AFTER)
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('heartbeat',?)", (str(now),))
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('interval',?)", (str(INTERVAL),))
 
