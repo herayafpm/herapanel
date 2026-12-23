@@ -7,6 +7,27 @@ CREATE TRIGGER IF NOT EXISTS retire_site_id AFTER DELETE ON sites BEGIN
  INSERT OR IGNORE INTO retired_site_ids(id) VALUES (OLD.id);
 END;
 CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+-- Optional TOTP second factor (src/mfa.rs). Secrets are only stored in the private database.
+CREATE TABLE IF NOT EXISTS mfa(
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ secret TEXT NOT NULL DEFAULT '',
+ pending TEXT,
+ pending_expires INTEGER NOT NULL DEFAULT 0,
+ last_step INTEGER NOT NULL DEFAULT 0,
+ enabled INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mfa_recovery(
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ digest TEXT NOT NULL,
+ used INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(user_id,digest)
+);
+-- Short-lived pending login challenge between password and TOTP verification.
+CREATE TABLE IF NOT EXISTS mfa_challenges(
+ digest TEXT PRIMARY KEY,
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS plans(
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  manager INTEGER NOT NULL REFERENCES users(id),

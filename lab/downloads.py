@@ -11,6 +11,8 @@ import subprocess
 import sys
 import threading
 
+import dbconnect
+import obs
 from siteops import ROOT, check_volume, require
 
 
@@ -32,7 +34,7 @@ def start(dbpath, query, descriptor, maintenance):
             try:
                 self.request.settimeout(30)
                 data = json.loads(self.rfile.readline(8192))
-                with sqlite3.connect(dbpath) as db:
+                with dbconnect.connect(dbpath) as db:
                     db.row_factory = sqlite3.Row
                     row = db.execute(query + """ WHERE d.site=? AND d.state='ready'
                         AND EXISTS(SELECT 1 FROM sessions se JOIN actors a ON a.id=se.user_id
@@ -55,8 +57,9 @@ def start(dbpath, query, descriptor, maintenance):
                             worker.communicate(json.dumps({'path': data['path']}).encode(), timeout=3600)
                         except subprocess.TimeoutExpired:
                             worker.kill()
-            except (OSError, ValueError, KeyError):
-                pass
+            except Exception as exc:
+                # Do not log request fields or paths: only the failure class is safe.
+                obs.event('error', 'download.failed', error=type(exc).__name__)
             finally:
                 slots.release()
 

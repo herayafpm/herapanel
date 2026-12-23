@@ -13,6 +13,7 @@ import traceback
 import time
 from contextlib import contextmanager
 
+import obs
 import siteid
 from sitefiles import require, safe
 from database import endpoint
@@ -395,6 +396,7 @@ def run_scheduled(site):
         settings['next']=int(time.time())+settings['hours']*3600
     except Exception:
         traceback.print_exc()
+        obs.event('error', 'agent.backup_failed', site=name)
         settings.update(status='Backup gagal. Dicoba lagi dalam 15 menit.',next=int(time.time())+900)
     save_schedule(name,settings)
 
@@ -421,6 +423,8 @@ def execute(db,job,query,descriptor,reload,restore_full):
         state='done'
     except Exception as exc:
         traceback.print_exc()
+        obs.event('error', 'agent.operation_failed', job=job['id'], site=job['site'],
+                  kind=job['kind'], error=str(exc)[:180] if type(exc) == ValueError else type(exc).__name__)
         result={'error':str(exc)[:180] if type(exc)==ValueError else 'Gagal. Periksa jurnal hera-agent.'}
         state='error'
     db.execute("""UPDATE operations SET state=?,result=?,

@@ -22,6 +22,18 @@ const INVALID: Error = (Code::BAD_REQUEST, "Periksa isian formulir.");
 const DENY: Error = (Code::FORBIDDEN, "Akses tidak diizinkan.");
 const AUTH: Error = (Code::UNAUTHORIZED, "Sesi berakhir.");
 const ERR: Error = (Code::INTERNAL_SERVER_ERROR, "Kesalahan database.");
+fn db_error(operation: &'static str, e: rusqlite::Error) -> Error {
+    crate::log::event(
+        "error",
+        "database.error",
+        serde_json::json!({
+            "operation": operation,
+            "code": e.sqlite_error_code().map(|c| format!("{c:?}")),
+            "message": e.to_string(),
+        }),
+    );
+    ERR
+}
 fn conflict(e: rusqlite::Error) -> Error {
     if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
         (
@@ -29,7 +41,7 @@ fn conflict(e: rusqlite::Error) -> Error {
             "Nama atau domain sudah digunakan, atau data masih terhubung.",
         )
     } else {
-        ERR
+        db_error("management.conflict", e)
     }
 }
 struct Actor {
@@ -134,14 +146,14 @@ async fn stream_download(input: Download, key: String) -> Result<axum::response:
         .map_err(|_| unavailable)
 }
 fn actor(db: &Connection, key: &str) -> Result<Actor> {
-    db.query_row("SELECT a.id,a.name,a.role FROM actors a JOIN sessions s ON a.id=s.user_id WHERE s.digest=? AND s.expires>strftime('%s','now')",[key],|r|Ok(Actor{id:r.get(0)?,name:r.get(1)?,role:r.get(2)?})).optional().map_err(|_|ERR)?.ok_or(AUTH)
+    db.query_row("SELECT a.id,a.name,a.role FROM actors a JOIN sessions s ON a.id=s.user_id WHERE s.digest=? AND s.expires>strftime('%s','now')",[key],|r|Ok(Actor{id:r.get(0)?,name:r.get(1)?,role:r.get(2)?})).optional().map_err(|e| db_error("actor", e))?.ok_or(AUTH)
 }
 fn rows(db: &Connection, sql: &str, a: &Actor) -> Result<Vec<Value>> {
-    let mut stmt = db.prepare(sql).map_err(|_| ERR)?;
+    let mut stmt = db.prepare(sql).map_err(|e| db_error("rows.prepare", e))?;
     let rows = stmt
         .query_map(params![a.role, a.id], |r| r.get::<_, String>(0))
-        .map_err(|_| ERR)?;
-    rows.map(|r| serde_json::from_str(&r.map_err(|_| ERR)?).map_err(|_| ERR))
+        .map_err(|e| db_error("rows.query", e))?;
+    rows.map(|r| serde_json::from_str(&r.map_err(|e| db_error("rows.step", e))?).map_err(|_| ERR))
         .collect()
 }
 fn linux_enabled() -> bool {
@@ -449,10 +461,17 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
                     .map_err(|_| ERR)?);
     let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked,'dbMode',coalesce(dm.actual,'Shared'),'dbWanted',coalesce(dm.wanted,'Shared'),'dbState',coalesce(dm.state,'idle'),'dbMessage',coalesce(dm.message,''),'dbRam',dm.ram,'dbLeftover',dm.leftover)
  FROM members m LEFT JOIN dbmodes dm ON dm.owner=m.id WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
+    let mfa: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM mfa WHERE user_id=? AND enabled=1)",
+            [a.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| db_error("dashboard.mfa", e))?;
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"mail":mail,"webmail":crate::web::webmail_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"mail":mail,"mfa":mfa,"webmail":crate::web::webmail_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
@@ -866,14 +885,14 @@ fn apply(
 }
 /// Quota rules that must hold after every change.
 fn finish_checks(db: &Connection) -> Result<()> {
-    let exceeds:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(d.disk),0) FROM deployments d JOIN sites s ON d.site=s.id WHERE s.owner=m.id)) OR (SELECT coalesce(sum(ram),0) FROM deployments)>4096",[],|r|r.get(0)).map_err(|_|ERR)?;
+    let exceeds:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE m.disk < (SELECT coalesce(sum(d.disk),0) FROM deployments d JOIN sites s ON d.site=s.id WHERE s.owner=m.id)) OR (SELECT coalesce(sum(ram),0) FROM deployments)>4096",[],|r|r.get(0)).map_err(|e|db_error("finish_checks.disk", e))?;
     if exceeds || disk_exceeded(db)? {
         return Err((
             Code::CONFLICT,
             "Alokasi disk paket atau anggaran 4096 MiB server terlampaui.",
         ));
     }
-    let over:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE used>slots OR (role='reseller' AND (slots<(SELECT coalesce(sum(slots),0) FROM members WHERE parent=m.id) OR disk<(SELECT coalesce(sum(disk),0) FROM members WHERE parent=m.id))))",[],|r|r.get(0)).map_err(|_|ERR)?;
+    let over:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members m WHERE used>slots OR (role='reseller' AND (slots<(SELECT coalesce(sum(slots),0) FROM members WHERE parent=m.id) OR disk<(SELECT coalesce(sum(disk),0) FROM members WHERE parent=m.id))))",[],|r|r.get(0)).map_err(|e|db_error("finish_checks.quota", e))?;
     if over {
         return Err((
             Code::CONFLICT,
@@ -931,12 +950,22 @@ pub async fn manage(
                 });
             }
         }
-        let mut guard = state.lock().map_err(|_| ERR)?;
-        let tx = guard.0.transaction().map_err(|_| ERR)?;
+        let mut guard = state.lock().map_err(|_| {
+            crate::log::event(
+                "error",
+                "database.lock",
+                serde_json::json!({"operation": "manage"}),
+            );
+            ERR
+        })?;
+        let tx = guard
+            .0
+            .transaction()
+            .map_err(|e| db_error("manage.transaction", e))?;
         let a = actor(&tx, &key)?;
         apply(&tx, &a, c, digest, reauthed)?;
         let result = dashboard(&tx, &a)?;
-        tx.commit().map_err(|_| ERR)?;
+        tx.commit().map_err(|e| db_error("manage.commit", e))?;
         Ok(result)
     })
     .await

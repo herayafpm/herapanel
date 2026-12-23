@@ -4,12 +4,13 @@ import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
+import dbconnect
 import agent
 import public_site
 
 
 def main():
-    db=sqlite3.connect(agent.dbpath)
+    db=dbconnect.connect(agent.dbpath)
     db.row_factory=sqlite3.Row
     for row in db.execute(agent.query):
         site=agent.descriptor(row)

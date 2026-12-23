@@ -22,6 +22,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import dbconnect
 import webserver
 
 HERE = Path(__file__).resolve().parent
@@ -512,7 +513,7 @@ def main(argv=None):
         usage = {}
         dbfile = Path(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data')) / 'hera.db'
         if dbfile.exists():
-            db = sqlite3.connect(f'file:{dbfile}?mode=ro', uri=True)
+            db = dbconnect.connect(dbfile, readonly=True)
             usage = usage_from_db(db)
             db.close()
         result = plan(catalog, state, request, usage)

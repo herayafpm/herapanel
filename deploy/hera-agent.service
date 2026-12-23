@@ -2,11 +2,25 @@
 Description=HeraPanel WSL provisioning
 After=hera-panel.service hera-db.service
 Wants=hera-db.service
+
 [Service]
+# Stay root for systemd, mount, chown and service operations. New files keep the
+# default agent umask so PHP/site artifacts remain usable; SQLite WAL/SHM files
+# are made group-writable for hera-panel by lab/dbconnect.py instead.
+# Mount-namespace hardening (ProtectSystem, ProtectKernelTunables,
+# ProtectKernelModules, ProtectKernelLogs) is intentionally omitted: a private
+# mount namespace hides new site mounts started by systemctl from the agent.
+# NoNewPrivileges is omitted: it is inherited by the rootless Podman children
+# and blocks the setuid newuidmap helper needed for Container sites.
 RuntimeDirectory=hera-agent
 WorkingDirectory=/opt/hera
 ExecStart=/usr/bin/python3 -uB /opt/hera/lab/agent.py
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
 Restart=on-failure
 RestartSec=5
+
 [Install]
 WantedBy=multi-user.target

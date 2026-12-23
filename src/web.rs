@@ -1,7 +1,7 @@
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     extract::State,
-    http::{header, HeaderMap, StatusCode as Code},
+    http::{header, HeaderMap, HeaderValue, StatusCode as Code},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -21,8 +21,8 @@ use std::{
 /// Failed login attempts per account name within the last minute.
 pub(crate) type Failures = HashMap<String, VecDeque<Instant>>;
 pub(crate) type Db = Arc<Mutex<(Connection, Failures)>>;
-const SESSION_SECONDS: i64 = 3600;
-const MAX_FAILURES: usize = 8;
+pub(crate) const SESSION_SECONDS: i64 = 3600;
+pub(crate) const MAX_FAILURES: usize = 8;
 /// Runtime settings. Defaults match the original loopback-only, working-directory layout.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Config {
@@ -146,24 +146,54 @@ pub(crate) fn metrics_path() -> PathBuf {
         .map_or_else(|| PathBuf::from("data/metrics.db"), |c| c.metrics.clone())
 }
 
+const SQLITE_BUSY_TIMEOUT_MS: u64 = 10_000;
+
+/// Opens the panel database with WAL and a busy timeout so the root agent's
+/// direct SQLite writes do not turn into immediate SQLITE_BUSY 500 responses.
+fn open_database(path: &std::path::Path) -> Result<Connection, String> {
+    let db = Connection::open(path).map_err(|e| format!("membuka database: {e}"))?;
+    db.busy_timeout(std::time::Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))
+        .map_err(|e| format!("mengatur busy_timeout: {e}"))?;
+    let mode: String = db
+        .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+        .map_err(|e| format!("mengaktifkan WAL: {e}"))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Err(format!("database tidak dapat memakai WAL (mode {mode})"));
+    }
+    db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
+        .map_err(|e| format!("mengatur pragma: {e}"))?;
+    db.execute_batch(include_str!("schema.sql"))
+        .map_err(|e| format!("migrasi skema: {e}"))?;
+    db.execute_batch(include_str!("upgrade.sql"))
+        .map_err(|e| format!("migrasi upgrade: {e}"))?;
+    Ok(db)
+}
+
 fn database() -> Result<Connection, String> {
     let data = &settings()?.data;
     std::fs::create_dir_all(data).map_err(|e| e.to_string())?;
-    let db = Connection::open(data.join("hera.db")).map_err(|e| e.to_string())?;
-    db.execute_batch(include_str!("schema.sql"))
-        .map_err(|e| e.to_string())?;
-    db.execute_batch(include_str!("upgrade.sql"))
-        .map_err(|e| e.to_string())?;
-    Ok(db)
+    super::log::event(
+        "info",
+        "database.open",
+        serde_json::json!({"path": data.join("hera.db").display().to_string()}),
+    );
+    open_database(&data.join("hera.db")).map_err(|e| {
+        super::log::event(
+            "error",
+            "database.open_failed",
+            serde_json::json!({"data_dir": data.display().to_string(), "error": e}),
+        );
+        e
+    })
 }
-fn random() -> String {
+pub(crate) fn random() -> String {
     (&mut OsRng)
         .sample_iter(rand::distributions::Alphanumeric)
         .take(40)
         .map(char::from)
         .collect()
 }
-fn hash(s: &str) -> String {
+pub(crate) fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }
 pub fn demo() -> Result<(), String> {
@@ -263,6 +293,37 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     let raw = random();
     let mut guard = state.lock().map_err(|_| ERR)?;
     guard.1.remove(&name);
+    if crate::mfa::enabled(&guard.0, id).map_err(|e| {
+        crate::log::event(
+            "error",
+            "database.error",
+            serde_json::json!({"operation": "login.mfa", "message": e.to_string()}),
+        );
+        ERR
+    })? {
+        let challenge = crate::mfa::create_challenge(&guard.0, id).map_err(|e| {
+            crate::log::event(
+                "error",
+                "database.error",
+                serde_json::json!({"operation": "login.challenge", "message": e.to_string()}),
+            );
+            ERR
+        })?;
+        let mut response = Json(serde_json::json!({"mfa": true})).into_response();
+        let cookie = format!(
+            "hera_mfa={challenge}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
+            crate::mfa::CHALLENGE_SECONDS
+        );
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).map_err(|_| ERR)?,
+        );
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            HeaderValue::from_static("hera=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"),
+        );
+        return Ok(response);
+    }
     guard
         .0
         .execute(
@@ -397,6 +458,9 @@ async fn change_password(
         transaction
             .execute("DELETE FROM sessions WHERE user_id=?", [user])
             .map_err(|_| ERR)?;
+        transaction
+            .execute("DELETE FROM mfa_challenges WHERE user_id=?", [user])
+            .map_err(|_| ERR)?;
         transaction.commit().map_err(|_| ERR)?;
         guard.1.remove(&rate_key);
         sessions
@@ -459,7 +523,22 @@ async fn protect(
     let secure = CONFIG
         .get()
         .is_some_and(|c| via_https(c.https, peer, &forwarded));
+    let method = req.method().as_str().to_owned();
+    let path = req.uri().path().to_owned();
+    let started = Instant::now();
     let mut r = next.run(req).await;
+    if r.status().is_server_error() {
+        crate::log::event(
+            "error",
+            "http.server_error",
+            serde_json::json!({
+                "method": method,
+                "path": path,
+                "status": r.status().as_u16(),
+                "duration_ms": started.elapsed().as_millis() as u64,
+            }),
+        );
+    }
     if let Some(raw) = renew.filter(|_| r.status().is_success()) {
         let renewed = state.lock().is_ok_and(|g| {
             g.0.execute(
@@ -473,7 +552,7 @@ async fn protect(
                 format!("hera={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}")
                     .parse()
             {
-                r.headers_mut().insert(header::SET_COOKIE, v);
+                r.headers_mut().append(header::SET_COOKIE, v);
             }
         }
     }
@@ -529,6 +608,8 @@ pub fn serve() -> Result<(), String> {
                     }),
                 )
                 .route("/api/login", post(login))
+                .route("/api/login/mfa", post(crate::mfa::login_mfa))
+                .route("/api/mfa", post(crate::mfa::manage))
                 .route("/api/logout", post(logout))
                 .route("/api/password", post(change_password))
                 .route("/api/me", get(crate::management::me))
@@ -583,6 +664,66 @@ mod tests {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.to_string())
         })
+    }
+
+    #[test]
+    fn database_uses_wal_and_waits_for_locks() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hera-db-test-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hera.db");
+        let first = open_database(&path).unwrap();
+        let mode: String = first
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        let timeout: i64 = first
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout, SQLITE_BUSY_TIMEOUT_MS as i64);
+        // Hold a write lock on another raw connection; a new panel connection must wait, not fail at once.
+        let blocker = Connection::open(&path).unwrap();
+        blocker.busy_timeout(Duration::from_secs(5)).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker_path = path.clone();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let db = open_database(&worker_path).unwrap();
+            db.execute("INSERT INTO retired_site_ids(id) VALUES(424242)", [])
+                .unwrap();
+            done_tx.send(()).unwrap();
+        });
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker started");
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "write must wait while the other connection holds the lock"
+        );
+        blocker.execute_batch("ROLLBACK").unwrap();
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("write completes after the lock is released");
+        worker.join().unwrap();
+        let check = Connection::open(&path).unwrap();
+        let saved: i64 = check
+            .query_row(
+                "SELECT count(*) FROM retired_site_ids WHERE id=424242",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, 1);
+        drop(check);
+        drop(blocker);
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

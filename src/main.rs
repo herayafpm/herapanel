@@ -1,5 +1,7 @@
 mod host;
+mod log;
 mod management;
+mod mfa;
 mod plan;
 mod web;
 

@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import threading
 
+import dbconnect
+import obs
 import siteops
 
 PARENT = Path('/var/lib/hera-git')
@@ -29,7 +31,7 @@ def valid_repo(name):
 def authorized(dbpath, query, descriptor, site_id, session):
     if type(site_id) is not int or not 0 < site_id < 10**12 or not isinstance(session, str) or not SESSION.fullmatch(session):
         raise ValueError('invalid request')
-    with sqlite3.connect(dbpath, timeout=10) as db:
+    with dbconnect.connect(dbpath) as db:
         db.row_factory = sqlite3.Row
         row = db.execute(query + """ WHERE d.site=? AND d.state='ready'
             AND EXISTS(SELECT 1 FROM sessions se JOIN actors a ON a.id=se.user_id
@@ -134,8 +136,9 @@ def start(dbpath, query, descriptor):
                 with lock:
                     connect(dbpath, query, descriptor, data)
                 self.wfile.write(b'ok\n')
-            except Exception:
+            except Exception as exc:
                 # Never log requests or subprocess errors: they can contain credentials.
+                obs.event('error', 'github_bridge.failed', error=type(exc).__name__)
                 self.wfile.write(b'error\n')
             finally:
                 slots.release()

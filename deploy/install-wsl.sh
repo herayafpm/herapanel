@@ -14,8 +14,16 @@ test -d /var/lib/hera-lab/homes
 test -d /var/lib/hera-lab/php
 getent passwd hera-panel >/dev/null || useradd -r -U -M -s /usr/sbin/nologin -d /var/lib/hera-panel hera-panel
 test "$(id -u hera-panel)" != 0
+# The root agent writes SQLite WAL/SHM files directly; a shared group, setgid
+# data directory and explicit chmod in lab/dbconnect.py keep them group-writable.
+getent group hera-data >/dev/null || groupadd -r hera-data
+usermod -a -G hera-data hera-panel
 install -d -m750 -g hera-panel /var/lib/hera-panel
-install -d -o hera-panel -g hera-panel -m700 /var/lib/hera-panel/data
+install -d -o hera-panel -g hera-data -m2770 /var/lib/hera-panel/data
+if test -d /var/lib/hera-panel/data; then
+    chgrp -R hera-data /var/lib/hera-panel/data
+    find /var/lib/hera-panel/data -maxdepth 1 -type f -name 'hera.db*' -exec chmod g+rw {} +
+fi
 install -d /opt/hera/lab
 install -m755 "$binary" /opt/hera/hera.new
 mv -T /opt/hera/hera.new /opt/hera/hera

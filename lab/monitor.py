@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from http.client import HTTPConnection
 
+import dbconnect
+
 INTERVAL = 10
 CHECK_EVERY = 60
 STALE_AFTER = 3 * INTERVAL          # three missed intervals mean "Kedaluwarsa"
@@ -249,7 +251,7 @@ DOMAIN = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-
 
 def load_sites(path):
     """Deployed sites with the facts that decide whether to measure and check them."""
-    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=10)
+    db = dbconnect.connect(path, readonly=True)
     try:
         rows = db.execute("""SELECT s.id,s.domain,s.mode,d.state,(p.site IS NOT NULL OR m.blocked),(stg.site IS NOT NULL)
             FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
@@ -405,7 +407,7 @@ class Monitor:
 
 
 def connect(path):
-    db = sqlite3.connect(path, timeout=10, isolation_level=None)
+    db = dbconnect.connect(path, isolation_level=None)
     db.execute('PRAGMA journal_mode=DELETE')    # the panel reads without write access to the directory
     db.execute('PRAGMA synchronous=NORMAL')
     db.executescript(SCHEMA)

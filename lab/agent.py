@@ -4,11 +4,14 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 import traceback
 from http.client import HTTPConnection
 from pathlib import Path
 
+import obs
+import dbconnect
 import siteid
 import siteops
 import stagingauth
@@ -190,10 +193,9 @@ def stop(site):
 
 
 def connect():
-    db = sqlite3.connect(dbpath,timeout=10,isolation_level=None)
+    db = dbconnect.connect(dbpath, isolation_level=None, wal=True)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA trusted_schema=OFF')
-    db.execute('PRAGMA foreign_keys=ON')
     return db
 
 
@@ -282,8 +284,9 @@ def reconcile(db,row):
         probe(site)
         update('ready','HTTP lokal · 127.0.0.1:18788')
         installretry.clear(db,row['site'])
-    except Exception:
+    except Exception as exc:
         traceback.print_exc()
+        obs.event('error', 'agent.reconcile_failed', site=row['site'], generation=key[1], error=str(exc))
         update('failed',installretry.record_failure(db,*key))
         routes(db)
         stop(site)
@@ -320,6 +323,7 @@ def purge_task(db,site_id):
     except Exception as error:
         traceback.print_exc()
         step = getattr(error,'step','data situs')
+        obs.event('error', 'agent.purge_failed', site=site_id, step=step, error=str(error))
         db.execute("UPDATE deletions SET phase='failed',message=? WHERE site=?",
                    (f'Pembersihan gagal pada langkah: {step}. Backup akhir yang sudah dibuat tetap tersimpan. Admin dapat mengulang.',site_id))
 
@@ -383,8 +387,9 @@ def main():
                 db.execute("UPDATE operations SET state=?,result=?,created=unixepoch() WHERE id=? AND state='running'",
                            ('done' if phase == 'committed' else 'error', json.dumps(result), recovered['job']))
                 print(f"restore recovered job={recovered['job']} site={row['site']} phase={phase}")
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
+            obs.event('error', 'agent.restore_recovery_failed', site=row['site'], error=str(exc))
         release_routes(site['linux_user'])
     pool.site = None
     db.execute("""UPDATE operations SET state='error',created=unixepoch(),
@@ -441,10 +446,15 @@ def main():
             if time.time()-refreshed >= 30:
                 refreshed = time.time()
                 modules.refresh(db,catalog,module_state)
-        except Exception:
+        except Exception as exc:
             traceback.print_exc()
+            obs.event('error', 'agent.modules_failed', error=str(exc))
         time.sleep(.2)
 
 
 if __name__=='__main__':
-    main()
+    try:
+        main()
+    except BaseException as exc:
+        obs.event('fatal', 'agent.stopped', error=str(exc))
+        raise

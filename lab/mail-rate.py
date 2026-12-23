@@ -5,6 +5,7 @@ import time
 
 WINDOW = 60
 LIMIT = 10
+TIMEOUT = 10
 DATABASE = '/var/lib/hera-mail/rate/submission.sqlite'
 
 
@@ -28,7 +29,10 @@ def policy(fields, db):
 
 
 def main():
-    with sqlite3.connect(DATABASE, timeout=3) as db:
+    with sqlite3.connect(DATABASE, timeout=TIMEOUT) as db:
+        db.execute(f'PRAGMA busy_timeout={TIMEOUT * 1000}')
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA synchronous=NORMAL')
         db.execute('CREATE TABLE IF NOT EXISTS deliveries (sender TEXT, time INTEGER, recipients INTEGER)')
         fields = {}
         for line in sys.stdin:

@@ -7,6 +7,8 @@ import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+import obs
+
 
 class Pool:
     def __init__(self, workers=4, lanes=None, connect=None):
@@ -55,14 +57,16 @@ class Pool:
             db = self.connect() if self.connect else None
             try:
                 task(db, *args)
-            except Exception:
+            except Exception as exc:
                 traceback.print_exc()
+                obs.event('error', 'agent.task_failed', task=name, error=type(exc).__name__)
             finally:
                 try:
                     if done:
                         done(name)
-                except Exception:
+                except Exception as exc:
                     traceback.print_exc()
+                    obs.event('error', 'agent.task_cleanup_failed', task=name, error=type(exc).__name__)
                 if db is not None:
                     db.close()
                 self.site = None

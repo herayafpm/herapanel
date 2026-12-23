@@ -7,6 +7,7 @@ import { Modules } from "./modules";
 import { DedicatedDb } from "./dedicated";
 import { DatabaseInventory } from "./database-inventory";
 import { PasswordSettings } from "./password";
+import { MfaSettings } from "./mfa";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
@@ -46,6 +47,7 @@ type Item = {
 type Session = {
   linux?: boolean;
   mail?: boolean;
+  mfa?: boolean;
   webmail?: string;
   id: number;
   name: string;
@@ -79,17 +81,24 @@ const api = async (path: string, body?: object) => {
         }
       : {},
   );
-  if (res.status === 401 && path !== "login") return null;
-  if (!res.ok)
+  if (res.status === 401 && !path.startsWith("login")) return null;
+  if (!res.ok) {
+    if (res.status === 429) throw Error(t("Coba lagi dalam satu menit."));
+    if (path === "login") throw Error(t("Nama pengguna atau sandi salah."));
+    if (path === "login/mfa")
+      throw Error(
+        res.status === 403
+          ? t("Kode verifikasi dua faktor salah.")
+          : res.status === 401
+            ? t("Sesi verifikasi dua faktor berakhir. Silakan masuk kembali.")
+            : t("Permintaan gagal."),
+      );
     throw Error(
-      res.status === 429
-        ? t("Coba lagi dalam satu menit.")
-        : path === "login"
-          ? t("Nama pengguna atau sandi salah.")
-          : res.status === 422
-            ? t("Isian belum lengkap.")
-            : (await res.text()) || t("Permintaan gagal."),
+      res.status === 422
+        ? t("Isian belum lengkap.")
+        : (await res.text()) || t("Permintaan gagal."),
     );
+  }
   return res.status === 204 ? null : res.json();
 };
 function App() {
@@ -98,6 +107,7 @@ function App() {
     [ready, start] = useState(false),
     [msg, error] = useState(""),
     [notice, setNotice] = useState(""),
+    [mfa, needMfa] = useState(false),
     [busy, wait] = useState(false);
   useEffect(() => {
     api("me")
@@ -111,7 +121,25 @@ function App() {
     error("");
     setNotice("");
     try {
-      await api("login", Object.fromEntries(new FormData(e.currentTarget)));
+      const result = await api("login", Object.fromEntries(new FormData(e.currentTarget)));
+      if (result?.mfa) {
+        needMfa(true);
+        return;
+      }
+      set(await api("me"));
+    } catch (e) {
+      error((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  async function verify(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    wait(true);
+    error("");
+    try {
+      await api("login/mfa", Object.fromEntries(new FormData(event.currentTarget)));
+      needMfa(false);
       set(await api("me"));
     } catch (e) {
       error((e as Error).message);
@@ -122,6 +150,24 @@ function App() {
   if (!ready) return <main>{t("Memuat…")}</main>;
   return me ? (
     <Dashboard me={me} set={set} passwordExit={(success) => { set(null); error(""); setNotice(success ? t("Kata sandi diperbarui. Silakan masuk kembali.") : t("Sesi panel berakhir.")); }} />
+  ) : mfa ? (
+    <form className="card login" onSubmit={verify}>
+      <Logo />
+      <Preferences />
+      <h1>{t("Verifikasi dua faktor")}</h1>
+      <p>{t("Masukkan kode 6 digit dari aplikasi autentikator atau salah satu kode pemulihan.")}</p>
+      <label>
+        {t("Kode verifikasi")}
+        <input required name="code" autoComplete="one-time-code" autoFocus />
+      </label>
+      {msg && <div role="alert">{t(msg)}</div>}
+      <button className="primary" disabled={busy}>
+        {busy ? t("Memproses…") : t("Verifikasi")}
+      </button>
+      <button type="button" className="secondary" disabled={busy} onClick={() => { needMfa(false); error(""); }}>
+        {t("Kembali")}
+      </button>
+    </form>
   ) : (
     <form className="card login" onSubmit={login}>
       <Logo />
@@ -167,6 +213,7 @@ function Dashboard({
   const [monitoring, showMonitoring] = useState(false);
   const [modulesOpen, showModules] = useState(false);
   const [passwordOpen, showPassword] = useState(false);
+  const [mfaOpen, showMfa] = useState(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -262,14 +309,14 @@ function Dashboard({
     };
     document.addEventListener("keydown", keyboard);
     const timer = setInterval(() => {
-      if (!busy && !edit && !passwordOpen) request("me");
+      if (!busy && !edit && !passwordOpen && !mfaOpen) request("me");
     }, me.linux ? 4000 : 60000);
     return () => {
       clearInterval(timer);
       document.removeEventListener("keydown", keyboard);
       document.body.classList.remove("open", "slim");
     };
-  }, [busy, edit, me.linux, passwordOpen]);
+  }, [busy, edit, me.linux, passwordOpen, mfaOpen]);
   const add = (k: Kind) => form({ kind: k });
   const heading = page === "home" ? homeTitle : t(labels[page]);
   const q = filter.trim().toLowerCase();
@@ -308,6 +355,7 @@ function Dashboard({
     ] },
     { id: "preferences", name: t("Preferensi akun"), items: [
       { name: t("Ubah kata sandi"), icon: "shield", run: () => showPassword(true) },
+      { name: t("Verifikasi dua faktor"), icon: "shield", run: () => showMfa(true) },
     ] },
   ].map((group) => ({ ...group, items: group.items.filter((item) => !q || group.name.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) }))
    .filter((group) => group.items.length > 0);
@@ -437,6 +485,7 @@ function Dashboard({
   if (modulesOpen) return workspace(<Modules close={() => showModules(false)} />);
   if (monitoring) return workspace(<Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />);
   if (mail && me.mail) return workspace(<MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />);
+  if (mfaOpen) return workspace(<MfaSettings enabled={!!me.mfa} close={() => { showMfa(false); request("me"); }} changed={() => request("me")} expired={() => { seq.current++; showMfa(false); passwordExit(false); }} />);
   if (passwordOpen) return workspace(<PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />);
   if (edit) return workspace(<Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />);
   return (
@@ -488,6 +537,9 @@ function Dashboard({
           )}
           <button title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
             <Icon name="shield" /><span>{t("Ubah kata sandi")}</span>
+          </button>
+          <button title={t("Verifikasi dua faktor")} onClick={() => { document.body.classList.remove("open"); showMfa(true); }}>
+            <Icon name="shield" /><span>{t("Verifikasi dua faktor")}</span>
           </button>
         </nav>
         <div className="profile">
