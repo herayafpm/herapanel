@@ -14,7 +14,7 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 3. Jika alat memerlukan situs dan ada beberapa situs yang siap, pilih situs di halaman pemilihan. Menu untuk akun customer lebih terbatas daripada menu admin.
 4. Alamat halaman disimpan pada fragmen URL: `#/home`, `#/site`, `#/account`, `#/plan`, dan `#/site/<id>/<tab>` untuk alat situs. Muat ulang atau bagikan alamat tersebut untuk membuka halaman yang sama; halaman akun/paket tetap dibatasi untuk customer. Tautan pintasan kategori (`#tools-...`) hanya menggulir direktori.
 5. Pilih **Atur urutan kelompok** di direktori alat, lalu gunakan **Naik**/**Turun** untuk mengubah urutan kelompok. Urutan disimpan di `localStorage` peramban ini (`hera.groups.order`) dan tidak memengaruhi akun lain.
-6. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser. Draf File Manager yang belum disimpan masih dilindungi konfirmasi/penganjur sebelum ditutup atau dimuat ulang, tetapi belum dipulihkan otomatis setelah berpindah halaman.
+6. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser. Draf File Manager yang belum disimpan disimpan sementara di `sessionStorage` peramban (`hera.file-draft.<id>`) dan dipulihkan saat membuka kembali tab **File Manager** pada tab peramban yang sama, termasuk setelah muat ulang halaman. Menyimpan berkas, memilih **Kembali** lalu membuang draf, atau berpindah tab alat setelah konfirmasi akan menghapus draf. Draf belum berpindah ke tab atau peramban lain.
 
 ![Halaman pemilihan situs](screenshots/pilih-situs.png)
 
