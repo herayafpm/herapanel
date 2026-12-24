@@ -81,6 +81,14 @@ redirected = ols.render([model(redirects=[
 check(r'RewriteRule ^/promo$ /baru [R=301,L,QSA]' in redirected, 'exact redirect rule')
 check(r'RewriteRule ^/lama/(.*)$ https://example.org/base/$1 [R=302,L,QSA]' in redirected, 'prefix redirect rule')
 check(redirected.index('RewriteRule ^/promo$') < redirected.rindex('RewriteRule .* - [F]'), 'redirects run before the refusal')
+protected = ols.render([model(protect=[dict(path='/', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')],
+                              blocked_ips=['203.0.113.0/24', '2001:db8::/32'])], root)['vhosts/hp_panel_1/vhconf.conf']
+check('realm hera-protect-hp_panel_1 {' in protected and 'location /var/lib/hera-agent/hp_panel_1.protect.htpasswd' in protected, 'protect realm')
+check('realm hera-protect-hp_panel_1\n  authName Protected\n  required valid-user' in protected, 'root protection auth')
+check('accessControl {\n  deny 203.0.113.0/24\n  deny 2001:db8::/32\n}' in protected, 'IP deny rules')
+prefix_protected = ols.render([model(protect=[dict(path='/members', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')])], root)['vhosts/hp_panel_1/vhconf.conf']
+check('context /members {\n  type fcgi\n  handler hera-hp_panel_1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
+check(raises(lambda: ols.render([model(blocked_ips=['bad ip'])], root), 'invalid blocked IP') is None, 'IP validation')
 
 # Staging: login on the public site, none on the probe site, closed while no password exists.
 htpasswd = tmp / 'hp_panel_2.htpasswd'

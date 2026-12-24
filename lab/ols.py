@@ -4,8 +4,10 @@ PHP is reached over FastCGI on the per-site PHP-FPM socket, exactly like Nginx, 
 the per-site systemd or Podman service stays the only thing that runs customer code. LSAPI and LSPHP are not used.
 
 A configuration is written as a whole new revision, checked, and only then switched in with one atomic symlink swap.
-If the check or the reload fails, the previous revision stays (or is put back). Nothing here has run against a real
-OpenLiteSpeed yet: see deploy/OPENLITESPEED.md for what is verified and what is not."""
+If the check or the reload fails, the previous revision stays (or is put back). The rendered redirect, directory
+protection and IP deny configuration has been syntax-checked with the real `openlitespeed -t` binary in Docker, but
+serving requests with a real OpenLiteSpeed runtime is still untested: see deploy/OPENLITESPEED.md for details."""
+import ipaddress
 import os
 import re
 import shutil
@@ -20,7 +22,7 @@ KEEP = 3
 
 NAME = re.compile(r'[a-z][a-z0-9_]{0,31}')
 DOMAIN = re.compile(r'[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?')
-PATH = re.compile(r'/[A-Za-z0-9._/@+-]+')
+PATH = re.compile(r'/[A-Za-z0-9._~/@+-]+')
 TOKEN = re.compile(r'[0-9a-f]{16,64}')
 ASSET = r'^/(wp-includes|wp-content/themes)/.+\.(css|js|png|svg|webp|woff2|jpg|gif)$'
 
@@ -73,6 +75,25 @@ def vhost(model, root, probe=False):
 }}
 '''
         auth = f'  realm hera-{name}\n  authName Staging\n  required valid-user\n'
+    protect = model.get('protect', [])
+    protect_paths = []
+    protect_auth = ''
+    if protect:
+        realm += f'''realm hera-protect-{name} {{
+  userDB {{
+    location {safe(PATH, str(protect[0]['htpasswd']), 'protect htpasswd path')}
+  }}
+}}
+'''
+        protect_paths = [item['path'] if item['path'] == '/' else safe(PATH, item['path'], 'protect path')
+                         for item in protect]
+        protect_auth = f'  realm hera-protect-{name}\n  authName Protected\n  required valid-user\n'
+    protect_root = '/' in protect_paths
+    access_control = ''
+    if model.get('blocked_ips'):
+        deny = ''.join(f'  deny {ipaddress.ip_network(value, strict=False)}\n'
+                       for value in model['blocked_ips'])
+        access_control = f'accessControl {{\n{deny}}}\n'
     if model['staging']:
         noindex = '  extraHeaders X-Robots-Tag: noindex, nofollow\n'
     ssl = ''
@@ -87,21 +108,29 @@ def vhost(model, root, probe=False):
     contexts = f'''context / {{
   type fcgi
   handler hera-{label}
-{auth}{noindex}}}
+{auth}{protect_auth if protect_root else ''}{noindex}}}
 '''
     if model['wordpress']:
         for part in ('wp-includes', 'wp-content/themes'):
             contexts += f'''context /{part}/ {{
   location /opt/hera/releases/wordpress/{part}/
   allowBrowse 1
-{auth}{noindex}}}
+{auth}{protect_auth if protect_root else ''}{noindex}}}
+'''
+    for path in protect_paths:
+        if path == '/':
+            continue
+        contexts += f'''context {path} {{
+  type fcgi
+  handler hera-{label}
+{protect_auth}{noindex}}}
 '''
     return f'''docRoot {entry.parent}/
 vhDomain {host}
 enableGzip 0
 enableBr 0
 allowSymbolLink 0
-extprocessor hera-{label} {{
+{access_control}extprocessor hera-{label} {{
   type fcgi
   address UDS:/{socket}
   maxConns 3

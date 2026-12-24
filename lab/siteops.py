@@ -483,7 +483,6 @@ def save_php_config(site, row, data, reload):
 
 
 def save_protect(site, data, reload):
-    require(webserver.name() == 'nginx', 'Perlindungan folder belum didukung pada OpenLiteSpeed.')
     require(not site.get('staging'), 'Perlindungan folder belum didukung pada situs staging.')
     name = site['linux_user']
     previous = dirprotect.load(name)
@@ -498,7 +497,6 @@ def save_protect(site, data, reload):
 
 
 def save_ip_block(site, data, reload):
-    require(webserver.name() == 'nginx', 'Pemblokiran IP belum didukung pada OpenLiteSpeed.')
     require(isinstance(data, dict) and set(data) == {'ips'}, 'Permintaan pemblokiran IP tidak valid.')
     name = site['linux_user']
     previous = ipblock.load(name)

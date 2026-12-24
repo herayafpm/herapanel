@@ -51,7 +51,7 @@ dengan PHP-FPM dan situs HeraPanel.
   `/data/www/public/index.php`) tanpa memeriksa keberadaan berkas di host. Bila tidak, tidak ada situs yang menjawab.
 - `$_SERVER`/header, aset statis WordPress, login staging, urutan rewrite terhadap context, dan nama header.
 - Unit systemd (kapabilitas yang dibuang, `ProtectSystem=strict`) belum dicoba dengan proses OpenLiteSpeed nyata.
-- Perlindungan folder, blokir alamat IP, dan log akses/error Nginx per situs saat ini belum tersedia pada mode OpenLiteSpeed. Pengalihan URL kini dirender sebagai aturan rewrite OpenLiteSpeed dan diuji sebagai teks/rollback revisi (`tests/agent-ols.py`), tetapi belum dijalankan pada biner OpenLiteSpeed nyata. Tab **Log** tetap dapat menampilkan log error PHP dari volume situs dan phpMyAdmin merupakan layanan terpisah.
+- Perlindungan folder dan blokir IP kini dirender pada konfigurasi OpenLiteSpeed (`realm`/`authName` pada context serta `accessControl { deny ... }`) dan lolos `openlitespeed -t` dengan biner nyata di Docker; perilaku runtime OLS belum diuji. Pengalihan URL juga dirender sebagai aturan rewrite OpenLiteSpeed dan lolos `openlitespeed -t`. Log akses/error per situs tetap belum tersedia pada OpenLiteSpeed; tab **Log** tetap dapat menampilkan log error PHP dari volume situs dan phpMyAdmin merupakan layanan terpisah.
 - Tidak ada ukuran RAM atau latensi dibanding Nginx.
 
 Karena itu modul ditandai **eksperimental** di Module Manager dan setiap rencana yang memuatnya membawa peringatan.

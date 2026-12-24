@@ -1,4 +1,4 @@
-"""Per-site IP block list rendered as Nginx deny rules."""
+"""Per-site IP block list rendered as Nginx deny rules or OpenLiteSpeed accessControl entries."""
 import ipaddress
 import json
 import os

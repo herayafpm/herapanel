@@ -1,7 +1,8 @@
-"""Password protection for site directories (Nginx only).
+"""Password protection for site directories (rendered for Nginx and OpenLiteSpeed).
 
-Rules and hashed users live in a root-only file. A root:hera-nginx htpasswd derived from it is read by Nginx.
-Plain passwords are never stored; an existing user keeps its hash when the form leaves the password blank.
+Rules and hashed users live in a root-only file. A root:hera-nginx htpasswd derived from it is read by the frontend
+(Nginx `auth_basic` or OpenLiteSpeed `realm`). Plain passwords are never stored; an existing user keeps its hash
+when the form leaves the password blank.
 """
 import json
 import os

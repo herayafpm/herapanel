@@ -1320,7 +1320,7 @@ export function Operations({
         {tab === 7 && (
           <>
             <h3>{t("Perlindungan folder")}</h3>
-            <p>{t("Minta nama pengguna dan kata sandi sebelum mengakses folder atau seluruh situs. Hanya tersedia pada frontend Nginx, bukan OpenLiteSpeed atau situs staging.")}</p>
+            <p>{t("Minta nama pengguna dan kata sandi sebelum mengakses folder atau seluruh situs. Dirender pada frontend Nginx dan OpenLiteSpeed; situs staging belum mendukung.")}</p>
             {!protectPaths.length && <p>{t("Belum ada folder terlindungi.")}</p>}
             {protectPaths.map((item) => (
               <div className="row" key={item}>
@@ -1369,7 +1369,7 @@ export function Operations({
             </form>
             <button type="button" className="primary" disabled={protectUsers.some((user) => !user.existing && !user.password)} onClick={saveProtect}>{t("Simpan perlindungan folder")}</button>
             <h3>{t("Blokir alamat IP")}</h3>
-            <p>{t("Tolak akses ke situs dari alamat IP atau rentang CIDR (IPv4/IPv6). Maksimal 50 aturan dan hanya tersedia pada frontend Nginx.")}</p>
+            <p>{t("Tolak akses ke situs dari alamat IP atau rentang CIDR (IPv4/IPv6). Maksimal 50 aturan dan dirender pada frontend Nginx dan OpenLiteSpeed.")}</p>
             {!blockedIps.length && <p>{t("Belum ada alamat IP yang diblokir.")}</p>}
             {blockedIps.map((item) => (
               <div className="row" key={item}>

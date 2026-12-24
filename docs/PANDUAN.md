@@ -158,11 +158,11 @@ Perintah berjalan di host sebagai pengguna Linux situs, **di luar sandbox PHP** 
 
 ## Keamanan situs
 
-Buka **Keamanan situs** untuk situs yang siap pada frontend Nginx. Fitur ini belum tersedia pada OpenLiteSpeed.
+Buka **Keamanan situs** untuk situs yang siap. Aturan dirender pada frontend Nginx dan OpenLiteSpeed; sintaks konfigurasi OpenLiteSpeed sudah diperiksa dengan biner aslinya (`openlitespeed -t`), tetapi perilaku runtime OLS belum diuji.
 
 **Perlindungan folder** meminta HTTP Basic sebelum jalur yang dipilih dapat diakses. Jalur `/` melindungi halaman utama; jalur lain seperti `/anggota` melindungi folder tersebut beserta isinya. Tambahkan pengguna (1–32 huruf kecil, angka, titik, `-` atau `_`) dan kata sandi 8–128 byte. Daftar maksimum 30 jalur dan 20 pengguna. Pengguna lama mempertahankan kata sandinya bila kolom sandi baru dikosongkan. Panel menyimpan hash SHA-512 crypt di `/var/lib/hera-agent/hp_panel_ID.protect.htpasswd` (grup `hera-nginx`) dan aturan root 0600 di `/etc/hera/hp_panel_ID.protect`. Situs staging belum mendukung perlindungan folder.
 
-**Blokir alamat IP** menolak akses situs dari alamat atau rentang CIDR IPv4/IPv6 melalui direktif `deny` Nginx, maksimum 50 aturan. Alamat `127.0.0.1` dan `::1` tidak dapat diblokir karena dipakai probe agen. Perubahan langsung memuat ulang rute situs; aturan disimpan di `/etc/hera/hp_panel_ID.ips`.
+**Blokir alamat IP** menolak akses situs dari alamat atau rentang CIDR IPv4/IPv6 melalui direktif `deny` Nginx atau `accessControl` OpenLiteSpeed, maksimum 50 aturan. Alamat `127.0.0.1` dan `::1` tidak dapat diblokir karena dipakai probe agen. Perubahan langsung memuat ulang rute situs; aturan disimpan di `/etc/hera/hp_panel_ID.ips`.
 
 ## Database khusus
 
