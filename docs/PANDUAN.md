@@ -190,6 +190,10 @@ Peringatan volume dan inode muncul setelah penggunaan di atas 85% selama 10 meni
 
 Admin dapat membuka tab **Log** pada halaman alat situs untuk melihat bagian akhir (maksimal 64 KiB) dari **Log akses** Nginx, **Log error Nginx**, atau **Log error PHP** situs. Log akses dan error Nginx ditulis per situs di `/var/log/hera-sites/` dan diputar otomatis pada ukuran 5 MiB dengan empat arsip terkompresi (`logrotate`). Log error PHP dibaca dari `php-errors.log` di volume situs. Untuk log akses, panel juga menghitung ringkasan jumlah permintaan, byte terkirim, dan respons 4xx/5xx dari log yang masih tersimpan (maksimal enam berkas termasuk arsip rotasi, dibatasi jumlah baris/byte); angka ini bukan tagihan bandwidth. Tombol **Unduh log** menyimpan teks log yang sedang ditampilkan sebagai berkas `.log`. Tampilan ini hanya diagnostik baca dan tidak mengubah situs; log akses/error Nginx belum tersedia pada frontend OpenLiteSpeed.
 
+## Konfigurasi PHP
+
+Admin membuka tab **PHP** pada halaman alat situs untuk mengatur pool PHP-FPM situs: `memory_limit` (32–1024 MiB), `upload_max_filesize` (1–512 MiB), `post_max_size` (1–512 MiB; harus sama atau lebih besar dari `upload_max_filesize`), dan `max_execution_time` (10–300 detik). Nilai awal 64/8/8/30. Menyimpan konfigurasi memulai ulang layanan situs Native atau membangun ulang image container situs sesaat; versi PHP mengikuti paket yang terpasang dan belum dapat dipilih per situs. Pengaturan non-default disimpan root 0600 di `/var/lib/hera-agent/hp_panel_ID.php.json`, ditulis ke `etc/fpm.conf` root situs, dan dikembalikan otomatis bila penerapan runtime gagal.
+
 ## Module Manager
 
 Admin membuka **Module Manager**, memilih profil atau modul, lalu meninjau dependensi, konflik dan rencana. Panel menampilkan perintah yang dapat ditinjau dan dijalankan operator di server; memilih profil di dashboard tidak langsung memasang paket. Lihat [panduan modul](../deploy/MODULES.md) dan [OpenLiteSpeed eksperimental](../deploy/OPENLITESPEED.md).
