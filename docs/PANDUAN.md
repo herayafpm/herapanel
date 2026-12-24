@@ -188,7 +188,7 @@ Peringatan volume dan inode muncul setelah penggunaan di atas 85% selama 10 meni
 
 ## Log situs
 
-Admin dapat membuka tab **Log** pada halaman alat situs untuk melihat bagian akhir (maksimal 64 KiB) dari **Log akses** Nginx, **Log error Nginx**, atau **Log error PHP** situs. Log akses dan error Nginx ditulis per situs di `/var/log/hera-sites/` dan diputar otomatis pada ukuran 5 MiB dengan empat arsip terkompresi (`logrotate`). Log error PHP dibaca dari `php-errors.log` di volume situs. Tampilan ini hanya diagnostik baca dan tidak mengubah situs; log akses/error Nginx belum tersedia pada frontend OpenLiteSpeed.
+Admin dapat membuka tab **Log** pada halaman alat situs untuk melihat bagian akhir (maksimal 64 KiB) dari **Log akses** Nginx, **Log error Nginx**, atau **Log error PHP** situs. Log akses dan error Nginx ditulis per situs di `/var/log/hera-sites/` dan diputar otomatis pada ukuran 5 MiB dengan empat arsip terkompresi (`logrotate`). Log error PHP dibaca dari `php-errors.log` di volume situs. Untuk log akses, panel juga menghitung ringkasan jumlah permintaan, byte terkirim, dan respons 4xx/5xx dari log yang masih tersimpan (maksimal enam berkas termasuk arsip rotasi, dibatasi jumlah baris/byte); angka ini bukan tagihan bandwidth. Tombol **Unduh log** menyimpan teks log yang sedang ditampilkan sebagai berkas `.log`. Tampilan ini hanya diagnostik baca dan tidak mengubah situs; log akses/error Nginx belum tersedia pada frontend OpenLiteSpeed.
 
 ## Module Manager
 
