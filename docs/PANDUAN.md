@@ -2,7 +2,7 @@
 
 Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran, status situs, serta layanan yang terpasang. Fitur operasi server memerlukan panel Linux dan agen yang disiapkan sesuai [README](../README.md); demo lokal saja belum memasang situs. Gambar dibuat dari API dan data contoh, bukan data server atau akun GitHub sebenarnya.
 
-**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Pengalihan URL](#pengalihan-url) · [Monitoring](#monitoring) · [Email](#email-internal) · [Verifikasi dua faktor](#verifikasi-dua-faktor)
+**Jelajahi:** [Situs](#membuat-dan-mengelola-situs) · [File](#file-manager) · [GitHub](#git-dan-github) · [Backup](#backup-dan-pemulihan) · [DNS](#dns-dan-https-situs) · [Pengalihan URL](#pengalihan-url) · [Cron situs](#cron-situs) · [Keamanan situs](#keamanan-situs) · [Monitoring](#monitoring) · [Email](#email-internal) · [Verifikasi dua faktor](#verifikasi-dua-faktor)
 
 ## Navigasi dan pencarian
 
@@ -145,6 +145,20 @@ Jangan membagikan token dalam chat atau memasukkannya ke repositori. Integrasi C
 ## Pengalihan URL
 
 Buka **Pengalihan** untuk situs yang siap. Panel menyimpan hingga 50 aturan pengalihan jalur persis. Isi jalur sumber yang diawali `/` (bukan `/` dan tanpa query), tujuan berupa jalur relatif atau URL `http(s)`, serta status 301 atau 302. Jalur sumber dicocokkan persis, bukan sebagai prefiks. Tujuan relatif atau URL tanpa query mempertahankan query string permintaan. Gunakan **Hapus** untuk menghapus aturan; perubahan langsung memuat ulang rute situs. Pengalihan saat ini hanya tersedia pada frontend Nginx, belum pada OpenLiteSpeed. Aturan disimpan sebagai berkas root 0600 di `/etc/hera/hp_panel_ID.redirects`.
+
+## Cron situs
+
+Buka **Cron** untuk situs yang siap. Tambahkan pekerjaan dengan jadwal lima kolom (menit jam tanggal bulan hari) atau makro `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`, lalu isi perintah dan pilih **Tambah pekerjaan**. Pekerjaan dapat dinonaktifkan tanpa dihapus; pilih **Simpan cron** untuk menerapkan daftar. Panel menyimpan hingga 20 pekerjaan per situs dan hanya menulis pekerjaan aktif ke crontab akun Linux situs. Karakter kontrol, baris baru, tanda `%`, dan perintah lebih dari 500 karakter ditolak.
+
+Perintah berjalan di host sebagai pengguna Linux situs, **di luar sandbox PHP** Native maupun Container, dengan batas cgroup layanan PHP tidak berlaku. Gunakan hanya perintah yang tepercaya. Menghapus situs juga menghapus crontab dan daftar cron-nya.
+
+## Keamanan situs
+
+Buka **Keamanan situs** untuk situs yang siap pada frontend Nginx. Fitur ini belum tersedia pada OpenLiteSpeed.
+
+**Perlindungan folder** meminta HTTP Basic sebelum jalur yang dipilih dapat diakses. Jalur `/` melindungi halaman utama; jalur lain seperti `/anggota` melindungi folder tersebut beserta isinya. Tambahkan pengguna (1–32 huruf kecil, angka, titik, `-` atau `_`) dan kata sandi 8–128 byte. Daftar maksimum 30 jalur dan 20 pengguna. Pengguna lama mempertahankan kata sandinya bila kolom sandi baru dikosongkan. Panel menyimpan hash SHA-512 crypt di `/var/lib/hera-agent/hp_panel_ID.protect.htpasswd` (grup `hera-nginx`) dan aturan root 0600 di `/etc/hera/hp_panel_ID.protect`. Situs staging belum mendukung perlindungan folder.
+
+**Blokir alamat IP** menolak akses situs dari alamat atau rentang CIDR IPv4/IPv6 melalui direktif `deny` Nginx, maksimum 50 aturan. Alamat `127.0.0.1` dan `::1` tidak dapat diblokir karena dipakai probe agen. Perubahan langsung memuat ulang rute situs; aturan disimpan di `/etc/hera/hp_panel_ID.ips`.
 
 ## Database khusus
 

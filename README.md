@@ -16,7 +16,7 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 
 - Membuat akun, paket dan situs, serta meninjau status dan alokasi.
 - Mengubah kata sandi sendiri dan mengaktifkan verifikasi dua faktor (TOTP) opsional dengan kode pemulihan.
-- Mengelola file situs, pengalihan URL (frontend Nginx), rilis Git, backup, volume, dan DNS melalui halaman alat terpisah pada instalasi Linux yang sesuai.
+- Mengelola file situs, pengalihan URL, cron per situs, perlindungan folder, blokir IP, rilis Git, backup, volume, dan DNS melalui halaman alat terpisah pada instalasi Linux yang sesuai.
 - Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
 - Meninjau monitoring, rencana modul, dan email internal ketika layanan terkait tersedia.
 
