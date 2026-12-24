@@ -39,6 +39,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let trashEntries = [];
   let folderIsEmpty = false;
   let redirectRules = [];
+  let domainAliases = [];
   let cronJobs = [];
   let protect = { paths: [], users: [] };
   let blockedIps = [];
@@ -150,6 +151,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
               ? [{ month: "2026-10", requests: 4, bytes: 524288, errors: 0 }, { month: "2026-11", requests: 6, bytes: 1048576, errors: 1 }]
               : [{ month: "2026-11", requests: 8, bytes: 1048576, errors: 0 }, { month: "2026-12", requests: 12, bytes: 2097152, errors: 1 }] } } });
         }
+        if (body.kind === "aliases") {
+          const request = opsRequests.filter((entry) => entry.kind === "aliases" && entry.site === body.site).at(-1);
+          domainAliases = request.payload.aliases;
+          return route.fulfill({ json: { state: "done", result: { aliases: domainAliases } } });
+        }
         if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete", "sftp_host_rotate"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
           const keySummary = (value) => {
@@ -205,7 +211,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
           public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
-          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo } : {}),
+          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo, aliases: domainAliases } : {}),
           ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
           ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
@@ -660,10 +666,21 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       certificate: "-----BEGIN CERTIFICATE-----\nsertifikat\n-----END CERTIFICATE-----",
       private_key: "-----BEGIN PRIVATE KEY-----\nkunci\n-----END PRIVATE KEY-----",
     });
+    await page.getByRole("heading", { name: "Subdomain dan alias", exact: true }).waitFor();
+    await page.getByText("Belum ada subdomain atau alias.").waitFor();
+    await page.getByLabel("Subdomain", { exact: true }).fill("www.one.example");
+    await page.getByRole("button", { name: "Tambah subdomain", exact: true }).click();
+    await page.getByText("Alias domain tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "aliases").at(-1).payload, { aliases: ["www.one.example"] });
+    await page.locator(".fileline").filter({ hasText: "www.one.example" }).waitFor();
     await capture("dns");
     assert.equal(new URL(page.url()).hash, "#/site/1/4");
     await page.reload();
     await page.getByRole("heading", { name: "DNS publik dan sertifikat" }).waitFor();
+    await page.locator(".fileline").filter({ hasText: "www.one.example" }).waitFor();
+    await page.locator(".fileline").filter({ hasText: "www.one.example" }).getByRole("button", { name: "Hapus", exact: true }).click();
+    await page.getByText("Belum ada subdomain atau alias.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "aliases").at(-1).payload, { aliases: [] });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "site page overflows on mobile");
     await page.setViewportSize({ width: 1280, height: 850 });

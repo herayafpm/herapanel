@@ -47,6 +47,9 @@ check('docRoot /app/' in vh and 'RewriteRule ^/$ /index.php [L]' in vh, 'the fro
 check(vh.split('\nEND_rules')[0].endswith('RewriteRule .* - [F]'), 'everything else is refused')
 check('maxConns 3' in vh and 'allowSymbolLink 0' in vh, 'limits and no symlinks')
 check('realm' not in vh and 'X-Robots-Tag' not in vh, 'a normal site asks for nothing')
+aliased = ols.render([model(aliases=['www.shop.test', 'blog.shop.test'])], root)['httpd_config.conf']
+check('  map hp_panel_1 shop.test\n  map hp_panel_1 www.shop.test\n  map hp_panel_1 blog.shop.test\n' in aliased, 'aliases map to the same vhost')
+raises(lambda: ols.render([model(aliases=['bad alias'])], root), 'invalid alias')
 check('map hera-default *' in conf and 'vhosts/hera-default' in ' '.join(text), 'an unknown host reaches an empty, closed site')
 check('docRoot %s/empty/' % root in text['vhosts/hera-default/vhconf.conf'], 'the default site serves an empty folder')
 check('listener hera-public' in conf and 'address 127.0.0.1:18788' in conf and 'address 127.0.0.1:18789' in conf, 'public and probe listeners')

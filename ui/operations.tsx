@@ -21,6 +21,7 @@ type Info = {
   snapshot_total?: number;
   snapshot_offset?: number;
   redirects?: RedirectRule[];
+  aliases?: string[];
   cron?: CronJob[];
   protect?: { paths: string[]; users: string[] };
   ips?: string[];
@@ -144,6 +145,8 @@ export function Operations({
     [redirectFrom, setRedirectFrom] = useState(""),
     [redirectTo, setRedirectTo] = useState(""),
     [redirectStatus, setRedirectStatus] = useState(301),
+    [aliases, setAliases] = useState<string[]>([]),
+    [aliasInput, setAliasInput] = useState(""),
     [certPem, setCertPem] = useState(""),
     [keyPem, setKeyPem] = useState(""),
     [cronJobs, setCronJobs] = useState<CronJob[]>([]),
@@ -530,6 +533,7 @@ export function Operations({
     const next: Info = await run("info", { snapshot_offset: offset });
     setInfo(next);
     setSnapshotOffset(next.snapshot_offset ?? 0);
+    setAliases(next.aliases ?? []);
     setCronJobs(next.cron ?? []);
     setProtectPaths(next.protect?.paths ?? []);
     setProtectUsers((next.protect?.users ?? []).map((name) => ({ name, password: "", existing: true })));
@@ -564,6 +568,19 @@ export function Operations({
       review("");
       await reload();
     });
+  }
+  function saveAliases(next: string[], clearInput = false) {
+    action(async () => {
+      const result = await run("aliases", { aliases: next });
+      setAliases(result.aliases);
+      if (clearInput) setAliasInput("");
+      notify(t("Alias domain tersimpan."));
+    });
+  }
+  function addAlias() {
+    const value = aliasInput.trim().toLowerCase();
+    if (!value) return;
+    saveAliases([...aliases, value], true);
   }
   function saveRedirects(rules: RedirectRule[], clear = false) {
     action(async () => {
@@ -1317,6 +1334,17 @@ export function Operations({
               act={action}
               reload={reload}
             />
+            <h3>{t("Subdomain dan alias")}</h3>
+            <p>{t("Tambahkan hingga 10 subdomain di bawah domain situs (misalnya www atau blog). Alias dirender pada Nginx dan OpenLiteSpeed; record DNS dan sertifikat HTTPS yang mencakup nama tersebut harus diatur terpisah.")}</p>
+            {!aliases.length && <p>{t("Belum ada subdomain atau alias.")}</p>}
+            {aliases.map((alias) => (
+              <div className="fileline" key={alias}>
+                <span><code>{alias}</code></span>
+                <button type="button" onClick={() => saveAliases(aliases.filter((item) => item !== alias))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <label>{t("Subdomain")}<input value={aliasInput} maxLength={253} onChange={(event) => setAliasInput(event.target.value)} /></label>
+            <button type="button" disabled={busy || !aliasInput.trim()} onClick={addAlias}>{t("Tambah subdomain")}</button>
             <h3>{t("Pasang sertifikat manual")}</h3>
             <p>{t("Tempel rantai sertifikat PEM dan kunci privat yang cocok untuk domain situs. Sertifikat harus cocok dengan domain dan belum kedaluwarsa. Menyimpan mengganti sertifikat aktif situs ini; kunci privat dikirim ke agen melalui antrean lokal, dihapus saat pekerjaan diambil, dan tidak dicatat di audit.")}</p>
             <label>{t("Sertifikat (PEM)")}

@@ -17,6 +17,7 @@ import obs
 import siteid
 from sitefiles import require, safe
 from database import endpoint
+import aliases
 import bwhistory
 import cfdns
 import certupload
@@ -293,7 +294,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
           job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload',
-                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete'))).fetchone()
+                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -311,7 +312,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
                     cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
-                    ips=ipblock.load(name), php=phpconfig.load(name))
+                    ips=ipblock.load(name), php=phpconfig.load(name), aliases=aliases.load(name, site['domain']))
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
@@ -373,6 +374,18 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return save_protect(site,data,reload)
     if kind=='ip_block':
         return save_ip_block(site,data,reload)
+    if kind=='aliases':
+        require(not site.get('staging'), aliases.ERROR_STAGING)
+        require(isinstance(data, dict) and set(data) == {'aliases'}, aliases.ERROR_REQUEST)
+        name = site['linux_user']
+        previous = aliases.load(name, site['domain'])
+        values = aliases.save(name, site['domain'], data['aliases'])
+        try:
+            reload(site)
+        except Exception:
+            aliases.save(name, site['domain'], previous)
+            raise
+        return {'aliases': values, 'message': 'Alias domain tersimpan.'}
     if kind=='logs':
         require(isinstance(data, dict) and set(data) == {'log'}, 'Permintaan log tidak valid.')
         return sitelogs.read(site, data['log'])

@@ -14,6 +14,7 @@ import subprocess
 import traceback
 from pathlib import Path
 
+import aliases
 import cfdns
 import dbusers
 import dirprotect
@@ -148,6 +149,7 @@ def filesystem(site):
     remove_tree(RUN / name)
     dirprotect.remove(name)
     ipblock.remove(name)
+    aliases.remove(name)
     sitelogs.remove(name)
 
 

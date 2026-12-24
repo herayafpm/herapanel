@@ -32,6 +32,7 @@ def render(blocked=False):
                  redirects=[{'from': '/promo', 'to': '/baru', 'status': 301},
                             {'from': '/lama/*', 'to': 'https://example.org/base', 'status': 302}],
                  protect=[{'path': '/members', 'htpasswd': str(htpasswd)}],
+                 aliases=['www.shop.test'],
                  blocked_ips=['127.0.0.0/8'] if blocked else [])
     for relative, text in ols.render([model], ROOT).items():
         target = ROOT / relative
@@ -67,10 +68,10 @@ exec sleep 120"""
     raise RuntimeError('OpenLiteSpeed runtime did not start: ' + logs)
 
 
-def request(cid, path, auth=None):
+def request(cid, path, auth=None, host='shop.test'):
     options = f" -u '{auth}'" if auth else ''
     cmd = (f"curl -sS --max-time 4 -o /dev/null -D - -w '\\nHTTP %{{http_code}}\\n' "
-           f"-H 'Host: shop.test'{options} 'http://127.0.0.1:18788{path}'")
+           f"-H 'Host: {host}'{options} 'http://127.0.0.1:18788{path}'")
     result = docker('exec', cid, 'sh', '-c', cmd, check=False)
     assert result.returncode == 0, (path, result.returncode, result.stderr)
     lines = result.stdout.splitlines()
@@ -96,6 +97,9 @@ def main():
         render()
         container = start()
         assert request(container, '/')[0] == 503
+        assert request(container, '/', host='www.shop.test')[0] == 503
+        code, headers = request(container, '/promo', host='www.shop.test')
+        assert code == 301 and headers.get('location') == 'http://www.shop.test/baru', (code, headers)
         code, headers = request(container, '/promo')
         assert code == 301 and headers.get('location') == 'http://shop.test/baru', (code, headers)
         code, headers = request(container, '/lama/a/b?x=1')

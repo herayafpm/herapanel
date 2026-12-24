@@ -174,15 +174,20 @@ def render(models, root):
     for model in models:
         name = safe(NAME, model['name'], 'site name')
         host = safe(DOMAIN, model['domain'], 'domain')
+        domains = [host] + [safe(DOMAIN, item, 'alias') for item in model.get('aliases', [])]
         files[f'vhosts/{name}/vhconf.conf'] = vhost(model, root)
-        public.append((name, host))
+        for domain in domains:
+            public.append((name, domain))
         if model['staging']:
             files[f'vhosts/{name}-probe/vhconf.conf'] = vhost(model, root, probe=True)
-            probe.append((name + '-probe', host))
+            for domain in domains:
+                probe.append((name + '-probe', domain))
         else:
-            probe.append((name, host))
+            for domain in domains:
+                probe.append((name, domain))
         if model['cert']:
-            secure.append((name, host, model['cert']))
+            for domain in domains:
+                secure.append((name, domain, model['cert']))
     files['vhosts/hera-default/vhconf.conf'] = f'docRoot {root}/empty/\nenableGzip 0\nallowSymbolLink 0\n'
     members = [m['name'] for m in models] + [m['name'] + '-probe' for m in models if m['staging']] + ['hera-default']
     text = f'''serverName hera

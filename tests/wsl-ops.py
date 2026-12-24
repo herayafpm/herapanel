@@ -247,6 +247,33 @@ finally:
     op(3, 'ip_block', ips=[])
 print('PASS IP blocker: validation, Nginx deny and cleanup')
 
+# Subdomain aliases are rendered on the public Nginx listener and restricted to the site's own domain.
+def alias_status(host):
+    conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10)
+    conn.request('GET', '/', headers={'Host': host + ':18788'})
+    response = conn.getresponse()
+    response.read()
+    status = response.status
+    conn.close()
+    return status
+
+
+try:
+    assert 'error' in op(3, 'aliases', aliases=['selaras.example'])
+    assert 'error' in op(3, 'aliases', aliases=['other.example'])
+    assert 'error' in op(3, 'aliases', aliases=['www.selaras.example', 'www.selaras.example'])
+    saved_aliases = op(3, 'aliases', aliases=['www.selaras.example', 'blog.selaras.example'])
+    assert saved_aliases['aliases'] == ['blog.selaras.example', 'www.selaras.example']
+    assert op(3, 'info')['aliases'] == saved_aliases['aliases']
+    assert alias_status('www.selaras.example') == 200
+    assert alias_status('blog.selaras.example') == 200
+    assert alias_status('other.selaras.example') == 404
+    assert op(3, 'aliases', aliases=[])['aliases'] == []
+    assert alias_status('www.selaras.example') == 404
+finally:
+    op(3, 'aliases', aliases=[])
+print('PASS subdomain aliases: validation, Nginx host routing and cleanup')
+
 # Bounded site log tails contain this site's own Nginx access log; invalid kinds are rejected.
 post('ops',dict(site=3,kind='logs',payload={'log':'other'}),400)
 post('ops',dict(site=3,kind='logs',payload={'log':'access','extra':1}),400)

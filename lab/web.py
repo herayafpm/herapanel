@@ -6,6 +6,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+import aliases
 import dirprotect
 import ipblock
 import phpconfig
@@ -181,12 +182,16 @@ def panel_model(site, private=None):
         blocked_ips = ipblock.load(site['linux_user'])
     except (OSError, ValueError):
         blocked_ips = []
+    try:
+        host_aliases = aliases.load(site['linux_user'], site['domain'])
+    except (OSError, ValueError):
+        host_aliases = []
     return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'], entry=entry,
                 cert=cert if (cert/'fullchain.pem').exists() else None,
                 restore=private[1] if private and site['linux_user'] == private[0] else None,
                 staging=bool(site.get('staging')), htpasswd=htpasswd if htpasswd.exists() else None,
                 wordpress=site['app'] == 'WordPress', redirects=redirect_rules,
-                protect=protect, blocked_ips=blocked_ips)
+                protect=protect, blocked_ips=blocked_ips, aliases=host_aliases)
 
 
 def frontend_for(base, units, sites, panel=False, private=None):
@@ -220,6 +225,7 @@ http {
         if panel:
             model = panel_model(site, private)
             entry, cert = model['entry'], model['cert']
+            server_names = ' '.join([site['domain']] + list(model.get('aliases', [])))
             https = ''
             if cert:
                 https = f'''listen 127.0.0.1:18443 ssl;
@@ -277,7 +283,7 @@ http {
             body += f'''    server {{
         {https}
         listen {address};
-        server_name {site['domain']};
+        server_name {server_names};
         access_log /var/log/hera-sites/{site['linux_user']}.access.log combined;
         error_log /var/log/hera-sites/{site['linux_user']}.error.log warn;
         {guard}
