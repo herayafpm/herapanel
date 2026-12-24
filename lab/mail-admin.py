@@ -958,6 +958,171 @@ def change_domain(action, domain, actor):
     return listing(mailboxes, aliases, DOMAINS)
 
 
+SIEVE_SCRIPT = 'hera-panel'
+SIEVE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+SIEVE_FOLDER = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,63}')
+
+
+def sieve_quote(value):
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def sieve_multiline(value):
+    lines = value.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    return 'text:\n' + '\n'.join(('.' + line if line.startswith('.') else line) for line in lines) + '\n.\n'
+
+
+def one_line(value, limit, label):
+    require(isinstance(value, str) and len(value) <= limit
+            and all(ord(char) >= 32 and ord(char) != 127 for char in value), label)
+    return value
+
+
+def validate_sieve_rules(value):
+    require(isinstance(value, list) and len(value) <= 20, 'Maksimal 20 aturan filter per mailbox.')
+    rules = []
+    for item in value:
+        require(isinstance(item, dict) and set(item) == {'field', 'op', 'value', 'action', 'target'},
+                'Aturan filter tidak valid.')
+        field, op, text, action, target = (item['field'], item['op'], item['value'], item['action'], item['target'])
+        require(field in ('from', 'to', 'subject'), 'Header filter harus from, to atau subject.')
+        require(op in ('contains', 'is'), 'Operator filter harus contains atau is.')
+        one_line(text, 120, 'Nilai filter maksimal 120 karakter tanpa karakter kontrol.')
+        require(text.strip() != '', 'Nilai filter tidak boleh kosong.')
+        require(action in ('folder', 'discard'), 'Tindakan filter tidak valid.')
+        if action == 'discard':
+            require(target in ('', None), 'Tujuan filter harus kosong untuk tindakan buang.')
+            target = ''
+        else:
+            require(isinstance(target, str) and SIEVE_FOLDER.fullmatch(target) is not None
+                    and '..' not in target and all(part not in ('', '.', '..') for part in target.split('/')),
+                    'Nama folder filter tidak valid.')
+        rules.append(dict(field=field, op=op, value=text, action=action, target=target))
+    return rules
+
+
+def validate_vacation(value):
+    require(isinstance(value, dict) and set(value) == {'enabled', 'subject', 'message', 'days'},
+            'Pengaturan balasan otomatis tidak valid.')
+    enabled, subject, message, days = value['enabled'], value['subject'], value['message'], value['days']
+    require(type(enabled) is bool, 'Status balasan otomatis tidak valid.')
+    one_line(subject, 120, 'Subjek balasan otomatis maksimal 120 karakter satu baris.')
+    require(isinstance(message, str) and all(char in '\n\r\t' or (ord(char) >= 32 and ord(char) != 127)
+                                             for char in message), 'Pesan balasan otomatis tidak valid.')
+    message = message.replace('\r\n', '\n').replace('\r', '\n')
+    require(len(message) <= 1000, 'Pesan balasan otomatis maksimal 1000 karakter.')
+    require(type(days) is int and 1 <= days <= 30, 'Hari balasan otomatis harus 1 sampai 30.')
+    if enabled:
+        require(subject.strip() != '', 'Subjek balasan otomatis wajib diisi.')
+        require(message.strip() != '', 'Pesan balasan otomatis wajib diisi.')
+    return dict(enabled=enabled, subject=subject, message=message, days=days)
+
+
+def sieve_script(rules, vacation):
+    extensions = []
+    if any(rule['action'] == 'folder' for rule in rules):
+        extensions.append('fileinto')
+    if vacation['enabled']:
+        extensions.append('vacation')
+    script = ('require [' + ', '.join(sieve_quote(name) for name in extensions) + '];\n') if extensions else ''
+    for rule in rules:
+        condition = f"header :{rule['op']} {sieve_quote(rule['field'])} {sieve_quote(rule['value'])}"
+        if rule['action'] == 'folder':
+            action = f"fileinto {sieve_quote(rule['target'])}; stop;"
+        else:
+            action = 'discard; stop;'
+        script += f'if {condition} {{\n  {action}\n}}\n'
+    if vacation['enabled']:
+        script += (f"vacation :days {vacation['days']} :subject {sieve_quote(vacation['subject'])} "
+                   + sieve_multiline(vacation['message']) + ';\n')
+    return script
+
+
+def sieve_state_path(key):
+    return CONFIG / ('sieve-' + key + '.json')
+
+
+def sieve_defaults():
+    return dict(enabled=False, subject='', message='', days=7)
+
+
+def sieve_read(key):
+    path = sieve_state_path(key)
+    if not path.exists():
+        return dict(rules=[], vacation=sieve_defaults(), previous='')
+    state = json.loads(path.read_text())
+    require(isinstance(state, dict) and set(state) <= {'rules', 'vacation', 'previous'}, 'Berkas filter tidak valid.')
+    previous = state.get('previous', '')
+    require(isinstance(previous, str) and (previous == '' or SIEVE_NAME.fullmatch(previous) is not None),
+            'Berkas filter tidak valid.')
+    return dict(rules=validate_sieve_rules(state.get('rules', [])),
+                vacation=validate_vacation(state.get('vacation', sieve_defaults())), previous=previous)
+
+
+def sieve_list(key):
+    raw = run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'list', '-u', key).decode()
+    scripts, active = [], ''
+    for line in raw.splitlines():
+        parts = line.split()
+        require(len(parts) in (1, 2) and SIEVE_NAME.fullmatch(parts[0]) is not None
+                and (len(parts) == 1 or parts[1] == 'ACTIVE'), 'Daftar script Sieve tidak valid.')
+        scripts.append(parts[0])
+        if len(parts) == 2:
+            active = parts[0]
+    return scripts, active
+
+
+def sieve_info(key):
+    state = sieve_read(key)
+    scripts, active = sieve_list(key)
+    return dict(rules=state['rules'], vacation=state['vacation'], active=active,
+                script_active=active == SIEVE_SCRIPT,
+                previous=state['previous'] if active == SIEVE_SCRIPT else '', scripts=scripts)
+
+
+def sieve_save(data, actor, key):
+    require(set(data) <= {'action', 'address', 'rules', 'vacation'} and 'rules' in data and 'vacation' in data,
+            'Permintaan filter tidak valid.')
+    rules = validate_sieve_rules(data['rules'])
+    vacation = validate_vacation(data['vacation'])
+    script = sieve_script(rules, vacation)
+    state = sieve_read(key)
+    scripts, active = sieve_list(key)
+    path = sieve_state_path(key)
+    if script:
+        with tempfile.TemporaryDirectory(dir=CONFIG, prefix='sieve-') as temporary:
+            candidate = Path(temporary) / 'candidate.sieve'
+            candidate.write_text(script, encoding='utf-8')
+            run('sievec', str(candidate))
+        run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'put', '-u', key, SIEVE_SCRIPT,
+            input=script.encode())
+        previous = state['previous'] if active == SIEVE_SCRIPT else (active if SIEVE_NAME.fullmatch(active) else '')
+        write(path, json.dumps(dict(rules=rules, vacation=vacation, previous=previous)), 0o600)
+        if active != SIEVE_SCRIPT:
+            run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'activate', '-u', key, SIEVE_SCRIPT)
+    else:
+        if active == SIEVE_SCRIPT:
+            run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'deactivate', '-u', key)
+            if state['previous'] and state['previous'] in scripts:
+                try:
+                    run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'activate', '-u', key, state['previous'])
+                except Exception:
+                    traceback.print_exc()
+        if SIEVE_SCRIPT in scripts:
+            run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'delete', '-u', key, SIEVE_SCRIPT)
+        path.unlink(missing_ok=True)
+    print(f'Mail actor={actor} action=sieve_save address={key}', flush=True)
+    return sieve_info(key)
+
+
+def sieve_change(data, actor, key):
+    action = data.get('action')
+    if action == 'sieve_get':
+        return sieve_info(key)
+    require(action == 'sieve_save', 'Tindakan filter tidak tersedia.')
+    return sieve_save(data, actor, key)
+
+
 def apply(data, actor, scope):
     action = data.get('action')
     if action in ('add_domain', 'remove_domain'):
@@ -1019,6 +1184,12 @@ def apply(data, actor, scope):
     require(key.split('@')[1] in domains, 'Akses tidak diizinkan.')
     with CONFIG_LOCK:
         mailboxes, aliases = current()
+        if action in ('sieve_get', 'sieve_save'):
+            require(key in mailboxes, 'Mailbox tidak ditemukan.')
+            info = sieve_change(data, actor, key)
+            response = listing(mailboxes, aliases, domains)
+            response['sieve'] = info
+            return response
         if action == 'backup_history':
             require(key in mailboxes, 'Mailbox tidak ditemukan.')
             state = read_state(key)

@@ -42,6 +42,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let cronJobs = [];
   let protect = { paths: [], users: [] };
   let blockedIps = [];
+  const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
+  let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
+  const sieveRequests = [];
   let usagePath = "";
   const uploadOffsets = new Map();
   let holdChunk = false, releaseChunk, markChunk, holdFinish = false, releaseFinish, markFinish;
@@ -79,7 +82,19 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (body.action === "discard") dbView = { ...dbView, leftover: null };
         return route.fulfill({ json: body.action === "get" ? snapshot : dbView });
       }
-      if (pathname === "/api/mail") return route.fulfill({ json: { backups: [], domains: [], mailboxes: [], aliases: [], schedules: [], offsite: [] } });
+      if (pathname === "/api/mail") {
+        const body = route.request().postData() ? route.request().postDataJSON() : null;
+        if (!body) return route.fulfill({ json: mailData });
+        if (body.action === "mail_status") return route.fulfill({ json: { backups: [] } });
+        if (body.action === "sieve_get") return route.fulfill({ json: { ...mailData, sieve: sieveState } });
+        if (body.action === "sieve_save") {
+          sieveRequests.push(body);
+          const active = body.rules.length || body.vacation.enabled;
+          sieveState = { rules: body.rules, vacation: body.vacation, active: active ? "hera-panel" : "", script_active: active, previous: active ? "roundcube" : "", scripts: active ? ["hera-panel", "roundcube"] : ["roundcube"] };
+          return route.fulfill({ json: { ...mailData, sieve: sieveState } });
+        }
+        return route.fulfill({ json: mailData });
+      }
       if (pathname === "/api/modules") return route.fulfill({ json: { modules: [], collector: { state: "missing", updated: 0 }, plan: null } });
       if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [{ scope: "site:1", domain: "one.example", kind: "volume_inode", opened: 1699999000, updated: 1700000000, resolved: null, detail: "Inode volume terpakai 90%." }] } });
       if (pathname === "/api/staging") return route.fulfill({ json: { role: "production", staging: null } });
@@ -622,6 +637,36 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       assert.equal(await page.locator("dialog[open]").count(), 0);
       await panel.getByRole("button", { name: name === "Monitoring" ? "Kembali" : "Tutup", exact: true }).click();
     }
+    await page.locator("aside").getByRole("button", { name: "Email internal" }).click();
+    const mailPanel = page.getByRole("region", { name: "Email internal" });
+    await mailPanel.waitFor();
+    const mailboxRow = mailPanel.locator("section").filter({ hasText: "alice@aksara.mail.test" });
+    await mailboxRow.getByRole("button", { name: "Edit alice@aksara.mail.test", exact: true }).waitFor();
+    await mailboxRow.getByRole("button", { name: "Filter email", exact: true }).click();
+    await mailboxRow.getByRole("button", { name: "Simpan filter", exact: true }).waitFor();
+    await mailboxRow.getByLabel("Nilai", { exact: true }).fill("promo");
+    await mailboxRow.getByLabel("Tujuan", { exact: true }).fill("Promo");
+    await mailboxRow.getByRole("button", { name: "Tambah aturan", exact: true }).click();
+    await mailboxRow.locator(".fileline").filter({ hasText: "promo" }).waitFor();
+    await mailboxRow.getByLabel("Aktifkan balasan otomatis", { exact: true }).check();
+    await mailboxRow.getByLabel("Subjek balasan", { exact: true }).fill("Cuti");
+    await mailboxRow.getByLabel("Pesan balasan", { exact: true }).fill("Sedang cuti.");
+    await mailboxRow.getByRole("button", { name: "Simpan filter", exact: true }).click();
+    await mailboxRow.getByText("Filter email tersimpan.").waitFor();
+    assert.deepEqual(sieveRequests.at(-1), {
+      action: "sieve_save", address: "alice@aksara.mail.test",
+      rules: [{ field: "subject", op: "contains", value: "promo", action: "folder", target: "Promo" }],
+      vacation: { enabled: true, subject: "Cuti", message: "Sedang cuti.", days: 7 },
+    });
+    await mailboxRow.getByText("Script Sieve panel aktif.").waitFor();
+    await mailboxRow.getByRole("button", { name: "Kosongkan filter", exact: true }).click();
+    await mailboxRow.getByText("Filter panel dikosongkan.").waitFor();
+    assert.deepEqual(sieveRequests.at(-1), {
+      action: "sieve_save", address: "alice@aksara.mail.test", rules: [],
+      vacation: { enabled: false, subject: "", message: "", days: 7 },
+    });
+    await mailboxRow.getByText("Belum ada script Sieve aktif.").waitFor();
+    await mailPanel.getByRole("button", { name: "Tutup", exact: true }).click();
     await page.getByRole("button", { name: "+ Tambah situs" }).click();
     await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
     assert.equal(await page.locator("dialog[open]").count(), 0);

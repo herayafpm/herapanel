@@ -25,6 +25,10 @@ type CleanupPreview = {
 };
 type MailData = { cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[]; assignments?: {domain:string; owner:string|null; ownerId:number|null}[]; customers?: {id:number; name:string}[] };
 type MailReply = MailData | { error: string } | null;
+type SieveRule = { field: "from" | "to" | "subject"; op: "contains" | "is"; value: string; action: "folder" | "discard"; target: string };
+type SieveVacation = { enabled: boolean; subject: string; message: string; days: number };
+type SieveData = { rules: SieveRule[]; vacation: SieveVacation; active: string; script_active: boolean; previous: string; scripts: string[] };
+type SieveReply = MailData & { sieve?: SieveData };
 
 function downloadCSV(name:string,csv:string) {
     const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
@@ -613,6 +617,138 @@ function AuditCleanup({domain,auditRetention,auditDays,request,save,cleaned}: {
   );
 }
 
+function SieveFilters({ address, request }: { address: string; request: (body?: object) => Promise<MailReply> }) {
+  const [data, setData] = useState<SieveData>();
+  const [rules, setRules] = useState<SieveRule[]>([]);
+  const [vacation, setVacation] = useState<SieveVacation>({ enabled: false, subject: "", message: "", days: 7 });
+  const [field, setField] = useState<SieveRule["field"]>("subject");
+  const [op, setOp] = useState<SieveRule["op"]>("contains");
+  const [value, setValue] = useState("");
+  const [action, setAction] = useState<SieveRule["action"]>("folder");
+  const [target, setTarget] = useState("");
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const [status, notify] = useState("");
+
+  function accept(reply: MailReply) {
+    if (!reply) throw Error(t("Sesi panel berakhir."));
+    if ("error" in reply) throw Error(reply.error);
+    const sieve = (reply as SieveReply).sieve;
+    if (!sieve) throw Error(t("Respons filter tidak valid."));
+    setData(sieve);
+    setRules(sieve.rules);
+    setVacation(sieve.vacation);
+  }
+  async function load() {
+    wait(true);
+    fail("");
+    try {
+      accept(await request({ action: "sieve_get", address }));
+    } catch (reason) {
+      fail((reason as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  async function save(nextRules: SieveRule[] = rules, nextVacation: SieveVacation = vacation, clear = false) {
+    wait(true);
+    fail("");
+    notify("");
+    try {
+      const reply = await request({ action: "sieve_save", address, rules: nextRules, vacation: nextVacation });
+      accept(reply);
+      if (clear) notify(t("Filter panel dikosongkan."));
+      else notify(t("Filter email tersimpan."));
+    } catch (reason) {
+      fail((reason as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  useEffect(() => { void load(); }, [address]);
+
+  function fieldName(item: SieveRule["field"]) {
+    return item === "from" ? t("Dari") : item === "to" ? t("Kepada") : t("Subjek");
+  }
+  function actionName(item: SieveRule["action"]) {
+    return item === "folder" ? t("Pindahkan ke folder") : t("Buang");
+  }
+  const clean = () => { fail(""); notify(""); };
+  const validNew = value.trim() !== "" && (action === "discard" || target.trim() !== "");
+
+  return (
+    <section className="file-transfer" aria-label={t("Filter email")}>
+      <h4>{t("Filter dan balasan otomatis")} · {address}</h4>
+      <p>{t("Filter diproses berurutan dan berhenti pada aturan pertama yang cocok. Maksimal 20 aturan. Menyimpan filter mengaktifkan script Sieve hera-panel; script Sieve lain (misalnya dari Roundcube) tetap tersimpan tetapi tidak aktif sampai filter panel dikosongkan.")}</p>
+      <p>{t("Aturan dapat memindahkan pesan ke folder atau membuangnya. Penerusan ke alamat lain belum tersedia karena kebijakan Sieve pilot menonaktifkan aksi redirect dan pengiriman keluar.")}</p>
+      {!data && !busy && !error && <button type="button" onClick={() => { void load(); }}>{t("Muat filter")}</button>}
+      {busy && <p role="status">{t("Memproses filter email…")}</p>}
+      {error && <p role="alert">{t(error)}</p>}
+      {status && <p role="status">{t(status)}</p>}
+      {data && (
+        <>
+          <p>{data.script_active ? t("Script Sieve panel aktif.") : data.active ? t("Script Sieve aktif:") + " " + data.active : t("Belum ada script Sieve aktif.")}</p>
+          {data.script_active && data.previous && <p>{t("Script sebelumnya:")} {data.previous} {t("akan dipulihkan saat filter dikosongkan.")}</p>}
+          {!rules.length && <p>{t("Belum ada aturan filter.")}</p>}
+          {rules.map((rule, index) => (
+            <div className="fileline" key={index}>
+              <span><b>{fieldName(rule.field)}</b> {rule.op === "is" ? t("sama dengan") : t("mengandung")} “{rule.value}” · {actionName(rule.action)}{rule.action === "discard" ? "" : " " + rule.target}</span>
+              <button type="button" disabled={busy} onClick={() => { setRules(rules.filter((_, i) => i !== index)); clean(); }}>{t("Hapus")}</button>
+            </div>
+          ))}
+          <div className="row">
+            <label>{t("Header email")}
+              <select value={field} onChange={(event) => { setField(event.target.value as SieveRule["field"]); clean(); }}>
+                <option value="subject">{t("Subjek")}</option>
+                <option value="from">{t("Dari")}</option>
+                <option value="to">{t("Kepada")}</option>
+              </select>
+            </label>
+            <label>{t("Kondisi")}
+              <select value={op} onChange={(event) => { setOp(event.target.value as SieveRule["op"]); clean(); }}>
+                <option value="contains">{t("Mengandung")}</option>
+                <option value="is">{t("Sama dengan")}</option>
+              </select>
+            </label>
+            <label>{t("Nilai")}
+              <input value={value} maxLength={120} placeholder={t("promo")} onChange={(event) => { setValue(event.target.value); clean(); }} />
+            </label>
+            <label>{t("Tindakan")}
+              <select value={action} onChange={(event) => { setAction(event.target.value as SieveRule["action"]); clean(); }}>
+                <option value="folder">{t("Pindahkan ke folder")}</option>
+                <option value="discard">{t("Buang")}</option>
+              </select>
+            </label>
+            {action === "folder" && <label>{t("Tujuan")}
+              <input value={target} maxLength={64} placeholder={t("Promo")} onChange={(event) => { setTarget(event.target.value); clean(); }} />
+            </label>}
+            <button type="button" disabled={busy || !validNew || rules.length >= 20} onClick={() => {
+              setRules([...rules, { field, op, value: value.trim(), action, target: action === "discard" ? "" : target.trim() }]);
+              setValue(""); setTarget(""); clean();
+            }}>{t("Tambah aturan")}</button>
+          </div>
+          <h4>{t("Balasan otomatis")}</h4>
+          <p>{t("Sieve mengirim balasan paling cepat sesuai interval hari yang dipilih untuk setiap pengirim. Balasan otomatis berhenti setelah aturan filter yang cocok dengan tindakan berhenti.")}</p>
+          <label><input type="checkbox" checked={vacation.enabled} onChange={(event) => { setVacation({ ...vacation, enabled: event.target.checked }); clean(); }} /> {t("Aktifkan balasan otomatis")}</label>
+          <label>{t("Subjek balasan")}
+            <input value={vacation.subject} maxLength={120} onChange={(event) => { setVacation({ ...vacation, subject: event.target.value }); clean(); }} />
+          </label>
+          <label>{t("Pesan balasan")}
+            <textarea rows={3} value={vacation.message} maxLength={1000} onChange={(event) => { setVacation({ ...vacation, message: event.target.value }); clean(); }} />
+          </label>
+          <label>{t("Ulangi setelah (hari)")}
+            <input type="number" min={1} max={30} value={vacation.days} onChange={(event) => { setVacation({ ...vacation, days: Number(event.target.value) }); clean(); }} />
+          </label>
+          <div className="row">
+            <button type="button" className="primary" disabled={busy} onClick={() => { void save(); }}>{t("Simpan filter")}</button>
+            <button type="button" disabled={busy} onClick={() => { void save([], { enabled: false, subject: "", message: "", days: 7 }, true); }}>{t("Kosongkan filter")}</button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function MailSettings({
   webmail, backups, setBackups, close,
   request,
@@ -632,6 +768,7 @@ export function MailSettings({
 
   const [remote, setRemote] = useState(false);
   const [history, selectHistory] = useState("");
+  const [filtersFor, setFiltersFor] = useState("");
   async function perform(body?: { action: string; address?: string; [key: string]: unknown }) {
     wait(true);
     fail("");
@@ -909,8 +1046,10 @@ export function MailSettings({
                 </>}
               </div>
               <button aria-label={t("Edit ") + address} onClick={() => startMailbox(item)}>{t("Edit")}</button>{" "}
+              <button aria-expanded={filtersFor === address} onClick={() => setFiltersFor(filtersFor === address ? "" : address)}>{t("Filter email")}</button>{" "}
               <button onClick={() => perform({ action: "backup", address })}>Backup</button>{" "}
               <button aria-expanded={history === address && !remote} onClick={() => history === address && !remote ? selectHistory("") : perform({action: "snapshots", address})}>{t("Restore")}</button>
+              {filtersFor === address && <SieveFilters address={address} request={request} />}
               {backups.filter(row => row.address === address).map(row =>
                 <p key={address}>{t("Backup S3 terakhir ·")} {row.automatic ? t("Otomatis") : t("Manual")} · {stamp(row.time)} · {row.cancelled ? t("Gagal · Retry dibatalkan") : row.error
                   ? t("Gagal") + (row.lastSuccess ? t(" · Terakhir berhasil ") + stamp(row.lastSuccess) : "")

@@ -45,7 +45,9 @@ jobs:
           python3 -B tests/cron.py
           python3 -B tests/siteguard.py
       - name: Uji domain email broker
-        run: python3 -B tests/mail-domains.py
+        run: |
+          python3 -B tests/mail-domains.py
+          python3 -B tests/mail-sieve.py
       - name: Uji penjadwal agen
         run: |
           python3 -B tests/agent-pool.py

@@ -28,6 +28,13 @@ install -d /opt/hera/lab
 install -m755 "$binary" /opt/hera/hera.new
 mv -T /opt/hera/hera.new /opt/hera/hera
 install -m644 lab/*.py lab/*.php lab/*.json /opt/hera/lab/
+# Mail helpers run from /opt/hera; keep them in step with the lab tree when the email module is installed.
+for name in mail-admin.py mailbox-backup.py mail-rate.py; do
+    install -m755 "lab/$name" "/opt/hera/$name"
+done
+if systemctl is-active --quiet hera-mail-admin; then
+    systemctl restart hera-mail-admin
+fi
 # The Module Manager runs the mail installer from here, so it needs its templates next to it.
 install -d /opt/hera/deploy
 rm -rf /opt/hera/deploy/mail

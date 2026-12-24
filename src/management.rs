@@ -206,6 +206,8 @@ pub async fn mail_change(
                 | "cancel_retry"
                 | "notice_recipient"
                 | "test_notice"
+                | "sieve_get"
+                | "sieve_save"
         )
     ) {
         return Err(INVALID);
@@ -290,7 +292,7 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
     if reply.0.get("error").is_none()
         && !matches!(
             action.as_str(),
-            "list" | "mail_status" | "backup_history" | "snapshots"
+            "list" | "mail_status" | "backup_history" | "snapshots" | "sieve_get"
         )
     {
         crate::log::event(
