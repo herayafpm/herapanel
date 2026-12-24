@@ -164,7 +164,11 @@ Buka **Keamanan situs** untuk situs yang siap pada frontend Nginx. Fitur ini bel
 
 ## Database khusus
 
-Menu **Database situs** menampilkan nama database bawaan untuk situs yang dapat dilihat akun Anda. Gunakan pencarian untuk menemukan domain, pemilik, atau nama database. Pemilik situs dan admin dapat memilih **Periksa database** untuk memeriksa keberadaan, jumlah tabel/view, dan perkiraan ukuran dari MariaDB pada saat itu. Pilih **Lihat tabel** untuk melihat dan menyaring metadata hingga 100 tabel/view; penyaringan hanya mencakup hasil yang sudah dimuat. Angka ukuran adalah perkiraan mesin database, bukan kuota. Pemeriksaan memerlukan panel dan agen yang diperbarui. Pembuatan database dan pengguna tambahan belum tersedia.
+Menu **Database situs** menampilkan nama database bawaan untuk situs yang dapat dilihat akun Anda. Gunakan pencarian untuk menemukan domain, pemilik, atau nama database. Pemilik situs dan admin dapat memilih **Periksa database** untuk memeriksa keberadaan, jumlah tabel/view, dan perkiraan ukuran dari MariaDB pada saat itu. Pilih **Lihat tabel** untuk melihat dan menyaring metadata hingga 100 tabel/view; penyaringan hanya mencakup hasil yang sudah dimuat. Angka ukuran adalah perkiraan mesin database, bukan kuota. Pemeriksaan memerlukan panel dan agen yang diperbarui. Pembuatan database baru dan phpMyAdmin belum tersedia.
+
+Pemilik situs dan admin juga dapat memilih **Pengguna database** untuk mengelola hingga 5 pengguna MariaDB tambahan bagi database situs tersebut. Akhiran nama 1–16 huruf kecil, angka atau garis bawah dan diawali huruf; nama lengkapnya `hp_panel_<id situs>_<akhiran>`. Hak akses hanya **Hanya baca** (`SELECT`) atau **Baca dan tulis** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) pada database situs itu saja. Kata sandi minimal 12 karakter, tidak disimpan atau ditampilkan panel, dan saat mengedit boleh dikosongkan untuk mempertahankan sandi lama. Menghapus pengguna membuat aplikasi yang memakai kredensial itu kehilangan akses.
+
+Pengguna database tambahan ikut dipindahkan saat database akun dipindah ke instance MariaDB khusus dan dihapus saat situs dibersihkan. Pengguna tidak termasuk dump backup/restore situs: restore pada instance yang sama mempertahankan pengguna, sedangkan pemulihan ke instance atau host lain memerlukan pembuatan ulang pengguna.
 
 ![Daftar tabel database dengan data contoh](screenshots/database-tabel.png)
 
