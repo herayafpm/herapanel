@@ -146,14 +146,24 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (body.kind === "bandwidth") {
           return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false } } });
         }
-        if (["sftp_accounts", "sftp_save", "sftp_delete"].includes(body.kind)) {
+        if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
           if (body.kind === "sftp_save") {
             const suffix = request.payload.suffix;
-            if (!sftpAccounts.some((account) => account.suffix === suffix)) sftpAccounts.push({ username: `hs_${body.site}_${suffix}`, suffix });
+            if (!sftpAccounts.some((account) => account.suffix === suffix)) sftpAccounts.push({ username: `hs_${body.site}_${suffix}`, suffix, keys: [] });
             sftpAccounts.sort((left, right) => left.suffix.localeCompare(right.suffix));
           } else if (body.kind === "sftp_delete") {
             sftpAccounts = sftpAccounts.filter((account) => account.suffix !== request.payload.suffix);
+          } else if (body.kind === "sftp_key_add") {
+            const account = sftpAccounts.find((item) => item.suffix === request.payload.suffix);
+            if (account) {
+              const parts = String(request.payload.key).trim().split(/\s+/);
+              const fingerprint = "SHA256:" + Buffer.from(request.payload.key).toString("base64").replace(/[^A-Za-z0-9+/]/g, "A").padEnd(43, "A").slice(0, 43);
+              if (!account.keys.some((key) => key.fingerprint === fingerprint)) account.keys.push({ fingerprint, type: parts[0] || "ssh-ed25519", comment: parts.slice(2).join(" ") });
+            }
+          } else if (body.kind === "sftp_key_delete") {
+            const account = sftpAccounts.find((item) => item.suffix === request.payload.suffix);
+            if (account) account.keys = account.keys.filter((key) => key.fingerprint !== request.payload.fingerprint);
           }
           return route.fulfill({ json: { state: "done", result: { accounts: sftpAccounts } } });
         }
@@ -714,6 +724,21 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByText("hs_1_app", { exact: true }).waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "Sandi-Sftp-123!" });
     await page.getByRole("button", { name: "Edit hs_1_app" }).click();
+    await page.getByRole("heading", { name: "Kunci publik SSH", exact: true }).waitFor();
+    await page.getByText("Belum ada kunci SSH.").waitFor();
+    const sftpPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIui-test ui@test";
+    await page.getByLabel("Kunci publik SSH", { exact: true }).fill(sftpPublicKey);
+    await page.getByRole("button", { name: "Tambah kunci SSH", exact: true }).click();
+    await page.getByText("Kunci SSH ditambahkan.", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_key_add").at(-1).payload, { suffix: "app", key: sftpPublicKey });
+    await page.locator(".fileline").filter({ hasText: "ssh-ed25519" }).filter({ hasText: "ui@test" }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: /^Hapus kunci SSH SHA256:/ }).click();
+    await page.getByText("Kunci SSH dihapus.", { exact: true }).waitFor();
+    const removedKey = opsRequests.filter((entry) => entry.kind === "sftp_key_delete").at(-1).payload;
+    assert.equal(removedKey.suffix, "app");
+    assert.match(removedKey.fingerprint, /^SHA256:[A-Za-z0-9+/]{43}$/);
+    await page.getByText("Belum ada kunci SSH.").waitFor();
     await page.getByRole("button", { name: "Simpan perubahan", exact: true }).click();
     await page.getByText("Akun SFTP diperbarui.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "" });

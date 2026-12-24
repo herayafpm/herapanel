@@ -292,7 +292,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
           job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload',
-                          'sftp_accounts', 'sftp_save', 'sftp_delete'))).fetchone()
+                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -389,6 +389,10 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return {'accounts': sftpauth.save(site['linux_user'], data), 'message': 'Akun SFTP tersimpan.'}
     if kind=='sftp_delete':
         return {'accounts': sftpauth.delete(site['linux_user'], data), 'message': 'Akun SFTP dihapus.'}
+    if kind=='sftp_key_add':
+        return {'accounts': sftpauth.add_key(site['linux_user'], data), 'message': 'Kunci SSH ditambahkan.'}
+    if kind=='sftp_key_delete':
+        return {'accounts': sftpauth.delete_key(site['linux_user'], data), 'message': 'Kunci SSH dihapus.'}
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':

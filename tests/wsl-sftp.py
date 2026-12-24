@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -15,6 +17,7 @@ from hera_bind import HOST, PORT
 
 SITE = 3
 DOMAIN = 'selaras.example'
+AUTHORIZED = Path('/etc/ssh/hera-sftp-authorized-keys')
 
 
 def api(method, endpoint, body=None, cookie='', expected=200):
@@ -60,6 +63,19 @@ def sftp_run(username, password, commands, folder, expected=0):
     return result
 
 
+def sftp_key_run(username, key_file, commands, folder, expected=0):
+    result = subprocess.run(['sftp', '-i', str(key_file), '-P', '2222',
+                             '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                             '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+                             '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no',
+                             '-o', 'ConnectTimeout=8', f'{username}@127.0.0.1'],
+                            cwd=folder, input='\n'.join(commands) + '\n',
+                            capture_output=True, text=True, timeout=30)
+    if (expected == 0 and result.returncode != 0) or (expected != 0 and result.returncode == 0):
+        raise AssertionError((result.returncode, result.stdout[-400:], result.stderr[-400:]))
+    return result
+
+
 def main():
     suffix = secrets.token_hex(3)
     base = 'a' + suffix
@@ -69,15 +85,24 @@ def main():
     password = 'Sandi-Sftp-123!'
     username = 'hs_3_' + base
     folder = Path(tempfile.mkdtemp(prefix='hera-sftp-test-'))
+    key_file = folder / 'id_ed25519'
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'lab sftp', '-f', str(key_file)], check=True)
+    public_line = Path(str(key_file) + '.pub').read_text().strip()
     (folder / 'up.txt').write_text('upload-via-sftp')
     test_name = 'sftp-' + suffix + '.txt'
     put_name = 'sftp-put-' + suffix + '.txt'
+    key_put_name = 'sftp-key-put-' + suffix + '.txt'
     try:
         api('POST', 'ops', dict(site=SITE, kind='sftp_accounts', payload={}), other, expected=403)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x'}), other, expected=403)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_key_delete', payload={'suffix': base, 'fingerprint': 'x'}), other, expected=403)
         assert op(owner, SITE, 'sftp_accounts', {}) == {'accounts': []}
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': 'a' * 13, 'password': password}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_delete', payload={'suffix': 'x', 'extra': 1}), owner, expected=400)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x' * 4097}), owner, expected=400)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x', 'extra': 1}), owner, expected=400)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_key_delete', payload={'suffix': base, 'fingerprint': 'A' * 101}), owner, expected=400)
         assert 'error' in op(owner, SITE, 'sftp_save', {'suffix': 'Bad', 'password': password})
         assert 'error' in op(owner, SITE, 'sftp_save', {'suffix': base, 'password': 'pendek'})
         assert 'error' in op(owner, SITE, 'sftp_save', {'suffix': base, 'password': ''})
@@ -87,16 +112,41 @@ def main():
         content = base64.b64encode(b'site-content').decode()
         assert 'version' in op(admin, SITE, 'write', {'path': existing, 'content': content})
         created = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': password})
-        assert created['accounts'] == [{'username': username, 'suffix': base}], created
+        assert created['accounts'] == [{'username': username, 'suffix': base, 'keys': []}], created
         site_user = pwd.getpwnam('hp_panel_3')
         assert pwd.getpwnam(username).pw_uid == site_user.pw_uid
         assert os.path.ismount('/var/lib/hera-sftp/hp_panel_3/home')
         assert username in Path('/etc/ssh/hera-sftp_config').read_text()
 
+        assert 'error' in op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': 'bukan-kunci'})
+        assert 'error' in op(owner, SITE, 'sftp_key_add', {'suffix': 'tidakada', 'key': public_line})
+        added = op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': '  ' + public_line + '  '})
+        assert len(added['accounts'][0]['keys']) == 1, added
+        key_info = added['accounts'][0]['keys'][0]
+        assert re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}', key_info['fingerprint']) and key_info['type'] == 'ssh-ed25519' and key_info['comment'] == 'lab sftp', key_info
+        auth_file = AUTHORIZED / username
+        assert auth_file.read_text() == public_line + '\n'
+        assert stat.S_IMODE(auth_file.stat().st_mode) == 0o644 and auth_file.stat().st_uid == 0
+        assert 'error' in op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': public_line})
+
         sftp_run(username, password, [f'get {existing} got.txt', f'put {folder / "up.txt"} {put_name}',
                                      'pwd'], folder)
         assert (folder / 'got.txt').read_text() == 'site-content'
         assert op(admin, SITE, 'read', {'path': put_name})['content'] == base64.b64encode(b'upload-via-sftp').decode()
+        # An added SSH key logs in over SFTP only; removing it revokes access immediately.
+        sftp_key_run(username, key_file, [f'get {existing} got-key.txt', f'put {folder / "up.txt"} {key_put_name}', 'pwd'], folder)
+        assert (folder / 'got-key.txt').read_text() == 'site-content'
+        assert op(admin, SITE, 'read', {'path': key_put_name})['content'] == base64.b64encode(b'upload-via-sftp').decode()
+        key_shell = subprocess.run(['ssh', '-i', str(key_file), '-p', '2222',
+                                    '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                                    '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+                                    '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no',
+                                    f'{username}@127.0.0.1', 'id'], capture_output=True, text=True, timeout=20)
+        assert key_shell.returncode != 0 and 'uid=' not in key_shell.stdout, (key_shell.stdout, key_shell.stderr)
+        removed_key = op(owner, SITE, 'sftp_key_delete', {'suffix': base, 'fingerprint': key_info['fingerprint']})
+        assert removed_key['accounts'][0]['keys'] == [] and not auth_file.exists()
+        sftp_key_run(username, key_file, ['pwd'], folder, expected=1)
+        assert 'error' in op(owner, SITE, 'sftp_key_delete', {'suffix': base, 'fingerprint': key_info['fingerprint']})
         # The chroot hides host files, and the forced command refuses shell commands.
         escaped = sftp_run(username, password, ['get /etc/passwd escaped.txt'], folder, expected=0)
         assert not (folder / 'escaped.txt').exists()
@@ -119,19 +169,26 @@ def main():
         assert 'Maksimal 5' in op(owner, SITE, 'sftp_save', {'suffix': 'z' + suffix, 'password': 'Sandi-Sftp-789!'})['error']
         for item in other_suffixes:
             op(owner, SITE, 'sftp_delete', {'suffix': item})
+        assert 'error' not in op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': public_line})
+        assert auth_file.exists()
         removed = op(owner, SITE, 'sftp_delete', {'suffix': base})
-        assert removed['accounts'] == []
+        assert removed['accounts'] == [] and not auth_file.exists()
         assert not os.path.ismount('/var/lib/hera-sftp/hp_panel_3/home')
         assert not Path('/etc/ssh/hera-sftp_config').read_text().count('Match User hs_3_')
         sftp_run(username, new_password, ['pwd'], folder, expected=1)
-        print('PASS SFTP accounts: chroot, shared UID, no shell, password rotation, limit and cleanup', flush=True)
+        print('PASS SFTP accounts: chroot, shared UID, no shell, password rotation, SSH keys, limit and cleanup', flush=True)
     finally:
         try:
             for account in op(admin, SITE, 'sftp_accounts', {})['accounts']:
                 op(admin, SITE, 'sftp_delete', {'suffix': account['suffix']})
         except Exception as error:
             print('sftp cleanup account error', error)
-        for name in (existing, put_name):
+        for item in [base] + other_suffixes:
+            try:
+                (AUTHORIZED / ('hs_3_' + item)).unlink(missing_ok=True)
+            except OSError:
+                pass
+        for name in (existing, put_name, key_put_name):
             try:
                 op(admin, SITE, 'file_trash', {'path': name})
             except Exception:

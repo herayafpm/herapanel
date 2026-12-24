@@ -39,7 +39,8 @@ type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
 type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
 type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
-type SftpAccount = { username: string; suffix: string };
+type SftpKey = { fingerprint: string; type: string; comment: string };
+type SftpAccount = { username: string; suffix: string; keys: SftpKey[] };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -163,6 +164,7 @@ export function Operations({
     [sftpEditing, setSftpEditing] = useState(""),
     [sftpSuffix, setSftpSuffix] = useState(""),
     [sftpPassword, setSftpPassword] = useState(""),
+    [sftpKey, setSftpKey] = useState(""),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -405,10 +407,19 @@ export function Operations({
   useEffect(() => {
     action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
   }, []);
+  function resetSftpForm() {
+    setSftpEditing("");
+    setSftpSuffix("");
+    setSftpPassword("");
+    setSftpKey("");
+  }
   function parseSftp(result: any): SftpAccount[] {
     if (!result || !Array.isArray(result.accounts) || result.accounts.length > 5 || result.accounts.some((account: any) =>
       !account || typeof account.suffix !== "string" || !/^[a-z][a-z0-9_]{0,11}$/.test(account.suffix)
-      || typeof account.username !== "string" || account.username !== "hs_" + site.id + "_" + account.suffix))
+      || typeof account.username !== "string" || account.username !== "hs_" + site.id + "_" + account.suffix
+      || !Array.isArray(account.keys) || account.keys.length > 5 || account.keys.some((key: any) =>
+        !key || typeof key.fingerprint !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(key.fingerprint)
+        || typeof key.type !== "string" || !key.type || typeof key.comment !== "string")))
       throw Error(t("Respons akun SFTP tidak valid."));
     return result.accounts;
   }
@@ -416,11 +427,6 @@ export function Operations({
     const result = await run("sftp_accounts", {});
     const accounts = parseSftp(result);
     setSftpAccounts(accounts);
-  }
-  function resetSftpForm() {
-    setSftpEditing("");
-    setSftpSuffix("");
-    setSftpPassword("");
   }
   function saveSftp() {
     action(async () => {
@@ -440,6 +446,25 @@ export function Operations({
       notify(t("Akun SFTP dihapus."));
     });
   }
+  function addSftpKey() {
+    if (!sftpEditing) return;
+    action(async () => {
+      const result = await run("sftp_key_add", { suffix: sftpEditing, key: sftpKey });
+      setSftpAccounts(parseSftp(result));
+      setSftpKey("");
+      notify(t("Kunci SSH ditambahkan."));
+    });
+  }
+  function deleteSftpKey(fingerprint: string) {
+    if (!sftpEditing) return;
+    if (!window.confirm(t("Hapus kunci SSH ini? Akses dengan kunci tersebut akan ditolak."))) return;
+    action(async () => {
+      const result = await run("sftp_key_delete", { suffix: sftpEditing, fingerprint });
+      setSftpAccounts(parseSftp(result));
+      notify(t("Kunci SSH dihapus."));
+    });
+  }
+  const editingSftp = sftpEditing ? (sftpAccounts ?? []).find((account) => account.suffix === sftpEditing) : undefined;
   async function loadLog(kind: LogKind = "access") {
     const result: LogData = await run("logs", { log: kind });
     setLogKind(kind);
@@ -1441,13 +1466,13 @@ export function Operations({
         {tab === 10 && (
           <>
             <h3>{t("Akun SFTP")}</h3>
-            <p>{t("Akun SFTP tambahan memakai UID situs yang sama, dibatasi chroot ke folder situs, dan hanya dapat memakai SFTP tanpa shell. Layanan OpenSSH SFTP lokal harus aktif; maksimal 5 akun per situs. Kata sandi minimal 12 karakter dan tidak ditampilkan setelah disimpan.")}</p>
+            <p>{t("Akun SFTP tambahan memakai UID situs yang sama, dibatasi chroot ke folder situs, dan hanya dapat memakai SFTP tanpa shell. Layanan OpenSSH SFTP lokal harus aktif; maksimal 5 akun per situs. Kata sandi minimal 12 karakter dan tidak ditampilkan setelah disimpan. Kunci publik SSH dapat ditambahkan ke akun untuk masuk tanpa sandi.")}</p>
             {sftpAccounts === null && <p>{t("Memuat akun SFTP…")}</p>}
             {sftpAccounts && !sftpAccounts.length && <p>{t("Belum ada akun SFTP tambahan.")}</p>}
             {(sftpAccounts ?? []).map((account) => (
               <div className="fileline" key={account.username}>
                 <span><b>{account.username}</b> · {t("Hanya SFTP")}</span>
-                <button type="button" aria-label={t("Edit ") + account.username} onClick={() => { setSftpEditing(account.suffix); setSftpSuffix(account.suffix); setSftpPassword(""); fail(""); notify(""); }}>{t("Edit")}</button>
+                <button type="button" aria-label={t("Edit ") + account.username} onClick={() => { setSftpEditing(account.suffix); setSftpSuffix(account.suffix); setSftpPassword(""); setSftpKey(""); fail(""); notify(""); }}>{t("Edit")}</button>
                 <button type="button" className="danger" aria-label={t("Hapus ") + account.username} onClick={() => deleteSftp(account)}>{t("Hapus")}</button>
               </div>
             ))}
@@ -1458,6 +1483,21 @@ export function Operations({
               <p>{t("1–12 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
               <label>{sftpEditing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={!sftpEditing} minLength={12} maxLength={128} value={sftpPassword} onChange={(event) => setSftpPassword(event.target.value)} /></label>
               <p>{t("Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.")}</p>
+              {sftpEditing && (
+                <>
+                  <h4>{t("Kunci publik SSH")}</h4>
+                  <p>{t("Tempel satu kunci publik OpenSSH untuk akun SFTP ini agar dapat masuk tanpa sandi. Maksimal 5 kunci per akun; kunci publik tidak bersifat rahasia.")}</p>
+                  {!editingSftp?.keys.length && <p>{t("Belum ada kunci SSH.")}</p>}
+                  {(editingSftp?.keys ?? []).map((key) => (
+                    <div className="fileline" key={key.fingerprint}>
+                      <span><code>{key.type}</code>{key.comment ? " · " + key.comment : ""} · <code>{key.fingerprint}</code></span>
+                      <button type="button" className="danger" aria-label={t("Hapus kunci SSH") + " " + key.fingerprint} onClick={() => deleteSftpKey(key.fingerprint)}>{t("Hapus")}</button>
+                    </div>
+                  ))}
+                  <label>{t("Kunci publik SSH")}<textarea rows={3} maxLength={4096} value={sftpKey} onChange={(event) => setSftpKey(event.target.value)} /></label>
+                  <button type="button" onClick={addSftpKey} disabled={busy || !sftpKey.trim()}>{t("Tambah kunci SSH")}</button>
+                </>
+              )}
               <div className="row">
                 {sftpEditing && <button type="button" onClick={resetSftpForm}>{t("Batal")}</button>}
                 <button type="submit" className="primary" disabled={!sftpSuffix.trim() || (!sftpEditing && !sftpPassword)}>{sftpEditing ? t("Simpan perubahan") : t("Tambah akun SFTP")}</button>
