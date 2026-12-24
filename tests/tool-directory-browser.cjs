@@ -173,7 +173,22 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     });
     await page.goto("https://panel.test/");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#/home");
     assert.equal(await page.locator(".category-shortcuts a").count(), 5);
+    assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["Situs dan domain", "File dan deployment", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);
+    await page.getByRole("button", { name: "Atur urutan kelompok", exact: true }).click();
+    await page.locator(".tool-group").filter({ hasText: "Situs dan domain" }).getByRole("button", { name: "Turun", exact: true }).click();
+    assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["File dan deployment", "Situs dan domain", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("hera.groups.order") || "[]")), ["files", "sites", "accounts", "services", "preferences"]);
+    await page.locator(".tool-group").filter({ hasText: "Situs dan domain" }).getByRole("button", { name: "Naik", exact: true }).click();
+    assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["Situs dan domain", "File dan deployment", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);
+    await page.getByRole("button", { name: "Selesai mengatur urutan", exact: true }).click();
+    await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
+    await page.waitForFunction(() => location.hash === "#/site");
+    assert.equal(await page.getByRole("heading", { name: "Situs web", exact: true }).count(), 1);
+    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.waitForFunction(() => location.hash === "#/home");
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     if (process.env.HERA_SCREENSHOT) await page.screenshot({ path: process.env.HERA_SCREENSHOT, fullPage: true });
     const capture = async (name, fullPage = false) => {
       if (process.env.HERA_SCREENSHOT_DIR) {
@@ -540,6 +555,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "DNS & HTTPS", exact: true }).click();
     await page.getByRole("heading", { name: "DNS publik dan sertifikat" }).waitFor();
     await capture("dns");
+    assert.equal(new URL(page.url()).hash, "#/site/1/4");
+    await page.reload();
+    await page.getByRole("heading", { name: "DNS publik dan sertifikat" }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "site page overflows on mobile");
     await page.setViewportSize({ width: 1280, height: 850 });

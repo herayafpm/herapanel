@@ -84,11 +84,13 @@ export function Operations({
   close,
   refresh,
   initialTab = 0,
+  onTabChange,
 }: {
   site: Site;
   close: () => void;
   refresh: () => void;
   initialTab?: number;
+  onTabChange?: (tab: number) => void;
 }) {
   const [tab, select] = useState(initialTab),
     [busy, wait] = useState(false),
@@ -411,6 +413,7 @@ export function Operations({
               if (i === tab || !discard()) return;
               reset();
               select(i);
+              onTabChange?.(i);
               action(i === 0 ? () => list() : reload);
             }}
           >

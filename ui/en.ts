@@ -1132,4 +1132,9 @@ export const en: Record<string, string> = {
   "Respons filter tidak valid.": "Invalid filter response.",
   "Filter email tersimpan.": "Email filters saved.",
   "Filter panel dikosongkan.": "Panel filters cleared.",
+  "Selesai mengatur urutan": "Done arranging order",
+  "Atur urutan kelompok": "Arrange group order",
+  "Gunakan tombol Naik dan Turun untuk mengubah urutan kelompok alat. Urutan disimpan di peramban ini.": "Use the Move up and Move down buttons to change the tool group order. The order is saved in this browser.",
+  "Naik": "Move up",
+  "Turun": "Move down",
 };

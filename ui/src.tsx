@@ -70,6 +70,19 @@ const labels = {
 };
 const titles = { site: "situs", account: "akun", plan: "paket" };
 const icons = { home: "home", site: "globe", account: "users", plan: "box" };
+type Route = { page: Page; site?: number; tab?: number };
+function routeFromHash(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  if (parts[0] === "site" && /^[1-9][0-9]{0,11}$/.test(parts[1] ?? "")) {
+    const tab = /^[0-9]$/.test(parts[2] ?? "") ? Number(parts[2]) : 0;
+    return { page: "site", site: Number(parts[1]), tab: Math.min(tab, 7) };
+  }
+  const page = parts[0];
+  return { page: page === "site" || page === "account" || page === "plan" ? page : "home" };
+}
+function routePage(page: Page, customer: boolean): Page {
+  return customer && (page === "account" || page === "plan") ? "home" : page;
+}
 const api = async (path: string, body?: object) => {
   const res = await fetch(
     "/api/" + path,
@@ -204,8 +217,22 @@ function Dashboard({
   set: (v: Session | null) => void;
   passwordExit: (success: boolean) => void;
 }) {
-  const [tools,manageSite] = useState<Item|null>(null);
-  const [toolTab, setToolTab] = useState(0);
+  const initialRoute = useRef(routeFromHash(typeof window === "undefined" ? "" : window.location.hash)).current;
+  const initialSite = initialRoute.site && me.role === "admin" && me.linux
+    ? me.sites.find((site) => site.id === initialRoute.site && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase) ?? null
+    : null;
+  const startPage = initialSite ? "site" : routePage(initialRoute.page, me.role === "customer");
+  const [tools, manageSite] = useState<Item | null>(initialSite);
+  const [toolTab, setToolTab] = useState(initialRoute.tab ?? 0);
+  const [ordering, setOrdering] = useState(false);
+  const [groupOrder, setGroupOrder] = useState<string[]>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("hera.groups.order") || "[]");
+      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const [pickTab, setPickTab] = useState<number | null>(null);
   const [dbAccount,openDb] = useState<Item|null>(null);
   const [databaseInventory, showDatabaseInventory] = useState(false);
@@ -229,7 +256,7 @@ function Dashboard({
     return () => { active = false; clearInterval(timer); };
   }, [me.mail, me.id, mail]);
   const failures = backups.filter(row => row.error || row.pendingError).length;
-  const [page, jump] = useState<Page>("home"),
+  const [page, jump] = useState<Page>(startPage),
     [filter, search] = useState(""),
     [edit, open] = useState<Edit | null>(null);
   const [error, fail] = useState(""),
@@ -258,6 +285,8 @@ function Dashboard({
     notify("");
     fail("");
     document.body.classList.remove("open");
+    const target = p === "home" ? "#/home" : "#/" + p;
+    if (typeof window !== "undefined" && window.location.hash !== target) window.history.pushState(null, "", target);
     scrollTo(0, 0);
   }
   function form(v: Edit | null) {
@@ -317,6 +346,33 @@ function Dashboard({
       document.body.classList.remove("open", "slim");
     };
   }, [busy, edit, me.linux, passwordOpen, mfaOpen]);
+  useEffect(() => {
+    const target = tools ? `#/site/${tools.id}/${toolTab}` : page === "home" ? "#/home" : `#/${page}`;
+    if (window.location.hash !== target) window.history.replaceState(null, "", target);
+  }, [page, tools, toolTab]);
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash.startsWith("#tools-")) return;
+      const next = routeFromHash(window.location.hash);
+      if (next.site) {
+        if (tools && tools.id === next.site) return;
+        if (me.role === "admin" && me.linux) {
+          const site = me.sites.find((item) => item.id === next.site && item.state === "ready" && !item.blocked && !item.paused && !item.deletePhase);
+          if (site) {
+            setToolTab(next.tab ?? 0);
+            manageSite(site);
+            jump("site");
+            return;
+          }
+        }
+      }
+      manageSite(null);
+      setToolTab(0);
+      jump(routePage(next.page, me.role === "customer"));
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [me, tools]);
   const add = (k: Kind) => form({ kind: k });
   const heading = page === "home" ? homeTitle : t(labels[page]);
   const q = filter.trim().toLowerCase();
@@ -331,7 +387,7 @@ function Dashboard({
       setPickTab(tab);
     }
   }
-  const groups = [
+  const baseGroups = [
     { id: "sites", name: t("Situs dan domain"), items: [
       { name: t("Situs web"), icon: "globe", run: () => nav("site") },
       { name: t("Tambah situs"), icon: "home", run: () => add("site") },
@@ -358,8 +414,22 @@ function Dashboard({
       { name: t("Ubah kata sandi"), icon: "shield", run: () => showPassword(true) },
       { name: t("Verifikasi dua faktor"), icon: "shield", run: () => showMfa(true) },
     ] },
-  ].map((group) => ({ ...group, items: group.items.filter((item) => !q || group.name.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) }))
-   .filter((group) => group.items.length > 0);
+  ];
+  const groups = baseGroups
+    .map((group) => ({ ...group, items: group.items.filter((item) => !q || group.name.toLowerCase().includes(q) || item.name.toLowerCase().includes(q)) }))
+    .filter((group) => group.items.length > 0)
+    .sort((a, b) => {
+      const left = groupOrder.indexOf(a.id), right = groupOrder.indexOf(b.id);
+      return (left < 0 ? Number.MAX_SAFE_INTEGER : left) - (right < 0 ? Number.MAX_SAFE_INTEGER : right);
+    });
+  function moveGroup(id: string, delta: number) {
+    const ids = groups.map((group) => group.id);
+    const index = ids.indexOf(id), target = index + delta;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    setGroupOrder(ids);
+    localStorage.setItem("hera.groups.order", JSON.stringify(ids));
+  }
   const show = (k: Kind) => {
     const rows = lists[k].filter((x) =>
       [x.name, x.domain, x.app, x.mode, x.package, x.owner, x.by].some((s) =>
@@ -481,7 +551,7 @@ function Dashboard({
   const workspace = (content: React.ReactNode) => <main className="workspace"><div className="workspace-brand"><Logo /></div>{content}</main>;
   if (databaseInventory && me.linux) return workspace(<DatabaseInventory sites={me.sites} admin={admin} actorId={me.id} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />);
   if (dbAccount) return workspace(<DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />);
-  if (tools) return workspace(<Operations site={tools} initialTab={toolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);
+  if (tools) return workspace(<Operations site={tools} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);
   if (pickTab !== null) return workspace(<SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />);
   if (modulesOpen) return workspace(<Modules close={() => showModules(false)} />);
   if (monitoring) return workspace(<Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />);
@@ -610,14 +680,23 @@ function Dashboard({
             <div className="directory-layout">
               <div className="tool-directory">
                 <div className="directory-heading">
-                  <div><h2>{t("Semua alat")}</h2><p>{t("Temukan dan buka alat yang tersedia untuk akun Anda.")}</p></div>
+                  <div className="row between">
+                    <div><h2>{t("Semua alat")}</h2><p>{t("Temukan dan buka alat yang tersedia untuk akun Anda.")}</p></div>
+                    {!q && <button type="button" className="secondary" onClick={() => setOrdering(!ordering)}>{ordering ? t("Selesai mengatur urutan") : t("Atur urutan kelompok")}</button>}
+                  </div>
+                  {ordering && !q && <p>{t("Gunakan tombol Naik dan Turun untuk mengubah urutan kelompok alat. Urutan disimpan di peramban ini.")}</p>}
                 </div>
                 {!q && <div className="category-shortcuts" aria-label={t("Kategori alat")}>
                   {groups.map((group) => <a key={group.id} href={`#tools-${group.id}`}>{group.name}</a>)}
                 </div>}
-                {groups.map((group) => (
+                {groups.map((group, groupIndex) => (
                   <section id={`tools-${group.id}`} className="tool-group card" key={group.id}>
-                    <h3>{group.name}<small>{group.items.length} {t("alat")}</small></h3>
+                    <h3>{group.name}<small>{group.items.length} {t("alat")}</small>
+                      {ordering && !q && <span className="row" style={{ display: "inline-flex", gap: 4, marginLeft: 8 }}>
+                        <button type="button" disabled={groupIndex === 0} onClick={() => moveGroup(group.id, -1)}>{t("Naik")}</button>
+                        <button type="button" disabled={groupIndex === groups.length - 1} onClick={() => moveGroup(group.id, 1)}>{t("Turun")}</button>
+                      </span>}
+                    </h3>
                     <div className="tool-grid">
                       {group.items.map((item) => (
                         <button key={item.name} className="tool-item" onClick={item.run}>
