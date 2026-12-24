@@ -27,6 +27,7 @@ COPY_ENTRY_LIMIT = 2000
 COPY_DEPTH_LIMIT = 16
 ZIP_LIMIT = 64 * 1024 * 1024
 TAR_LIMIT = 64 * 1024 * 1024
+GZIP_LIMIT = 64 * 1024 * 1024
 USAGE_ENTRY_LIMIT = 10000
 USAGE_ROOT_LIMIT = 2000
 USAGE_DEPTH_LIMIT = 16
@@ -407,6 +408,119 @@ def tar_write_mode(name):
     if lower.endswith(('.tar.xz', '.txz')):
         return 'w:xz'
     raise ValueError('Tujuan arsip tidak valid.')
+
+
+def is_gzip_archive(name):
+    lower = name.lower()
+    return lower.endswith('.gz') and not lower.endswith('.tar.gz')
+
+
+def create_gzip(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and is_gzip_archive(target.name),
+            'Tujuan arsip tidak valid.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'GZIP hanya untuk satu berkas biasa.')
+                require(info.st_size <= GZIP_LIMIT, 'Ukuran berkas maksimum 64 MiB untuk GZIP.')
+                temporary = '.hera-upload-' + secrets.token_hex(16)
+                out = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dst)
+                try:
+                    with os.fdopen(out, 'wb') as stream:
+                        with gzip.GzipFile(filename='', mode='wb', fileobj=stream, mtime=int(info.st_mtime)) as archive:
+                            remaining = info.st_size
+                            while remaining > 0:
+                                chunk = os.read(fd, min(65536, remaining))
+                                require(chunk, 'Berkas sumber berubah atau terlalu besar.')
+                                archive.write(chunk)
+                                remaining -= len(chunk)
+                        after = os.fstat(fd)
+                        current = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                        require((after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                                (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                                (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino),
+                                'Berkas sumber berubah atau terlalu besar.')
+                        stream.flush()
+                        require(stream.tell() <= GZIP_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+                        os.fsync(stream.fileno())
+                    rename_no_replace(dst, temporary, dst, target.name)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=dst)
+                    except FileNotFoundError:
+                        pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
+
+
+def extract_gzip(args):
+    source = safe(args.get('path'), check_links=False)
+    target = safe(args.get('target'), check_links=False)
+    require(source.parts and target.parts and source != target and is_gzip_archive(source.name),
+            'Jalur arsip tidak valid.')
+    parent = parent_fd(source)
+    try:
+        dst = parent_fd(target)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa.')
+                require(info.st_size <= GZIP_LIMIT, 'Ukuran arsip maksimum 64 MiB.')
+                temporary = '.hera-upload-' + secrets.token_hex(16)
+                try:
+                    try:
+                        with os.fdopen(os.dup(fd), 'rb') as raw:
+                            with gzip.GzipFile(fileobj=raw) as archive:
+                                out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                              0o600, dir_fd=dst)
+                                with os.fdopen(out, 'wb') as dest:
+                                    copied = 0
+                                    while True:
+                                        chunk = archive.read(65536)
+                                        if not chunk:
+                                            break
+                                        copied += len(chunk)
+                                        require(copied <= GZIP_LIMIT, 'Ukuran ekstraksi maksimum 64 MiB.')
+                                        dest.write(chunk)
+                                    dest.flush()
+                                    os.fsync(dest.fileno())
+                    except (gzip.BadGzipFile, EOFError, zlib.error):
+                        raise ValueError('Arsip GZIP tidak valid atau tidak didukung.') from None
+                    except OSError as error:
+                        if error.errno is None:
+                            raise ValueError('Arsip GZIP tidak valid atau tidak didukung.') from None
+                        raise
+                    after = os.fstat(fd)
+                    current = os.stat(source.name, dir_fd=parent, follow_symlinks=False)
+                    require((after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
+                            (info.st_size, info.st_mtime_ns, info.st_ctime_ns) and
+                            (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino),
+                            'Arsip sumber berubah saat dibaca.')
+                    rename_no_replace(dst, temporary, dst, target.name)
+                finally:
+                    try:
+                        os.unlink(temporary, dir_fd=dst)
+                    except FileNotFoundError:
+                        pass
+                return {}
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dst)
+    finally:
+        os.close(parent)
 
 
 class BoundedReader:
@@ -1161,10 +1275,18 @@ def files(kind,args):
         return disk_usage(args)
     if kind == 'file_zip':
         target = args.get('target')
-        return create_tar(args) if isinstance(target, str) and is_tar_archive(target) else create_zip(args)
+        if isinstance(target, str) and is_tar_archive(target):
+            return create_tar(args)
+        if isinstance(target, str) and is_gzip_archive(target):
+            return create_gzip(args)
+        return create_zip(args)
     if kind == 'file_unzip':
         source = args.get('path')
-        return extract_tar(args) if isinstance(source, str) and is_tar_archive(source) else extract_zip(args)
+        if isinstance(source, str) and is_tar_archive(source):
+            return extract_tar(args)
+        if isinstance(source, str) and is_gzip_archive(source):
+            return extract_gzip(args)
+        return extract_zip(args)
     if kind == 'file_chmod':
         return permissions(args)
     if kind in ('file_trash', 'trash_list', 'trash_restore', 'trash_delete'):

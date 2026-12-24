@@ -111,6 +111,12 @@ for sid in (1,3):
     assert 'error' not in op(sid,'file_zip',path=moved_folder,target=tar_archive)
     assert 'error' not in op(sid,'file_unzip',path=tar_archive,target=tar_extracted)
     assert op(sid,'read',path=tar_extracted+'/'+moved_folder+'/inside.txt')['content']=='Qg=='
+    gzip_file = 'test-gzip-' + secrets.token_hex(5) + '.txt'
+    assert 'version' in op(sid, 'write', path=gzip_file, content='aGVsbG8=')
+    assert 'error' not in op(sid, 'file_zip', path=gzip_file, target=gzip_file + '.gz')
+    assert 'error' not in op(sid, 'file_unzip', path=gzip_file + '.gz', target=gzip_file + '.out')
+    assert op(sid, 'read', path=gzip_file + '.out')['content'] == 'aGVsbG8='
+    assert 'error' in op(sid, 'file_unzip', path=gzip_file + '.gz', target=gzip_file + '.out')
     assert 'error' not in op(sid,'file_trash',path=moved_folder)
     entry=next(row for row in op(sid,'trash_list')['entries'] if row['path']==moved_folder)
     assert entry['folder'] and not entry['empty']

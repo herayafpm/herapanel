@@ -47,7 +47,11 @@ function transferLabel(kind: TransferKind, folder?: boolean) {
 }
 function isArchive(name: string) {
   const lower = name.toLowerCase();
-  return [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"].some((suffix) => lower.endsWith(suffix));
+  return [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".gz"].some((suffix) => lower.endsWith(suffix));
+}
+function isGzipArchive(name: string) {
+  const lower = name.toLowerCase();
+  return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP"];
 function encode(data: Uint8Array) {
@@ -711,12 +715,14 @@ export function Operations({
                   <p>{t("Masukkan jalur tujuan relatif terhadap direktori utama. Nama yang sudah ada tidak akan ditimpa.")}</p>
                   {transfer.folder && transfer.kind === "file_move" && <p>{t("Seluruh isi folder ikut dipindahkan, termasuk berkas tersembunyi. Pemindahan folder aplikasi dapat menghentikan situs.")}</p>}
                   {transfer.folder && transfer.kind === "file_copy" && <p>{t("Salinan dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak. Izin salinan menjadi privat.")}</p>}
-                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, atau .txz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
+                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, .txz, atau .gz (satu berkas biasa). Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
                   {transfer.kind === "file_zip" && transfer.folder && <p>{t("Simpan arsip di luar folder sumber.")}</p>}
-                  {transfer.kind === "file_unzip" && <p>{t("Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.")}</p>}
+                  {transfer.kind === "file_unzip" && (isGzipArchive(transfer.name)
+                    ? <p>{t("Tujuan harus berupa nama berkas baru di folder yang sudah ada; berkas hasil memakai izin privat. Arsip GZIP tunggal dibatasi 64 MiB. Tautan dan nama terlindungi ditolak.")}</p>
+                    : <p>{t("Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.")}</p>)}
                   {(transfer.kind === "file_zip" || transfer.kind === "file_unzip") && <p>{t("Jeda perubahan pada sumber selama proses; operasi ini bukan snapshot.")}</p>}
                   <label>{t("Jalur tujuan")}
-                    <input value={destination} onChange={(event) => setDestination(event.target.value)} placeholder={transfer.kind === "file_zip" ? t("contoh/arsip.zip") : transfer.kind === "file_unzip" ? t("contoh/folder-hasil") : t("contoh/foto.jpg")} />
+                    <input value={destination} onChange={(event) => setDestination(event.target.value)} placeholder={transfer.kind === "file_zip" ? t("contoh/arsip.zip") : transfer.kind === "file_unzip" ? (isGzipArchive(transfer.name) ? t("contoh/berkas.txt") : t("contoh/folder-hasil")) : t("contoh/foto.jpg")} />
                   </label>
                   <div className="row">
                     <button type="button" onClick={() => { setTransfer(null); setDestination(""); fail(""); }}>{t("Batal")}</button>

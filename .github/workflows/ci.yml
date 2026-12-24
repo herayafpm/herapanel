@@ -66,6 +66,7 @@ jobs:
           python3 -B tests/sitefiles-permissions.py
           python3 -B tests/sitefiles-zip.py
           python3 -B tests/sitefiles-tar.py
+          python3 -B tests/sitefiles-gzip.py
           python3 -B tests/sitefiles-usage.py
           python3 -B tests/sitefiles-upload.py
           python3 -B tests/sitefiles-list.py
