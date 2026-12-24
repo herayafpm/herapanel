@@ -60,6 +60,7 @@ def record_sql(query, sock=None):
 siterestore.sql = record_sql
 purge.dbusers.drop_all = lambda name, sock: 0
 siterestore.mount_unit = lambda site: 'srv-hera-sites-' + site['linux_user'] + '.mount'
+purge.sftpauth.cleanup_site = lambda name: None
 siterestore.maintenance = lambda name: False
 
 

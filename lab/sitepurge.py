@@ -19,6 +19,7 @@ import dbusers
 import dirprotect
 import ipblock
 import public_site
+import sftpauth
 import sitelogs
 import siteops
 import siterestore
@@ -89,6 +90,8 @@ def runtime(site):
 
 
 def volume(site):
+    name = site['linux_user']
+    sftpauth.cleanup_site(name)
     unit = siterestore.mount_unit(site)
     run('systemctl', 'disable', '--now', unit, check=False)
     unlink(UNITS / unit)

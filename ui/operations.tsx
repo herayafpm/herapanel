@@ -39,6 +39,7 @@ type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
 type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
 type PhpConfig = { memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
+type SftpAccount = { username: string; suffix: string };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -53,7 +54,7 @@ function isGzipArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -157,6 +158,10 @@ export function Operations({
     [phpUpload, setPhpUpload] = useState(8),
     [phpPost, setPhpPost] = useState(8),
     [phpMax, setPhpMax] = useState(30),
+    [sftpAccounts, setSftpAccounts] = useState<SftpAccount[] | null>(null),
+    [sftpEditing, setSftpEditing] = useState(""),
+    [sftpSuffix, setSftpSuffix] = useState(""),
+    [sftpPassword, setSftpPassword] = useState(""),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -368,6 +373,10 @@ export function Operations({
     setLogData(null);
     setCertPem("");
     setKeyPem("");
+    setSftpAccounts(null);
+    setSftpEditing("");
+    setSftpSuffix("");
+    setSftpPassword("");
   }
   function exit() {
     if (!busy && discard()) close();
@@ -393,8 +402,43 @@ export function Operations({
     notify(t("Draf yang belum disimpan dipulihkan."));
   }
   useEffect(() => {
-    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : reload);
+    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
   }, []);
+  function parseSftp(result: any): SftpAccount[] {
+    if (!result || !Array.isArray(result.accounts) || result.accounts.length > 5 || result.accounts.some((account: any) =>
+      !account || typeof account.suffix !== "string" || !/^[a-z][a-z0-9_]{0,11}$/.test(account.suffix)
+      || typeof account.username !== "string" || account.username !== "hs_" + site.id + "_" + account.suffix))
+      throw Error(t("Respons akun SFTP tidak valid."));
+    return result.accounts;
+  }
+  async function loadSftp() {
+    const result = await run("sftp_accounts", {});
+    const accounts = parseSftp(result);
+    setSftpAccounts(accounts);
+  }
+  function resetSftpForm() {
+    setSftpEditing("");
+    setSftpSuffix("");
+    setSftpPassword("");
+  }
+  function saveSftp() {
+    action(async () => {
+      const result = await run("sftp_save", { suffix: sftpSuffix, password: sftpPassword });
+      setSftpAccounts(parseSftp(result));
+      if (sftpEditing) notify(t("Akun SFTP diperbarui."));
+      else notify(t("Akun SFTP ditambahkan."));
+      resetSftpForm();
+    });
+  }
+  function deleteSftp(account: SftpAccount) {
+    if (!window.confirm(t("Hapus akun SFTP ini? Sesi SFTP yang aktif akan terputus."))) return;
+    action(async () => {
+      const result = await run("sftp_delete", { suffix: account.suffix });
+      setSftpAccounts(parseSftp(result));
+      if (sftpEditing === account.suffix) resetSftpForm();
+      notify(t("Akun SFTP dihapus."));
+    });
+  }
   async function loadLog(kind: LogKind = "access") {
     const result: LogData = await run("logs", { log: kind });
     setLogKind(kind);
@@ -527,7 +571,7 @@ export function Operations({
               reset();
               select(i);
               onTabChange?.(i);
-              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : reload);
+              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : reload);
             }}
           >
             {t(name)}
@@ -1383,6 +1427,33 @@ export function Operations({
             </div>
             <p>{t("post_max_size harus sama atau lebih besar dari upload_max_filesize.")}</p>
             <button type="button" className="primary" onClick={savePhp}>{t("Simpan konfigurasi PHP")}</button>
+          </>
+        )}
+        {tab === 10 && (
+          <>
+            <h3>{t("Akun SFTP")}</h3>
+            <p>{t("Akun SFTP tambahan memakai UID situs yang sama, dibatasi chroot ke folder situs, dan hanya dapat memakai SFTP tanpa shell. Layanan OpenSSH SFTP lokal harus aktif; maksimal 5 akun per situs. Kata sandi minimal 12 karakter dan tidak ditampilkan setelah disimpan.")}</p>
+            {sftpAccounts === null && <p>{t("Memuat akun SFTP…")}</p>}
+            {sftpAccounts && !sftpAccounts.length && <p>{t("Belum ada akun SFTP tambahan.")}</p>}
+            {(sftpAccounts ?? []).map((account) => (
+              <div className="fileline" key={account.username}>
+                <span><b>{account.username}</b> · {t("Hanya SFTP")}</span>
+                <button type="button" aria-label={t("Edit ") + account.username} onClick={() => { setSftpEditing(account.suffix); setSftpSuffix(account.suffix); setSftpPassword(""); fail(""); notify(""); }}>{t("Edit")}</button>
+                <button type="button" className="danger" aria-label={t("Hapus ") + account.username} onClick={() => deleteSftp(account)}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <form onSubmit={(event) => { event.preventDefault(); saveSftp(); }}>
+              <h4>{sftpEditing ? t("Edit akun SFTP") : t("Tambah akun SFTP")}</h4>
+              <p>{t("Nama pengguna:")} <code>{"hs_" + site.id + "_" + (sftpSuffix || "…")}</code></p>
+              <label>{t("Akhiran akun SFTP")}<input value={sftpSuffix} readOnly={!!sftpEditing} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setSftpSuffix(event.target.value); fail(""); notify(""); }} /></label>
+              <p>{t("1–12 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
+              <label>{sftpEditing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={!sftpEditing} minLength={12} maxLength={128} value={sftpPassword} onChange={(event) => setSftpPassword(event.target.value)} /></label>
+              <p>{t("Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.")}</p>
+              <div className="row">
+                {sftpEditing && <button type="button" onClick={resetSftpForm}>{t("Batal")}</button>}
+                <button type="submit" className="primary" disabled={!sftpSuffix.trim() || (!sftpEditing && !sftpPassword)}>{sftpEditing ? t("Simpan perubahan") : t("Tambah akun SFTP")}</button>
+              </div>
+            </form>
           </>
         )}
       </fieldset>

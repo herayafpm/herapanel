@@ -27,6 +27,7 @@ import isolation as linux
 import phpconfig
 import public_site
 import redirects
+import sftpauth
 import sitelogs
 import webserver
 
@@ -290,7 +291,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
          WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
-          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload'))).fetchone()
+          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload',
+                          'sftp_accounts', 'sftp_save', 'sftp_delete'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -380,6 +382,13 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return sitelogs.summary(site['linux_user'])
     if kind=='cert_upload':
         return save_certificate(site, data, reload)
+    if kind=='sftp_accounts':
+        require(data == {}, 'Permintaan akun SFTP tidak valid.')
+        return {'accounts': sftpauth.list_accounts(site['linux_user'])}
+    if kind=='sftp_save':
+        return {'accounts': sftpauth.save(site['linux_user'], data), 'message': 'Akun SFTP tersimpan.'}
+    if kind=='sftp_delete':
+        return {'accounts': sftpauth.delete(site['linux_user'], data), 'message': 'Akun SFTP dihapus.'}
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':

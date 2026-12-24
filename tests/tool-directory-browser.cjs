@@ -44,6 +44,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let blockedIps = [];
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
+  let sftpAccounts = [];
   let phpInfo = { memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
@@ -144,6 +145,17 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         if (body.kind === "bandwidth") {
           return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false } } });
+        }
+        if (["sftp_accounts", "sftp_save", "sftp_delete"].includes(body.kind)) {
+          const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
+          if (body.kind === "sftp_save") {
+            const suffix = request.payload.suffix;
+            if (!sftpAccounts.some((account) => account.suffix === suffix)) sftpAccounts.push({ username: `hs_${body.site}_${suffix}`, suffix });
+            sftpAccounts.sort((left, right) => left.suffix.localeCompare(right.suffix));
+          } else if (body.kind === "sftp_delete") {
+            sftpAccounts = sftpAccounts.filter((account) => account.suffix !== request.payload.suffix);
+          }
+          return route.fulfill({ json: { state: "done", result: { accounts: sftpAccounts } } });
         }
         if (body.kind.startsWith("upload_")) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
@@ -689,6 +701,24 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByText("Konfigurasi PHP tersimpan.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
     assert.equal(await page.getByLabel("memory_limit (MiB)", { exact: true }).inputValue(), "128");
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "SFTP", exact: true }).click();
+    await page.getByRole("heading", { name: "Akun SFTP", exact: true }).waitFor();
+    await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
+    await page.getByLabel("Akhiran akun SFTP", { exact: true }).fill("app");
+    await page.getByLabel("Kata sandi", { exact: true }).fill("Sandi-Sftp-123!");
+    await page.getByRole("button", { name: "Tambah akun SFTP", exact: true }).click();
+    await page.getByText("Akun SFTP ditambahkan.").waitFor();
+    await page.getByText("hs_1_app", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "Sandi-Sftp-123!" });
+    await page.getByRole("button", { name: "Edit hs_1_app" }).click();
+    await page.getByRole("button", { name: "Simpan perubahan", exact: true }).click();
+    await page.getByText("Akun SFTP diperbarui.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "" });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Hapus hs_1_app" }).click();
+    await page.getByText("Akun SFTP dihapus.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_delete").at(-1).payload, { suffix: "app" });
+    await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
     await capture("situs");
