@@ -74,6 +74,13 @@ token = 'ab' * 16
 guarded = ols.render([model(restore=token)], root)['vhosts/hp_panel_1/vhconf.conf']
 check(f'RewriteCond %{{HTTP:X-Hera-Restore}} !^{token}$' in guarded, 'restore guard on the header')
 check(guarded.index('X-Hera-Restore') < guarded.index('RewriteRule ^/$'), 'checked before anything is served')
+redirected = ols.render([model(redirects=[
+    {'from': '/promo', 'to': '/baru', 'status': 301},
+    {'from': '/lama/*', 'to': 'https://example.org/base', 'status': 302},
+])], root)['vhosts/hp_panel_1/vhconf.conf']
+check(r'RewriteRule ^/promo$ /baru [R=301,L,QSA]' in redirected, 'exact redirect rule')
+check(r'RewriteRule ^/lama/(.*)$ https://example.org/base/$1 [R=302,L,QSA]' in redirected, 'prefix redirect rule')
+check(redirected.index('RewriteRule ^/promo$') < redirected.rindex('RewriteRule .* - [F]'), 'redirects run before the refusal')
 
 # Staging: login on the public site, none on the probe site, closed while no password exists.
 htpasswd = tmp / 'hp_panel_2.htpasswd'

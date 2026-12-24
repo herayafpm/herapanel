@@ -514,7 +514,6 @@ def save_ip_block(site, data, reload):
 
 def save_redirects(site, data, reload):
     require(isinstance(data, dict) and set(data) == {'rules'}, 'Permintaan pengalihan tidak valid.')
-    require(webserver.name() == 'nginx', 'Pengalihan belum didukung pada OpenLiteSpeed.')
     name = site['linux_user']
     rules = redirects.validate(data['rules'])
     previous = redirects.load(name)

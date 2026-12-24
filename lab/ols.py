@@ -53,6 +53,15 @@ def vhost(model, root, probe=False):
         rules += ['RewriteRule ^/$ /index.php [L]']
         if model['wordpress']:
             rules += [f'RewriteCond %{{REQUEST_URI}} {ASSET}', 'RewriteRule .* - [L]']
+        for rule in model.get('redirects', []):
+            flag = 'R=301' if rule['status'] == 301 else 'R=302'
+            if rule['from'].endswith('/*'):
+                base = rule['from'][:-2]
+                destination = rule['to'].rstrip('/') + '/$1'
+                rules += [f'RewriteRule ^{re.escape(base)}/(.*)$ {destination} [{flag},L,QSA]']
+            else:
+                query = '' if '?' in rule['to'] else ',QSA'
+                rules += [f"RewriteRule ^{re.escape(rule['from'])}$ {rule['to']} [{flag},L{query}]"]
         rules += ['RewriteRule .* - [F]']      # everything else, including a direct /index.php, is refused
     auth = noindex = ''
     realm = ''
