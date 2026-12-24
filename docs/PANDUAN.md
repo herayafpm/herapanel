@@ -182,6 +182,10 @@ Kolom volume dan inode menunjukkan penggunaan filesystem situs yang terpasang. K
 
 Peringatan volume dan inode muncul setelah penggunaan di atas 85% selama 10 menit. Peringatan baru ditutup setelah enam sampel normal; hilangnya data tidak dianggap sebagai pemulihan.
 
+## Log situs
+
+Admin dapat membuka tab **Log** pada halaman alat situs untuk melihat bagian akhir (maksimal 64 KiB) dari **Log akses** Nginx, **Log error Nginx**, atau **Log error PHP** situs. Log akses dan error Nginx ditulis per situs di `/var/log/hera-sites/` dan diputar otomatis pada ukuran 5 MiB dengan empat arsip terkompresi (`logrotate`). Log error PHP dibaca dari `php-errors.log` di volume situs. Tampilan ini hanya diagnostik baca dan tidak mengubah situs; log akses/error Nginx belum tersedia pada frontend OpenLiteSpeed.
+
 ## Module Manager
 
 Admin membuka **Module Manager**, memilih profil atau modul, lalu meninjau dependensi, konflik dan rencana. Panel menampilkan perintah yang dapat ditinjau dan dijalankan operator di server; memilih profil di dashboard tidak langsung memasang paket. Lihat [panduan modul](../deploy/MODULES.md) dan [OpenLiteSpeed eksperimental](../deploy/OPENLITESPEED.md).

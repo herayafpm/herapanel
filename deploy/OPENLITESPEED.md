@@ -51,7 +51,7 @@ dengan PHP-FPM dan situs HeraPanel.
   `/data/www/public/index.php`) tanpa memeriksa keberadaan berkas di host. Bila tidak, tidak ada situs yang menjawab.
 - `$_SERVER`/header, aset statis WordPress, login staging, urutan rewrite terhadap context, dan nama header.
 - Unit systemd (kapabilitas yang dibuang, `ProtectSystem=strict`) belum dicoba dengan proses OpenLiteSpeed nyata.
-- Pengalihan URL dari panel, perlindungan folder, dan blokir alamat IP saat ini ditolak pada mode OpenLiteSpeed karena baru dirender oleh frontend Nginx.
+- Pengalihan URL, perlindungan folder, dan blokir alamat IP dari panel saat ini ditolak pada mode OpenLiteSpeed karena baru dirender oleh frontend Nginx. Log akses/error Nginx per situs juga belum ditulis pada OpenLiteSpeed; tab **Log** tetap dapat menampilkan log error PHP dari volume situs.
 - Tidak ada ukuran RAM atau latensi dibanding Nginx.
 
 Karena itu modul ditandai **eksperimental** di Module Manager dan setiap rencana yang memuatnya membawa peringatan.
