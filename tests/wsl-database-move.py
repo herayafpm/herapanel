@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
 import agent
 import database
+import dbextra
 import dbmove
 import siteops
 import siterestore
@@ -76,6 +77,7 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
         siteops.BACKUPS = root / 'backups'
         siteops.CONFIG = root / 'config'
         siteops.CONFIG.mkdir()
+        dbextra.ROOT = root
 
         agent.dbpath = str(root / 'panel.sqlite')
         db = agent.connect()
@@ -95,6 +97,12 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
         for index, name in enumerate(names):
             siterestore.sql(f"INSERT INTO `{name}`.lab_check VALUES ({index + 1}, 'original')", shared)
         siterestore.sql('CREATE TABLE `hp_panel_1`.`Café` (id INT PRIMARY KEY) ENGINE=InnoDB', shared)
+        extra = dbextra.full_name('hp_panel_1', 'shop')
+        siterestore.sql(f"CREATE DATABASE `{extra}` CHARACTER SET utf8mb4; "
+                        f"CREATE TABLE `{extra}`.items (id INT PRIMARY KEY, marker VARCHAR(32)) ENGINE=InnoDB; "
+                        f"INSERT INTO `{extra}`.items VALUES (1, 'extra-original');", shared)
+        dbextra.grant('hp_panel_1', extra, shared)
+        dbextra.write_state('hp_panel_1', ['shop'])
 
         stopped = []
         assert dbmove.move(db, 2, agent.query, agent.descriptor, lambda site: stopped.append(site['linux_user']),
@@ -105,8 +113,11 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
             assert siterestore.sql(f'SELECT id,marker FROM `{name}`.lab_check', dedicated) == [f'{index + 1}\toriginal']
         assert not dbmove.present(dedicated, 'hp_panel_3')
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_3`.lab_check', shared) == ['3\toriginal']
+        assert siterestore.sql(f'SELECT id,marker FROM `{extra}`.items', dedicated) == ['1\textra-original']
+        assert dbextra.present(shared, extra)
 
         siterestore.sql("UPDATE `hp_panel_1`.lab_check SET marker='dedicated-only'", dedicated)
+        siterestore.sql(f"UPDATE `{extra}`.items SET marker='extra-dedicated'", dedicated)
         site = agent.descriptor(db.execute(agent.query + ' WHERE d.site=1').fetchone())
         inspection = siteops.inspect_database(site)
         assert inspection['present'] and inspection['tables'] >= 1 and inspection['bytes'] >= 0
@@ -165,6 +176,7 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
         assert dbmove.move(db, 2, agent.query, agent.descriptor, lambda site: None, lambda: None, root=root)
         assert db.execute('SELECT actual,leftover,state FROM dbmodes WHERE owner=2').fetchone()[:] == ('Shared', 'Dedicated', 'idle')
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_1`.lab_check', shared) == ['1\tdedicated-only']
+        assert siterestore.sql(f'SELECT id,marker FROM `{extra}`.items', shared) == ['1\textra-dedicated']
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_3`.lab_check', shared) == ['3\toriginal']
         # A failed verification must leave the current instance and other accounts intact.
         original_fingerprint = dbmove.fingerprint

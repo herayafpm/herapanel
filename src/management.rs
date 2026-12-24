@@ -1080,17 +1080,17 @@ pub async fn operations(
             .map_err(|e| db_error("operations.transaction", e))?;
         let user = actor(&db, &key)?;
         let site=input.site;
-        let own_database = matches!(input.kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases") && db.query_row(
+        let own_database = matches!(input.kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases") && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sites WHERE id=? AND owner=?)", params![site,user.id], |r| r.get::<_,bool>(0)
         ).map_err(|_|ERR)?;
         allowed(linux_enabled() && (user.role=="admin" || own_database))?;
         if let Some(job)=input.job {
             let (status,data,kind):(String,String,String)=db.query_row("SELECT state,result,kind FROM operations WHERE id=? AND site=? AND actor=? AND session=?",params![job,site,user.id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-            allowed(user.role == "admin" || matches!(kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases"))?;
+            allowed(user.role == "admin" || matches!(kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases"))?;
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
         let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"db_users"|"db_user_save"|"db_user_delete"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"redirect"|"cron"|"protect"|"ip_block"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change"|"logs"|"php_config"|"bandwidth"|"cert_upload"|"sftp_accounts"|"sftp_save"|"sftp_delete"|"sftp_key_add"|"sftp_key_delete"|"sftp_host_rotate"|"aliases") || !input.payload.is_object() {return Err(INVALID);}
+        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"db_users"|"db_user_save"|"db_user_delete"|"db_extras"|"db_extra_create"|"db_extra_delete"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"redirect"|"cron"|"protect"|"ip_block"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change"|"logs"|"php_config"|"bandwidth"|"cert_upload"|"sftp_accounts"|"sftp_save"|"sftp_delete"|"sftp_key_add"|"sftp_key_delete"|"sftp_host_rotate"|"aliases") || !input.payload.is_object() {return Err(INVALID);}
         if input.kind == "redirect" {
             let valid = input.payload.as_object().is_some_and(|p| p.len() == 1) &&
                 input.payload["rules"].as_array().is_some_and(|rules| rules.len() <= 50 && rules.iter().all(Value::is_object));
@@ -1141,6 +1141,13 @@ pub async fn operations(
         }
         if input.kind == "database_inspect" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
         if input.kind == "db_users" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
+        if input.kind == "db_extras" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
+        if matches!(input.kind.as_str(), "db_extra_create" | "db_extra_delete") {
+            let valid = input.payload.as_object().is_some_and(|p| p.len() == 1
+                && p.keys().all(|key| key.as_str() == "suffix")
+                && p.get("suffix").and_then(Value::as_str).is_some_and(|suffix| (1..=12).contains(&suffix.len())));
+            if !valid { return Err(INVALID); }
+        }
         if input.kind == "bandwidth" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
         if input.kind == "cert_upload" {
             let valid = input.payload.as_object().is_some_and(|p| p.len() == 2

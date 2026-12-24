@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 import database
+import dbextra
 import dbusers
 import siteops
 from siterestore import ident, lock_account, sql, tables, unlock_account
@@ -91,6 +92,7 @@ def move(db, owner, query, descriptor, stop, routes, root=None):
     sites = sites_of(db, query, descriptor, owner)
     work = Path(tempfile.mkdtemp(prefix='dbmove-', dir=root or siteops.ROOT))
     step, locked, copied = 'instance', [], []
+    copied_extra = []
     try:
         # Both instances must be up; the dedicated one is the source or the target.
         database.ensure_dedicated(owner, row['ram'])
@@ -102,20 +104,33 @@ def move(db, owner, query, descriptor, stop, routes, root=None):
             stop(site)
         # A site that was never installed has no database yet; setup creates it on the new instance.
         names = [site['linux_user'] for site in sites if present(src, site['linux_user'])]
+        extra_schemas = {}
+        for name in names:
+            extras = [schema for schema in dbextra.names(name) if dbextra.present(src, schema)]
+            if extras:
+                extra_schemas[name] = extras
         step = 'copy'
         for name in names:
             lock_account(name, src)
             locked.append(name)
         before = {name: fingerprint(src, name) for name in names}
+        before_extra = {schema: dbextra.fingerprint(src, schema)
+                        for schemas in extra_schemas.values() for schema in schemas}
         for name in names:
             copied.append(name)
             copy(name, src, dst, work)
+            for schema in extra_schemas.get(name, []):
+                copied_extra.append((name, schema))
+                dbextra.copy(name, schema, src, dst, work)
         for name in names:
             dbusers.copy_users(name, src, dst)
         step = 'verify'
         for name in names:
             if fingerprint(dst, name) != before[name]:
                 raise ValueError('Copy differs from the source: ' + name)
+        for schema, expected in before_extra.items():
+            if dbextra.fingerprint(dst, schema) != expected:
+                raise ValueError('Extra database copy differs from the source: ' + schema)
         step = 'switch'
         db.execute('BEGIN IMMEDIATE')
         try:
@@ -141,6 +156,11 @@ def move(db, owner, query, descriptor, stop, routes, root=None):
             try:
                 sql(f"DROP DATABASE IF EXISTS `{name}`;", dst)
                 dbusers.drop_all(name, dst)
+            except Exception:
+                traceback.print_exc()
+        for _, schema in copied_extra:
+            try:
+                dbextra.sql(f"DROP DATABASE IF EXISTS `{schema}`;\n", dst)
             except Exception:
                 traceback.print_exc()
         fail(db, owner, step)
@@ -171,6 +191,7 @@ def discard(db, owner, query, descriptor):
                     raise ValueError('Unexpected site name')
                 sql(f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';", database.endpoint)
                 dbusers.drop_all(name, database.endpoint)
+                dbextra.drop_all(name, database.endpoint)
     except Exception:
         traceback.print_exc()
         db.execute("UPDATE dbmodes SET state='failed',message=?,discard=0 WHERE owner=?", (MESSAGES['discard'], owner))

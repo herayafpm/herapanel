@@ -22,6 +22,7 @@ import bwhistory
 import cfdns
 import certupload
 import cron
+import dbextra
 import dbusers
 import dirprotect
 import ipblock
@@ -293,7 +294,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
-          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload',
+          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'db_extras', 'db_extra_create', 'db_extra_delete', 'bandwidth', 'cert_upload',
                           'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
@@ -323,6 +324,13 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return {'users': dbusers.save(site, data), 'message': 'Pengguna database tersimpan.'}
     if kind=='db_user_delete':
         return {'users': dbusers.delete(site, data), 'message': 'Pengguna database dihapus.'}
+    if kind=='db_extras':
+        require(data == {}, dbextra.ERROR_REQUEST)
+        return {'databases': dbextra.list_databases(site)}
+    if kind=='db_extra_create':
+        return {'databases': dbextra.create(site, data), 'message': 'Database tambahan dibuat.'}
+    if kind=='db_extra_delete':
+        return {'databases': dbextra.delete(site, data), 'message': 'Database tambahan dihapus.'}
     if kind in ('list','read','write','mkdir','file_search','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':

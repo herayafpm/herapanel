@@ -45,6 +45,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let blockedIps = [];
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
+  let extraDatabases = [];
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
@@ -144,6 +145,17 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
             databaseUsers = databaseUsers.filter((user) => user.suffix !== request.payload.suffix);
           }
           return route.fulfill({ json: { state: "done", result: { users: databaseUsers } } });
+        }
+        if (["db_extras", "db_extra_create", "db_extra_delete"].includes(body.kind)) {
+          const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
+          if (body.kind === "db_extra_create") {
+            const suffix = request.payload.suffix;
+            if (!extraDatabases.some((item) => item.suffix === suffix)) extraDatabases.push({ suffix, name: `hp_panel_${body.site}_${suffix}` });
+            extraDatabases.sort((left, right) => left.suffix.localeCompare(right.suffix));
+          } else if (body.kind === "db_extra_delete") {
+            extraDatabases = extraDatabases.filter((item) => item.suffix !== request.payload.suffix);
+          }
+          return route.fulfill({ json: { state: "done", result: { databases: extraDatabases } } });
         }
         if (body.kind === "bandwidth") {
           return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false,
@@ -337,6 +349,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByText("Pengguna database dihapus.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_delete").at(-1).payload, { suffix: "app" });
     await page.getByText("Belum ada pengguna database tambahan.").waitFor();
+    await page.getByRole("heading", { name: "Database tambahan", exact: true }).waitFor();
+    await page.getByText("Belum ada database tambahan.").waitFor();
+    await page.getByLabel("Akhiran database tambahan", { exact: true }).fill("archive");
+    await page.getByRole("button", { name: "Tambah database", exact: true }).click();
+    await page.getByText("Database tambahan dibuat.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_extra_create").at(-1).payload, { suffix: "archive" });
+    await page.getByText("hp_panel_1_archive", { exact: true }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Hapus hp_panel_1_archive" }).click();
+    await page.getByText("Database tambahan dihapus.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_extra_delete").at(-1).payload, { suffix: "archive" });
+    await page.getByText("Belum ada database tambahan.").waitFor();
     await page.getByRole("button", { name: "Kembali ke database" }).click();
     await page.getByRole("heading", { name: "Database situs" }).waitFor();
     await page.getByRole("button", { name: "Backup situs" }).click();

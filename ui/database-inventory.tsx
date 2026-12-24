@@ -14,6 +14,7 @@ export type DatabaseSite = {
 type DatabaseObject = { name: string; kind: "table" | "view" | "other"; bytes: number };
 type DatabaseInspection = { present: boolean; tables: number; bytes: number; time: number; items?: DatabaseObject[]; truncated?: boolean };
 type DatabaseUser = { name: string; suffix: string; privilege: "read" | "write" };
+type DatabaseExtra = { name: string; suffix: string };
 
 /** Inventory from the already role-filtered site list; this is not a live MariaDB inspection. */
 export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, backup }: {
@@ -39,6 +40,11 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
   const [userSuffix, setUserSuffix] = useState("");
   const [userPassword, setUserPassword] = useState("");
   const [userPrivilege, setUserPrivilege] = useState<"read" | "write">("write");
+  const [extras, setExtras] = useState<DatabaseExtra[] | null>(null);
+  const [extraSuffix, setExtraSuffix] = useState("");
+  const [extraBusy, setExtraBusy] = useState(false);
+  const [extraError, setExtraError] = useState("");
+  const [extraStatus, setExtraStatus] = useState("");
   const active = useRef(true);
   const pending = useRef(false);
   useEffect(() => () => { active.current = false; }, []);
@@ -150,6 +156,64 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     }
   }
 
+  function parseExtras(result: any, siteId: number): DatabaseExtra[] {
+    const pattern = new RegExp("^hp_panel_" + siteId + "_[a-z][a-z0-9_]{0,11}$");
+    if (!result || !Array.isArray(result.databases) || result.databases.length > 5 || result.databases.some((item: any) =>
+      !item || typeof item.suffix !== "string" || !/^[a-z][a-z0-9_]{0,11}$/.test(item.suffix)
+      || typeof item.name !== "string" || item.name !== "hp_panel_" + siteId + "_" + item.suffix || !pattern.test(item.name)))
+      throw Error(t("Respons database tambahan tidak valid."));
+    return result.databases;
+  }
+
+  async function loadExtras(siteId: number) {
+    setExtraBusy(true);
+    setExtraError("");
+    setExtraStatus("");
+    try {
+      const result = await operation(siteId, "db_extras", {});
+      if (result && active.current) setExtras(parseExtras(result, siteId));
+    } catch (exception) {
+      if (active.current) setExtraError((exception as Error).message);
+    } finally {
+      if (active.current) setExtraBusy(false);
+    }
+  }
+
+  async function submitExtra(siteId: number) {
+    if (extraBusy || !extraSuffix.trim()) return;
+    setExtraBusy(true);
+    setExtraError("");
+    setExtraStatus("");
+    try {
+      const result = await operation(siteId, "db_extra_create", { suffix: extraSuffix.trim() });
+      if (!result) return;
+      setExtras(parseExtras(result, siteId));
+      setExtraStatus(t("Database tambahan dibuat."));
+      setExtraSuffix("");
+    } catch (exception) {
+      if (active.current) setExtraError((exception as Error).message);
+    } finally {
+      if (active.current) setExtraBusy(false);
+    }
+  }
+
+  async function removeExtra(siteId: number, extra: DatabaseExtra) {
+    if (extraBusy || !window.confirm(t("Hapus database tambahan {name}? Seluruh tabel di dalamnya akan dihapus permanen.", { name: extra.name }))) return;
+    setExtraBusy(true);
+    setExtraError("");
+    setExtraStatus("");
+    try {
+      const result = await operation(siteId, "db_extra_delete", { suffix: extra.suffix });
+      if (!result) return;
+      setExtras(parseExtras(result, siteId));
+      setExtraStatus(t("Database tambahan dihapus."));
+    } catch (exception) {
+      if (active.current) setExtraError((exception as Error).message);
+    } finally {
+      if (active.current) setExtraBusy(false);
+    }
+  }
+
   function resetUserForm() {
     setEditingUser("");
     setUserSuffix("");
@@ -206,6 +270,25 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
           </div>
         </form>
       </fieldset>
+      <fieldset disabled={extraBusy}>
+        <h2>{t("Database tambahan")}</h2>
+        <p>{t("Buat hingga 5 database MariaDB tambahan untuk situs ini. Database dapat diakses oleh akun Linux situs melalui soket MariaDB lokal; pengguna database tambahan belum otomatis mendapat akses ke database ini.")}</p>
+        {extraError && <p className="database-error" role="alert">{t(extraError)}</p>}
+        {extraStatus && <p role="status">{extraStatus}</p>}
+        {extras === null && !extraError && <p className="database-empty">{t("Memuat database tambahan…")}</p>}
+        {extras && !extras.length && <p className="database-empty">{t("Belum ada database tambahan.")}</p>}
+        {extras && extras.length > 0 && <div className="database-list">{extras.map((extra) => <div className="database-object" key={extra.name}>
+          <div><bdi>{extra.name}</bdi><small>{t("Akun Linux situs")}</small></div>
+          <button type="button" className="danger" aria-label={t("Hapus ") + extra.name} onClick={() => { void removeExtra(usersSite, extra); }}>{t("Hapus")}</button>
+        </div>)}</div>}
+        <form onSubmit={(event) => { event.preventDefault(); void submitExtra(usersSite); }}>
+          <h2>{t("Tambah database tambahan")}</h2>
+          <p>{t("Nama lengkap:")} <code>{`hp_panel_${usersSite}_`}{extraSuffix || "…"}</code></p>
+          <label>{t("Akhiran database tambahan")}<input value={extraSuffix} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setExtraSuffix(event.target.value); setExtraError(""); setExtraStatus(""); }} /></label>
+          <p>{t("1–12 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
+          <button className="primary" disabled={extraBusy || !extraSuffix.trim()}>{t("Tambah database")}</button>
+        </form>
+      </fieldset>
     </section>;
   }
   if (detailSite !== null) {
@@ -259,7 +342,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
           <strong>{site.blocked || site.paused ? t("Ditangguhkan") : site.deletePhase ? t("Dalam penghapusan") : site.state === "ready" ? t("Siap") : site.state === "failed" ? t("Gagal") : site.state ? t("Diproses") : t("Belum diterapkan")}</strong>
           {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" disabled={checking !== null} aria-label={t("Periksa database ") + (site.domain || `#${site.id}`)} onClick={() => void inspect(site)}>{checking === site.id ? t("Memeriksa…") : t("Periksa database")}</button>}
           {(admin || site.ownerId === actorId) && inspections[site.id]?.present && inspections[site.id]?.items && <button type="button" onClick={() => { setObjectQuery(""); setDetailSite(site.id); }} aria-label={t("Lihat tabel ") + (site.domain || `#${site.id}`)}>{t("Lihat tabel")}</button>}
-          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" aria-label={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); void loadUsers(site.id); }}>{t("Pengguna database")}</button>}
+          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" aria-label={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); setExtras(null); setExtraSuffix(""); setExtraError(""); setExtraStatus(""); void loadUsers(site.id); void loadExtras(site.id); }}>{t("Pengguna database")}</button>}
           {admin && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" disabled={checking !== null} onClick={() => backup(site)}>{t("Backup situs")}</button>}
         </div>
       </article>)}

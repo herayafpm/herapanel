@@ -16,6 +16,7 @@ from pathlib import Path
 
 import aliases
 import cfdns
+import dbextra
 import dbusers
 import dirprotect
 import ipblock
@@ -108,7 +109,7 @@ def volume(site):
 def state_files(site):
     name = site['linux_user']
     for path in sorted(ROOT.glob(name + '.*')):
-        if path.name == name + '.purge':
+        if path.name in (name + '.purge', name + '.databases.json'):
             continue
         if path.is_dir() and not path.is_symlink():
             raise RuntimeError('Sisa pekerjaan lain ditemukan: ' + path.name)
@@ -117,13 +118,17 @@ def state_files(site):
 
 def database(site):
     name = site['linux_user']
+    sock = site.get('dbsock', siterestore.endpoint)
     drop = f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';"
-    siterestore.sql(drop, site.get('dbsock', siterestore.endpoint))
-    dbusers.drop_all(name, site.get('dbsock', siterestore.endpoint))
+    siterestore.sql(drop, sock)
+    dbusers.drop_all(name, sock)
+    dbextra.drop_all(site, sock)
     # An old copy that an admin has not discarded yet sits in the shared instance (dedicated ones are removed whole).
     if site.get('dbleft'):
         siterestore.sql(drop, site['dbleft'])
         dbusers.drop_all(name, site['dbleft'])
+        dbextra.drop_all(site, site['dbleft'])
+    dbextra.path_for(name).unlink(missing_ok=True)
 
 
 def dns(site):
