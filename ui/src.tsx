@@ -75,7 +75,7 @@ function routeFromHash(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
   if (parts[0] === "site" && /^[1-9][0-9]{0,11}$/.test(parts[1] ?? "")) {
     const tab = /^[0-9]$/.test(parts[2] ?? "") ? Number(parts[2]) : 0;
-    return { page: "site", site: Number(parts[1]), tab: Math.min(tab, 8) };
+    return { page: "site", site: Number(parts[1]), tab: Math.min(tab, 9) };
   }
   const page = parts[0];
   return { page: page === "site" || page === "account" || page === "plan" ? page : "home" };

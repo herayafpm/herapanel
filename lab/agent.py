@@ -23,6 +23,7 @@ import downloads
 import github_bridge
 import isolation as linux
 import modules
+import phpconfig
 import sitelogs
 import siterestore
 import sitepurge
@@ -155,7 +156,7 @@ def setup(site,row):
         raise RuntimeError('Identity mismatch')
     version = state/(name+'.v1')
     if not version.exists():
-        web.prepare_root(base,site,[])
+        web.prepare_root(base,site,[],phpconfig.load(name))
         version.touch()
     limits = f"CPUQuota={row['cpu']}%\nMemoryMax={row['ram']}M\nTasksMax={row['tasks']}"
     root = base/'php'/name

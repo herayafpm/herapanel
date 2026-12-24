@@ -44,6 +44,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let blockedIps = [];
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
+  let phpInfo = { memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
   let usagePath = "";
@@ -110,6 +111,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "cron") cronJobs = body.payload.jobs;
           if (body.kind === "protect") protect = { paths: body.payload.paths, users: body.payload.users.map((user) => user.name) };
           if (body.kind === "ip_block") blockedIps = body.payload.ips;
+          if (body.kind === "php_config") phpInfo = body.payload;
           return route.fulfill({ json: { job: 1 } });
         }
         if (body.kind === "logs") {
@@ -164,7 +166,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
           public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
-          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps } : {}),
+          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo } : {}),
           ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
           ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
@@ -659,6 +661,16 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByLabel("Jenis log", { exact: true }).selectOption("php");
     await page.getByText("Belum ada isi log.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "php" });
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "PHP", exact: true }).click();
+    await page.getByRole("heading", { name: "Konfigurasi PHP", exact: true }).waitFor();
+    await page.getByLabel("memory_limit (MiB)", { exact: true }).fill("128");
+    await page.getByLabel("upload_max_filesize (MiB)", { exact: true }).fill("16");
+    await page.getByLabel("post_max_size (MiB)", { exact: true }).fill("20");
+    await page.getByLabel("max_execution_time (detik)", { exact: true }).fill("60");
+    await page.getByRole("button", { name: "Simpan konfigurasi PHP", exact: true }).click();
+    await page.getByText("Konfigurasi PHP tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
+    assert.equal(await page.getByLabel("memory_limit (MiB)", { exact: true }).inputValue(), "128");
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
     await capture("situs");

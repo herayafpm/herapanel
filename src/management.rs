@@ -1087,7 +1087,7 @@ pub async fn operations(
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
         let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"db_users"|"db_user_save"|"db_user_delete"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"redirect"|"cron"|"protect"|"ip_block"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change"|"logs") || !input.payload.is_object() {return Err(INVALID);}
+        if !matches!(input.kind.as_str(),"info"|"database_inspect"|"db_users"|"db_user_save"|"db_user_delete"|"list"|"read"|"write"|"mkdir"|"file_search"|"disk_usage"|"file_copy"|"file_move"|"file_chmod"|"file_zip"|"file_unzip"|"file_trash"|"trash_list"|"trash_restore"|"trash_delete"|"upload_start"|"upload_chunk"|"upload_finish"|"upload_cancel"|"schedule"|"redirect"|"cron"|"protect"|"ip_block"|"git"|"publish"|"promote"|"rollback"|"backup"|"copy"|"restore"|"restore_full"|"restore_file"|"resize"|"dns"|"https"|"dns_setup"|"dns_disconnect"|"dns_list"|"dns_change"|"logs"|"php_config") || !input.payload.is_object() {return Err(INVALID);}
         if input.kind == "redirect" {
             let valid = input.payload.as_object().is_some_and(|p| p.len() == 1) &&
                 input.payload["rules"].as_array().is_some_and(|rules| rules.len() <= 50 && rules.iter().all(Value::is_object));
@@ -1124,6 +1124,15 @@ pub async fn operations(
         if input.kind == "logs" {
             let valid = input.payload.as_object().is_some_and(|p| p.len() == 1) &&
                 input.payload["log"].as_str().is_some_and(|kind| matches!(kind, "access" | "error" | "php"));
+            if !valid { return Err(INVALID); }
+        }
+        if input.kind == "php_config" {
+            let valid = input.payload.as_object().is_some_and(|p| p.len() == 4
+                && p.get("memory_limit").and_then(Value::as_i64).is_some_and(|value| (32..=1024).contains(&value))
+                && p.get("upload_max_filesize").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))
+                && p.get("post_max_size").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))
+                && p.get("max_execution_time").and_then(Value::as_i64).is_some_and(|value| (10..=300).contains(&value)))
+                && input.payload["post_max_size"].as_i64() >= input.payload["upload_max_filesize"].as_i64();
             if !valid { return Err(INVALID); }
         }
         if input.kind == "database_inspect" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}

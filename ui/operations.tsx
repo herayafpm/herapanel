@@ -24,6 +24,7 @@ type Info = {
   cron?: CronJob[];
   protect?: { paths: string[]; users: string[] };
   ips?: string[];
+  php?: PhpConfig;
 };
 type RedirectRule = { from: string; to: string; status: number };
 type CronJob = { schedule: string; command: string; enabled: boolean };
@@ -37,6 +38,7 @@ type UploadProgress = { name: string; offset: number; size: number; phase: "uplo
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
 type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
+type PhpConfig = { memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -47,7 +49,7 @@ function isArchive(name: string) {
   const lower = name.toLowerCase();
   return [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"].some((suffix) => lower.endsWith(suffix));
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -145,6 +147,10 @@ export function Operations({
     [blockIp, setBlockIp] = useState(""),
     [logKind, setLogKind] = useState<LogKind>("access"),
     [logData, setLogData] = useState<LogData | null>(null),
+    [phpMemory, setPhpMemory] = useState(64),
+    [phpUpload, setPhpUpload] = useState(8),
+    [phpPost, setPhpPost] = useState(8),
+    [phpMax, setPhpMax] = useState(30),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -406,6 +412,11 @@ export function Operations({
     setProtectPaths(next.protect?.paths ?? []);
     setProtectUsers((next.protect?.users ?? []).map((name) => ({ name, password: "", existing: true })));
     setBlockedIps(next.ips ?? []);
+    const php = next.php ?? { memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
+    setPhpMemory(php.memory_limit);
+    setPhpUpload(php.upload_max_filesize);
+    setPhpPost(php.post_max_size);
+    setPhpMax(php.max_execution_time);
   }
   function op(kind: string, payload: object = {}) {
     action(async () => {
@@ -464,6 +475,18 @@ export function Operations({
     action(async () => {
       await run("ip_block", { ips: next });
       notify(t("Aturan alamat IP tersimpan."));
+      await reload();
+    });
+  }
+  function savePhp() {
+    action(async () => {
+      await run("php_config", {
+        memory_limit: phpMemory,
+        upload_max_filesize: phpUpload,
+        post_max_size: phpPost,
+        max_execution_time: phpMax,
+      });
+      notify(t("Konfigurasi PHP tersimpan."));
       await reload();
     });
   }
@@ -1310,6 +1333,28 @@ export function Operations({
                 <pre className="log-view">{logData.text || t("Belum ada isi log.")}</pre>
               </>
             )}
+          </>
+        )}
+        {tab === 9 && (
+          <>
+            <h3>{t("Konfigurasi PHP")}</h3>
+            <p>{t("Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi PHP yang terpasang tetap.")}</p>
+            <div className="row">
+              <label>{t("memory_limit (MiB)")}
+                <input type="number" min={32} max={1024} value={phpMemory} onChange={(event) => setPhpMemory(Number(event.target.value))} />
+              </label>
+              <label>{t("upload_max_filesize (MiB)")}
+                <input type="number" min={1} max={512} value={phpUpload} onChange={(event) => setPhpUpload(Number(event.target.value))} />
+              </label>
+              <label>{t("post_max_size (MiB)")}
+                <input type="number" min={1} max={512} value={phpPost} onChange={(event) => setPhpPost(Number(event.target.value))} />
+              </label>
+              <label>{t("max_execution_time (detik)")}
+                <input type="number" min={10} max={300} value={phpMax} onChange={(event) => setPhpMax(Number(event.target.value))} />
+              </label>
+            </div>
+            <p>{t("post_max_size harus sama atau lebih besar dari upload_max_filesize.")}</p>
+            <button type="button" className="primary" onClick={savePhp}>{t("Simpan konfigurasi PHP")}</button>
           </>
         )}
       </fieldset>

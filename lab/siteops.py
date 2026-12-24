@@ -22,6 +22,8 @@ import cron
 import dbusers
 import dirprotect
 import ipblock
+import isolation as linux
+import phpconfig
 import public_site
 import redirects
 import sitelogs
@@ -305,7 +307,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
                     cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
-                    ips=ipblock.load(name))
+                    ips=ipblock.load(name), php=phpconfig.load(name))
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
@@ -370,6 +372,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='logs':
         require(isinstance(data, dict) and set(data) == {'log'}, 'Permintaan log tidak valid.')
         return sitelogs.read(site, data['log'])
+    if kind=='php_config':
+        return save_php_config(site, row, data, reload)
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':
@@ -385,6 +389,50 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='dns_change':
         return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
+
+
+def save_php_config(site, row, data, reload):
+    name = site['linux_user']
+    settings = phpconfig.validate(data)
+    previous = phpconfig.load(name)
+    root = linux.base / 'php' / name
+    pool = root / 'etc' / 'fpm.conf'
+    require(pool.is_file() and not pool.is_symlink(), 'Konfigurasi pool PHP situs tidak ditemukan.')
+    old_text = pool.read_text()
+    limits = f"CPUQuota={row['cpu']}%\nMemoryMax={row['ram']}M\nTasksMax={row['tasks']}"
+
+    def runtime():
+        if site['backend'] == 'systemd':
+            linux.native(site, root, limits)
+        elif site['backend'] == 'podman-rootless':
+            uid, _ = linux.account(name)
+            cache = ROOT / (name + '.v1.image')
+            old_image = cache.read_text() if cache.is_file() else None
+            linux.container(site, root, limits, uid)
+            new_image = linux.output(*linux.as_user(name, uid), 'podman', 'inspect',
+                                     '--format', '{{.Image}}', name)
+            cache.write_text(new_image)
+            if old_image and old_image != new_image:
+                subprocess.run([*linux.as_user(name, uid), 'podman', 'rmi', old_image],
+                               check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            raise ValueError('Backend situs tidak dikenal.')
+
+    phpconfig.save(name, settings)
+    try:
+        import web
+        web.refresh_php_config(linux.base, site, settings)
+        runtime()
+    except Exception:
+        phpconfig.save(name, previous)
+        try:
+            pool.write_text(old_text)
+            runtime()
+        except Exception:
+            traceback.print_exc()
+        raise
+    reload(site)
+    return {'php': settings, 'message': 'Konfigurasi PHP tersimpan.'}
 
 
 def save_protect(site, data, reload):

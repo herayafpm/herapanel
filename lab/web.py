@@ -8,6 +8,7 @@ from pathlib import Path
 
 import dirprotect
 import ipblock
+import phpconfig
 import redirects
 
 frontend = 'hera-nginx'
@@ -17,7 +18,8 @@ fpm = '/usr/sbin/php-fpm8.3'
 account_lock = threading.Lock()
 
 
-def prepare_root(base, site, names):
+def prepare_root(base, site, names, settings=None):
+    settings = phpconfig.validate(settings) if settings is not None else phpconfig.defaults()
     root = base / 'php' / site['linux_user']
     for folder in ('tmp', 'proc', 'dev', 'run/fpm', 'run/db', 'data', 'etc', 'app'):
         (root / folder).mkdir(parents=True, exist_ok=True)
@@ -57,8 +59,7 @@ env[HERA_DB] = {site['database']}
 env[HERA_PEERS] = {','.join(n for n in names if n != site['database']) or ','}
 env[HERA_SITE] = {site['site']}
 env[HERA_RUNTIME] = {site['backend']}
-php_admin_value[memory_limit] = 64M
-php_admin_flag[display_errors] = off
+{phpconfig.fpm_lines(settings)}php_admin_flag[display_errors] = off
 php_admin_flag[expose_php] = off
 """)
     (root / 'app/index.php').write_text("""<?php
@@ -91,6 +92,27 @@ echo json_encode(['opcache' => [
                   'sapi' => PHP_SAPI, 'php' => PHP_VERSION]);
 """)
     return root
+
+
+def refresh_php_config(base, site, settings):
+    """Rewrite the PHP-FPM pool values in a site root; the caller rebuilds or restarts the runtime."""
+    settings = phpconfig.validate(settings)
+    path = Path(base) / 'php' / site['linux_user'] / 'etc/fpm.conf'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Konfigurasi pool PHP situs tidak ditemukan.')
+    text = path.read_text()
+    values = {'memory_limit': f"{settings['memory_limit']}M",
+              'upload_max_filesize': f"{settings['upload_max_filesize']}M",
+              'post_max_size': f"{settings['post_max_size']}M",
+              'max_execution_time': str(settings['max_execution_time'])}
+    for key, value in values.items():
+        pattern = re.compile(rf'(?m)^php_admin_value\[{re.escape(key)}\] = .*$')
+        line = f'php_admin_value[{key}] = {value}'
+        if pattern.search(text):
+            text = pattern.sub(lambda _match: line, text, count=1)
+        else:
+            text = text.rstrip('\n') + '\n' + line + '\n'
+    path.write_text(text)
 
 
 def sockets(sites, suffix="lab"):
