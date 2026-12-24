@@ -45,6 +45,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
   let sftpAccounts = [];
+  let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
@@ -146,26 +147,36 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (body.kind === "bandwidth") {
           return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false } } });
         }
-        if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete"].includes(body.kind)) {
+        if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete", "sftp_host_rotate"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
+          const keySummary = (value) => {
+            const parts = String(value).trim().split(/\s+/);
+            const fingerprint = "SHA256:" + Buffer.from(String(value)).toString("base64").replace(/[^A-Za-z0-9+/]/g, "A").padEnd(43, "A").slice(0, 43);
+            return { fingerprint, type: parts[0] || "ssh-ed25519", comment: parts.slice(2).join(" ") };
+          };
           if (body.kind === "sftp_save") {
             const suffix = request.payload.suffix;
-            if (!sftpAccounts.some((account) => account.suffix === suffix)) sftpAccounts.push({ username: `hs_${body.site}_${suffix}`, suffix, keys: [] });
+            let account = sftpAccounts.find((item) => item.suffix === suffix);
+            if (!account) {
+              account = { username: `hs_${body.site}_${suffix}`, suffix, password: true, keys: [] };
+              sftpAccounts.push(account);
+            }
+            if (typeof request.payload.password_disabled === "boolean") account.password = !request.payload.password_disabled;
+            if (request.payload.key) account.keys.push(keySummary(request.payload.key));
             sftpAccounts.sort((left, right) => left.suffix.localeCompare(right.suffix));
           } else if (body.kind === "sftp_delete") {
             sftpAccounts = sftpAccounts.filter((account) => account.suffix !== request.payload.suffix);
           } else if (body.kind === "sftp_key_add") {
             const account = sftpAccounts.find((item) => item.suffix === request.payload.suffix);
-            if (account) {
-              const parts = String(request.payload.key).trim().split(/\s+/);
-              const fingerprint = "SHA256:" + Buffer.from(request.payload.key).toString("base64").replace(/[^A-Za-z0-9+/]/g, "A").padEnd(43, "A").slice(0, 43);
-              if (!account.keys.some((key) => key.fingerprint === fingerprint)) account.keys.push({ fingerprint, type: parts[0] || "ssh-ed25519", comment: parts.slice(2).join(" ") });
-            }
+            if (account && !account.keys.some((key) => key.fingerprint === keySummary(request.payload.key).fingerprint)) account.keys.push(keySummary(request.payload.key));
           } else if (body.kind === "sftp_key_delete") {
             const account = sftpAccounts.find((item) => item.suffix === request.payload.suffix);
             if (account) account.keys = account.keys.filter((key) => key.fingerprint !== request.payload.fingerprint);
+          } else if (body.kind === "sftp_host_rotate") {
+            const next = sftpHostKey.fingerprint[7] === "H" ? "G" : "H";
+            sftpHostKey = { ...sftpHostKey, fingerprint: "SHA256:" + next.repeat(43) };
           }
-          return route.fulfill({ json: { state: "done", result: { accounts: sftpAccounts } } });
+          return route.fulfill({ json: { state: "done", result: { accounts: sftpAccounts, host_key: sftpHostKey } } });
         }
         if (body.kind.startsWith("upload_")) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
@@ -716,6 +727,12 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.getByLabel("Versi PHP", { exact: true }).inputValue(), "8.4");
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "SFTP", exact: true }).click();
     await page.getByRole("heading", { name: "Akun SFTP", exact: true }).waitFor();
+    await page.locator("p").filter({ hasText: "Kunci host SSH SFTP:" }).filter({ hasText: "SHA256:" + "H".repeat(43) }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Rotasi kunci host", exact: true }).click();
+    await page.getByText("Kunci host SFTP dirotasi.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_host_rotate").at(-1).payload, {});
+    await page.locator("p").filter({ hasText: "Kunci host SSH SFTP:" }).filter({ hasText: "SHA256:" + "G".repeat(43) }).waitFor();
     await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
     await page.getByLabel("Akhiran akun SFTP", { exact: true }).fill("app");
     await page.getByLabel("Kata sandi", { exact: true }).fill("Sandi-Sftp-123!");
@@ -746,6 +763,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "Hapus hs_1_app" }).click();
     await page.getByText("Akun SFTP dihapus.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_delete").at(-1).payload, { suffix: "app" });
+    await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
+    await page.getByLabel("Akhiran akun SFTP", { exact: true }).fill("keyonly");
+    await page.getByRole("checkbox", { name: "Buat akun tanpa kata sandi (gunakan kunci SSH)", exact: true }).check();
+    const keyOnlyPublic = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIkey-only key@test";
+    await page.getByLabel("Kunci publik SSH", { exact: true }).fill(keyOnlyPublic);
+    await page.getByRole("button", { name: "Tambah akun SFTP", exact: true }).click();
+    await page.getByText("Akun SFTP ditambahkan.", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "keyonly", password: "", password_disabled: true, key: keyOnlyPublic });
+    await page.locator(".fileline").filter({ hasText: "hs_1_keyonly" }).filter({ hasText: "Tanpa sandi" }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Hapus hs_1_keyonly" }).click();
+    await page.getByText("Akun SFTP dihapus.", { exact: true }).waitFor();
     await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();

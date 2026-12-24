@@ -6,6 +6,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -15,6 +16,8 @@ from pathlib import Path
 ROOT = Path('/var/lib/hera-agent')
 JAIL_ROOT = Path('/var/lib/hera-sftp')
 AUTHORIZED = Path('/etc/ssh/hera-sftp-authorized-keys')
+HOST_KEY = Path('/etc/ssh/hera-sftp_host_ed25519_key')
+HOST_KEY_PUB = Path('/etc/ssh/hera-sftp_host_ed25519_key.pub')
 SITES = Path('/srv/hera/sites')
 SSHD = Path('/usr/sbin/sshd')
 SSH_CONFIG = Path('/etc/ssh/hera-sftp_config')
@@ -167,12 +170,23 @@ def validate_keys(value, accounts):
     return out
 
 
+def validate_disabled(value, accounts):
+    require(isinstance(value, list) and len(value) <= len(accounts), 'Data akun SFTP tidak valid.')
+    out = []
+    for suffix in value:
+        require(isinstance(suffix, str) and SUFFIX.fullmatch(suffix) is not None and suffix in accounts,
+                'Data akun SFTP tidak valid.')
+        out.append(suffix)
+    require(len(set(out)) == len(out), 'Data akun SFTP tidak valid.')
+    return sorted(out)
+
+
 def _load_document(site_name):
     path = state_path(site_name)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return [], {}
+        return [], {}, []
     except OSError:
         raise ValueError('Berkas akun SFTP tidak aman.') from None
     try:
@@ -185,12 +199,13 @@ def _load_document(site_name):
         try:
             value = json.loads(raw)
             if isinstance(value, list):
-                return validate_state(value), {}
+                return validate_state(value), {}, []
             require(isinstance(value, dict) and 'accounts' in value
-                    and set(value) <= {'accounts', 'keys'}, 'Berkas akun SFTP tidak valid.')
+                    and set(value) <= {'accounts', 'keys', 'password_disabled'}, 'Berkas akun SFTP tidak valid.')
             accounts = validate_state(value['accounts'])
             keys = validate_keys(value.get('keys', {}), accounts)
-            return accounts, keys
+            disabled = validate_disabled(value.get('password_disabled', []), accounts)
+            return accounts, keys, disabled
         except (ValueError, json.JSONDecodeError):
             raise ValueError('Berkas akun SFTP tidak valid.') from None
     except UnicodeDecodeError:
@@ -207,24 +222,30 @@ def load_keys(site_name):
     return _load_document(site_name)[1]
 
 
-def write_state(site_name, suffixes, keys=None):
+def load_disabled(site_name):
+    return _load_document(site_name)[2]
+
+
+def write_state(site_name, suffixes, keys=None, disabled=None):
     path = state_path(site_name)
     suffixes = validate_state(suffixes)
-    if keys is None:
-        try:
-            stored_keys = load_keys(site_name)
-        except ValueError:
-            stored_keys = {}
-    else:
-        stored_keys = keys
+    try:
+        _, existing_keys, existing_disabled = _load_document(site_name)
+    except ValueError:
+        existing_keys, existing_disabled = {}, []
+    stored_keys = existing_keys if keys is None else keys
+    stored_disabled = existing_disabled if disabled is None else disabled
     stored_keys = {suffix: value for suffix, value in stored_keys.items() if suffix in suffixes}
     stored_keys = validate_keys(stored_keys, suffixes)
+    stored_disabled = validate_disabled([suffix for suffix in stored_disabled if suffix in suffixes], suffixes)
     if not suffixes:
         path.unlink(missing_ok=True)
         return []
     document = dict(accounts=suffixes)
     if stored_keys:
         document['keys'] = stored_keys
+    if stored_disabled:
+        document['password_disabled'] = stored_disabled
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=ROOT)
     try:
@@ -244,8 +265,9 @@ def write_state(site_name, suffixes, keys=None):
 
 
 def list_accounts(site_name):
-    accounts, keys = _load_document(site_name)
+    accounts, keys, disabled = _load_document(site_name)
     return [dict(username=username_for(site_name, suffix), suffix=suffix,
+                 password=suffix not in disabled,
                  keys=[key_summary(parse_public_key(line)) for line in keys.get(suffix, [])])
             for suffix in accounts]
 
@@ -334,10 +356,104 @@ def remove_jail(site_name):
                 pass
 
 
+def _write_private(path, data, mode):
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+    try:
+        os.fchmod(fd, mode)
+        if os.geteuid() == 0:
+            os.fchown(fd, 0, 0)
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _host_key_info():
+    require(not HOST_KEY.is_symlink() and not HOST_KEY_PUB.is_symlink(), 'Kunci host SSH SFTP tidak aman.')
+    require(HOST_KEY.is_file() and HOST_KEY_PUB.is_file(), 'Kunci host SSH belum tersedia.')
+    if os.geteuid() == 0:
+        stat_info = HOST_KEY.stat()
+        require(stat_info.st_uid == 0 and not stat_info.st_mode & 0o077, 'Kunci host SSH SFTP tidak aman.')
+    info = parse_public_key(HOST_KEY_PUB.read_text(encoding='utf-8').strip())
+    require(info['type'] == 'ssh-ed25519', 'Kunci host SSH tidak valid.')
+    return info
+
+
+def host_key_info():
+    try:
+        return key_summary(_host_key_info())
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
+def _generate_host_key(directory):
+    require(directory.is_dir() and not directory.is_symlink(), 'Kunci host SSH belum tersedia.')
+    workspace = Path(tempfile.mkdtemp(prefix='hera-sftp-host-', dir=directory))
+    try:
+        key = workspace / 'key'
+        run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'hera-sftp host key', '-f', str(key))
+        public = Path(str(key) + '.pub').read_text(encoding='utf-8').strip()
+        info = parse_public_key(public)
+        require(info['type'] == 'ssh-ed25519', 'Kunci host SSH tidak valid.')
+        return key.read_bytes(), (public + '\n').encode('utf-8'), info
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
+
+
+def ensure_host_key():
+    require(not HOST_KEY.is_symlink() and not HOST_KEY_PUB.is_symlink(), 'Kunci host SSH SFTP tidak aman.')
+    if HOST_KEY.is_file():
+        if not HOST_KEY_PUB.is_file():
+            result = run('ssh-keygen', '-y', '-f', str(HOST_KEY), check=False)
+            require(result.returncode == 0, 'Kunci host SSH belum tersedia.')
+            public = result.stdout.strip() + ' hera-sftp host key'
+            parse_public_key(public)
+            _write_private(HOST_KEY_PUB, (public + '\n').encode('utf-8'), 0o644)
+        return _host_key_info()
+    private, public, info = _generate_host_key(HOST_KEY.parent)
+    _write_private(HOST_KEY, private, 0o600)
+    _write_private(HOST_KEY_PUB, public, 0o644)
+    return _host_key_info()
+
+
+def rotate_host_key(data=None):
+    require(data is None or data == {}, 'Permintaan rotasi kunci host tidak valid.')
+    require(SSHD.is_file(), 'Layanan SFTP (openssh-server) belum dipasang di server.')
+    require(not HOST_KEY.is_symlink() and not HOST_KEY_PUB.is_symlink(), 'Kunci host SSH SFTP tidak aman.')
+    old = None
+    if HOST_KEY.exists() or HOST_KEY_PUB.exists():
+        require(HOST_KEY.is_file() and HOST_KEY_PUB.is_file(), 'Kunci host SSH belum tersedia.')
+        old = (HOST_KEY.read_bytes(), HOST_KEY_PUB.read_bytes())
+    private, public, _ = _generate_host_key(HOST_KEY.parent)
+    _write_private(HOST_KEY, private, 0o600)
+    _write_private(HOST_KEY_PUB, public, 0o644)
+    try:
+        sync_sshd()
+    except Exception:
+        if old is not None:
+            _write_private(HOST_KEY, old[0], 0o600)
+            _write_private(HOST_KEY_PUB, old[1], 0o644)
+        else:
+            HOST_KEY.unlink(missing_ok=True)
+            HOST_KEY_PUB.unlink(missing_ok=True)
+        try:
+            sync_sshd()
+        except Exception:
+            pass
+        raise
+    return host_key_info()
+
+
 def render_config(states, host_key=None):
-    host_key = Path(host_key) if host_key else Path('/etc/ssh/ssh_host_ed25519_key')
-    if not host_key.is_file() and host_key == Path('/etc/ssh/ssh_host_ed25519_key'):
-        host_key = Path('/etc/ssh/ssh_host_rsa_key')
+    host_key = Path(host_key) if host_key else HOST_KEY
     require(host_key.is_file(), 'Kunci host SSH belum tersedia.')
     lines = [
         'Port 2222',
@@ -348,6 +464,10 @@ def render_config(states, host_key=None):
         'KbdInteractiveAuthentication no',
         'PubkeyAuthentication yes',
         f'AuthorizedKeysFile {AUTHORIZED}/%u',
+        'Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com',
+        'MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com',
+        'KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org',
+        'HostKeyAlgorithms ssh-ed25519',
         'PermitRootLogin no',
         'UsePAM yes',
         'AllowUsers hs_*',
@@ -464,6 +584,7 @@ def remove_site_authorized(site_name):
 
 def sync_sshd():
     require(SSHD.is_file(), 'Layanan SFTP (openssh-server) belum dipasang di server.')
+    ensure_host_key()
     states, keys = {}, {}
     for path in sorted(ROOT.glob('hp_panel_*.sftp.json')):
         site_name = path.name[:-len('.sftp.json')]
@@ -546,14 +667,37 @@ def sync_sshd():
 
 def save(site_name, data):
     site_name = check_site(site_name)
-    require(isinstance(data, dict) and set(data) == {'suffix', 'password'}, 'Permintaan akun SFTP tidak valid.')
+    require(isinstance(data, dict) and {'suffix', 'password'} <= set(data) <= {'suffix', 'password', 'password_disabled', 'key'},
+            'Permintaan akun SFTP tidak valid.')
     suffix = data['suffix']
     require(isinstance(suffix, str) and SUFFIX.fullmatch(suffix) is not None,
             'Akhiran akun SFTP 1–12 huruf kecil, angka atau garis bawah dan diawali huruf.')
-    suffixes = load(site_name)
-    created = suffix not in suffixes
-    require(not created or len(suffixes) < MAX_ACCOUNTS, 'Maksimal 5 akun SFTP per situs.')
-    password = validate_password(data['password'], required=created)
+    accounts, keys, disabled = _load_document(site_name)
+    created = suffix not in accounts
+    require(not created or len(accounts) < MAX_ACCOUNTS, 'Maksimal 5 akun SFTP per situs.')
+    password_disabled = data.get('password_disabled', False if created else suffix in disabled)
+    require(isinstance(password_disabled, bool), 'Permintaan akun SFTP tidak valid.')
+    key_info = parse_public_key(data['key']) if 'key' in data else None
+    entries = keys.get(suffix, [])
+    if key_info is not None:
+        require(len(entries) < MAX_KEYS, 'Maksimal 5 kunci SSH per akun SFTP.')
+        require(all(parse_public_key(line)['fingerprint'] != key_info['fingerprint'] for line in entries),
+                'Kunci publik SSH duplikat.')
+    if password_disabled:
+        require(key_info is not None or entries, 'Akun tanpa sandi memerlukan minimal satu kunci SSH.')
+        require(data['password'] in (None, ''), 'Kata sandi tidak boleh diisi saat menonaktifkan sandi.')
+        password = None
+    else:
+        password = validate_password(data['password'], required=created or suffix in disabled)
+    updated_keys = dict(keys)
+    if key_info is not None:
+        updated_keys[suffix] = entries + [key_info['line']]
+    updated_disabled = set(disabled)
+    if password_disabled:
+        updated_disabled.add(suffix)
+    else:
+        updated_disabled.discard(suffix)
+    new_disabled = sorted(updated_disabled)
     site = site_identity(site_name)
     username = username_for(site_name, suffix)
     ensure_jail(site_name)
@@ -569,21 +713,24 @@ def save(site_name, data):
         new_user = True
     else:
         require(existing.pw_uid == site.pw_uid, 'Akun SFTP dengan nama itu sudah ada dengan identitas lain.')
+    state_changed = created or key_info is not None or password_disabled != (suffix in disabled)
     try:
         if password is not None:
             run('chpasswd', input=f'{username}:{password}\n')
-        if created:
-            write_state(site_name, suffixes + [suffix])
+        if password_disabled:
+            run('usermod', '-L', username)
+        if state_changed:
+            write_state(site_name, accounts + ([suffix] if created else []), updated_keys, new_disabled)
         sync_sshd()
     except Exception:
-        if created:
+        if state_changed:
             try:
-                write_state(site_name, suffixes)
+                write_state(site_name, accounts, keys, disabled)
             except Exception:
                 pass
         if new_user:
-            run('userdel', username, check=False)
-        if created and not suffixes:
+            run('userdel', '-f', username, check=False)
+        if created and not accounts:
             try:
                 remove_jail(site_name)
             except Exception:
@@ -607,7 +754,7 @@ def delete(site_name, data):
     username = username_for(site_name, suffix)
     remaining = [item for item in suffixes if item != suffix]
     write_state(site_name, remaining)
-    run('userdel', username, check=False)
+    run('userdel', '-f', username, check=False)
     remove_authorized(username)
     sync_sshd()
     if not remaining:
@@ -622,7 +769,7 @@ def add_key(site_name, data):
     require(isinstance(suffix, str) and SUFFIX.fullmatch(suffix) is not None,
             'Akhiran akun SFTP 1–12 huruf kecil, angka atau garis bawah dan diawali huruf.')
     info = parse_public_key(data['key'])
-    accounts, keys = _load_document(site_name)
+    accounts, keys, disabled = _load_document(site_name)
     require(suffix in accounts, 'Akun SFTP tidak ditemukan.')
     entries = keys.get(suffix, [])
     require(len(entries) < MAX_KEYS, 'Maksimal 5 kunci SSH per akun SFTP.')
@@ -630,13 +777,13 @@ def add_key(site_name, data):
             'Kunci publik SSH duplikat.')
     updated = dict(keys)
     updated[suffix] = entries + [info['line']]
-    write_state(site_name, accounts, updated)
+    write_state(site_name, accounts, updated, disabled)
     username = username_for(site_name, suffix)
     try:
         sync_sshd()
     except Exception:
         try:
-            write_state(site_name, accounts, keys)
+            write_state(site_name, accounts, keys, disabled)
             sync_sshd()
         except Exception:
             try:
@@ -659,24 +806,26 @@ def delete_key(site_name, data):
     fingerprint = data['fingerprint']
     require(isinstance(fingerprint, str) and FINGERPRINT.fullmatch(fingerprint) is not None,
             'Permintaan kunci SSH tidak valid.')
-    accounts, keys = _load_document(site_name)
+    accounts, keys, disabled = _load_document(site_name)
     require(suffix in accounts, 'Akun SFTP tidak ditemukan.')
     entries = keys.get(suffix, [])
     match = [line for line in entries if parse_public_key(line)['fingerprint'] == fingerprint]
     require(match, 'Kunci SSH tidak ditemukan.')
     remaining = [line for line in entries if line not in match]
+    if not remaining and suffix in disabled:
+        raise ValueError('Akun tanpa sandi harus memiliki minimal satu kunci SSH.')
     updated = dict(keys)
     if remaining:
         updated[suffix] = remaining
     else:
         updated.pop(suffix, None)
-    write_state(site_name, accounts, updated)
+    write_state(site_name, accounts, updated, disabled)
     username = username_for(site_name, suffix)
     try:
         sync_sshd()
     except Exception:
         try:
-            write_state(site_name, accounts, keys)
+            write_state(site_name, accounts, keys, disabled)
             sync_sshd()
         except Exception:
             try:
@@ -701,7 +850,7 @@ def cleanup_site(site_name):
             pwd.getpwnam(username)
         except KeyError:
             continue
-        run('userdel', username, check=False)
+        run('userdel', '-f', username, check=False)
     state_path(site_name).unlink(missing_ok=True)
     if had_state and SSHD.is_file():
         try:

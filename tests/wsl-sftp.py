@@ -96,9 +96,12 @@ def main():
         api('POST', 'ops', dict(site=SITE, kind='sftp_accounts', payload={}), other, expected=403)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x'}), other, expected=403)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_delete', payload={'suffix': base, 'fingerprint': 'x'}), other, expected=403)
-        assert op(owner, SITE, 'sftp_accounts', {}) == {'accounts': []}
+        api('POST', 'ops', dict(site=SITE, kind='sftp_host_rotate', payload={}), owner, expected=403)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_host_rotate', payload={'extra': 1}), admin, expected=400)
+        assert op(owner, SITE, 'sftp_accounts', {})['accounts'] == []
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': 'a' * 13, 'password': password}), owner, expected=400)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base, 'password': '', 'password_disabled': True, 'key': 'x' * 4097}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_delete', payload={'suffix': 'x', 'extra': 1}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x' * 4097}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x', 'extra': 1}), owner, expected=400)
@@ -112,7 +115,14 @@ def main():
         content = base64.b64encode(b'site-content').decode()
         assert 'version' in op(admin, SITE, 'write', {'path': existing, 'content': content})
         created = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': password})
-        assert created['accounts'] == [{'username': username, 'suffix': base, 'keys': []}], created
+        assert created['accounts'] == [{'username': username, 'suffix': base, 'password': True, 'keys': []}], created
+        baseline_host_fp = created['host_key']['fingerprint']
+        assert re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}', baseline_host_fp) and created['host_key']['type'] == 'ssh-ed25519'
+        host_key = Path('/etc/ssh/hera-sftp_host_ed25519_key')
+        host_pub = Path('/etc/ssh/hera-sftp_host_ed25519_key.pub')
+        assert host_key.is_file() and host_pub.is_file()
+        assert stat.S_IMODE(host_key.stat().st_mode) == 0o600 and host_key.stat().st_uid == 0
+        assert stat.S_IMODE(host_pub.stat().st_mode) == 0o644 and host_pub.stat().st_uid == 0
         site_user = pwd.getpwnam('hp_panel_3')
         assert pwd.getpwnam(username).pw_uid == site_user.pw_uid
         assert os.path.ismount('/var/lib/hera-sftp/hp_panel_3/home')
@@ -147,6 +157,18 @@ def main():
         assert removed_key['accounts'][0]['keys'] == [] and not auth_file.exists()
         sftp_key_run(username, key_file, ['pwd'], folder, expected=1)
         assert 'error' in op(owner, SITE, 'sftp_key_delete', {'suffix': base, 'fingerprint': key_info['fingerprint']})
+        # Password authentication can be disabled only while a key exists, and then re-enabled.
+        assert 'error' in op(owner, SITE, 'sftp_save', {'suffix': base, 'password': '', 'password_disabled': True})
+        readded = op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': public_line})
+        assert len(readded['accounts'][0]['keys']) == 1
+        disabled = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': '', 'password_disabled': True})
+        assert disabled['accounts'][0]['password'] is False
+        sftp_run(username, password, ['pwd'], folder, expected=1)
+        sftp_key_run(username, key_file, ['pwd'], folder)
+        assert 'error' in op(owner, SITE, 'sftp_key_delete', {'suffix': base, 'fingerprint': key_info['fingerprint']})
+        enabled = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': password, 'password_disabled': False})
+        assert enabled['accounts'][0]['password'] is True
+        sftp_run(username, password, ['pwd'], folder)
         # The chroot hides host files, and the forced command refuses shell commands.
         escaped = sftp_run(username, password, ['get /etc/passwd escaped.txt'], folder, expected=0)
         assert not (folder / 'escaped.txt').exists()
@@ -162,21 +184,33 @@ def main():
         op(owner, SITE, 'sftp_save', {'suffix': base, 'password': new_password})
         sftp_run(username, password, ['pwd'], folder, expected=1)
         sftp_run(username, new_password, ['pwd'], folder)
-        # Five accounts is the limit.
-        for item in other_suffixes:
-            op(owner, SITE, 'sftp_save', {'suffix': item, 'password': 'Sandi-Sftp-789!'})
+        # Five accounts is the limit; the first is created key-only with a public key.
+        for index, item in enumerate(other_suffixes):
+            if index == 0:
+                saved = op(owner, SITE, 'sftp_save', {'suffix': item, 'password': '', 'password_disabled': True, 'key': public_line})
+                assert next(account for account in saved['accounts'] if account['suffix'] == item)['password'] is False
+                assert next(account for account in saved['accounts'] if account['suffix'] == item)['keys']
+                sftp_key_run('hs_3_' + item, key_file, ['pwd'], folder)
+            else:
+                op(owner, SITE, 'sftp_save', {'suffix': item, 'password': 'Sandi-Sftp-789!'})
         assert len(op(owner, SITE, 'sftp_accounts', {})['accounts']) == 5
         assert 'Maksimal 5' in op(owner, SITE, 'sftp_save', {'suffix': 'z' + suffix, 'password': 'Sandi-Sftp-789!'})['error']
         for item in other_suffixes:
             op(owner, SITE, 'sftp_delete', {'suffix': item})
-        assert 'error' not in op(owner, SITE, 'sftp_key_add', {'suffix': base, 'key': public_line})
+        assert not (AUTHORIZED / ('hs_3_' + other_suffixes[0])).exists()
         assert auth_file.exists()
+        assert Path('/etc/ssh/hera-sftp_config').read_text().count('Ciphers chacha20-poly1305@openssh.com') == 1
+        rotated = op(admin, SITE, 'sftp_host_rotate', {})
+        assert rotated['host_key']['fingerprint'] != baseline_host_fp and rotated['host_key']['type'] == 'ssh-ed25519'
+        assert stat.S_IMODE(host_key.stat().st_mode) == 0o600 and stat.S_IMODE(host_pub.stat().st_mode) == 0o644
+        sftp_run(username, new_password, ['pwd'], folder)
+        sftp_key_run(username, key_file, ['pwd'], folder)
         removed = op(owner, SITE, 'sftp_delete', {'suffix': base})
         assert removed['accounts'] == [] and not auth_file.exists()
         assert not os.path.ismount('/var/lib/hera-sftp/hp_panel_3/home')
         assert not Path('/etc/ssh/hera-sftp_config').read_text().count('Match User hs_3_')
         sftp_run(username, new_password, ['pwd'], folder, expected=1)
-        print('PASS SFTP accounts: chroot, shared UID, no shell, password rotation, SSH keys, limit and cleanup', flush=True)
+        print('PASS SFTP accounts: chroot, shared UID, no shell, password rotation, SSH keys, key-only, host rotation, limit and cleanup', flush=True)
     finally:
         try:
             for account in op(admin, SITE, 'sftp_accounts', {})['accounts']:

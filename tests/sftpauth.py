@@ -89,30 +89,35 @@ with tempfile.TemporaryDirectory() as tmp:
     name = 'hp_panel_7'
     assert sftpauth.load(name) == []
     assert sftpauth.load_keys(name) == {}
+    assert sftpauth.load_disabled(name) == []
     assert sftpauth.write_state(name, ['web', 'app']) == ['app', 'web']
     path = sftpauth.state_path(name)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_uid == os.geteuid()
     assert sftpauth.load(name) == ['app', 'web'] and sftpauth.load_keys(name) == {}
     assert sftpauth.list_accounts(name) == [
-        {'username': 'hs_7_app', 'suffix': 'app', 'keys': []},
-        {'username': 'hs_7_web', 'suffix': 'web', 'keys': []}]
-    # Keys round-trip and follow the remaining accounts when state is rewritten.
-    sftpauth.write_state(name, ['app', 'web'], {'app': [ED_LINE], 'web': [ED_LINE]})
+        {'username': 'hs_7_app', 'suffix': 'app', 'password': True, 'keys': []},
+        {'username': 'hs_7_web', 'suffix': 'web', 'password': True, 'keys': []}]
+    # Keys and password-disabled flags round-trip and follow the remaining accounts.
+    sftpauth.write_state(name, ['app', 'web'], {'app': [ED_LINE], 'web': [ED_LINE]}, ['app'])
     assert sftpauth.load_keys(name) == {'app': [ED_LINE], 'web': [ED_LINE]}
+    assert sftpauth.load_disabled(name) == ['app']
     assert sftpauth.list_accounts(name)[0] == {
-        'username': 'hs_7_app', 'suffix': 'app', 'keys': [sftpauth.key_summary(parsed)]}
+        'username': 'hs_7_app', 'suffix': 'app', 'password': False, 'keys': [sftpauth.key_summary(parsed)]}
     sftpauth.write_state(name, ['app', 'web'])
     assert sftpauth.write_state(name, ['app']) == ['app']
-    assert sftpauth.load_keys(name) == {'app': [ED_LINE]}
+    assert sftpauth.load_keys(name) == {'app': [ED_LINE]} and sftpauth.load_disabled(name) == ['app']
     assert sftpauth.write_state(name, ['web']) == ['web']
-    assert sftpauth.load_keys(name) == {}
-    # Legacy list documents stay readable; new writes carry accounts and keys.
+    assert sftpauth.load_keys(name) == {} and sftpauth.load_disabled(name) == []
+    # Legacy list documents stay readable; new writes carry accounts, keys and disabled flags.
     path.write_text(json.dumps(['web']))
-    assert sftpauth.load(name) == ['web'] and sftpauth.load_keys(name) == {}
-    path.write_text(json.dumps({'accounts': ['web'], 'keys': {}}))
+    assert sftpauth.load(name) == ['web'] and sftpauth.load_keys(name) == {} and sftpauth.load_disabled(name) == []
+    path.write_text(json.dumps({'accounts': ['web'], 'keys': {}, 'password_disabled': []}))
     assert sftpauth.load(name) == ['web']
     for bad in [json.dumps({'accounts': ['web'], 'keys': {'gone': [ED_LINE]}}),
                 json.dumps({'accounts': ['web'], 'keys': {'web': ['bad']}}),
+                json.dumps({'accounts': ['web'], 'password_disabled': ['gone']}),
+                json.dumps({'accounts': ['web'], 'password_disabled': ['web', 'web']}),
+                json.dumps({'accounts': ['web'], 'password_disabled': 'web'}),
                 json.dumps({'keys': {}}), json.dumps({'accounts': ['web'], 'extra': 1})]:
         path.write_text(bad)
         rejected(sftpauth.load, name)
@@ -152,6 +157,16 @@ with tempfile.TemporaryDirectory() as tmp:
         rejected(sftpauth.delete_key, name, {'suffix': 'app', 'fingerprint': FINGERPRINT, 'extra': 1})
         removed = sftpauth.delete_key(name, {'suffix': 'app', 'fingerprint': FINGERPRINT})
         assert len(removed[0]['keys']) == 4 and all(item['fingerprint'] != FINGERPRINT for item in removed[0]['keys'])
+        # A password-disabled account cannot lose its last SSH key.
+        sftpauth.write_state(name, ['app'], {'app': [ED_LINE]}, ['app'])
+        assert sftpauth.list_accounts(name)[0]['password'] is False
+        rejected(sftpauth.delete_key, name, {'suffix': 'app', 'fingerprint': FINGERPRINT})
+        assert sftpauth.load_keys(name) == {'app': [ED_LINE]} and sftpauth.load_disabled(name) == ['app']
+        extra, _ = public_key('ssh-ed25519', b'\x07' * 32)
+        second = sftpauth.add_key(name, {'suffix': 'app', 'key': extra})
+        assert len(second[0]['keys']) == 2 and sftpauth.load_disabled(name) == ['app']
+        removed = sftpauth.delete_key(name, {'suffix': 'app', 'fingerprint': FINGERPRINT})
+        assert len(removed[0]['keys']) == 1 and sftpauth.load_disabled(name) == ['app']
 
         def failing_sync():
             synced.append('fail')
@@ -194,9 +209,46 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'Port 2222\nListenAddress 127.0.0.1\n' in config
     assert 'AllowUsers hs_*\n' in config and 'Subsystem sftp internal-sftp\n' in config
     assert 'PubkeyAuthentication yes\n' in config and 'AuthorizedKeysFile /etc/ssh/hera-sftp-authorized-keys/%u\n' in config
+    assert f'HostKey {key}\n' in config
+    assert 'Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com\n' in config
+    assert 'MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com\n' in config
+    assert 'KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\n' in config
+    assert 'HostKeyAlgorithms ssh-ed25519\n' in config
     assert 'Match User hs_7_app,hs_7_web\n    ChrootDirectory /var/lib/hera-sftp/hp_panel_7\n' in config
     assert 'Match User hs_10_ops\n    ChrootDirectory /var/lib/hera-sftp/hp_panel_10\n' in config
     assert 'hp_panel_9' not in config
     assert 'ForceCommand internal-sftp' in config and 'AllowTcpForwarding no' in config
     rejected(sftpauth.render_config, {'hp_panel_7': ['../bad']}, key)
+    # Dedicated host key generation, rotation and rollback on failed sshd synchronization.
+    saved_host = (sftpauth.HOST_KEY, sftpauth.HOST_KEY_PUB, sftpauth.SSHD, sftpauth.sync_sshd)
+    try:
+        sftpauth.HOST_KEY = root / 'hera_host_key'
+        sftpauth.HOST_KEY_PUB = root / 'hera_host_key.pub'
+        sftpauth.SSHD = root / 'sshd'
+        sftpauth.SSHD.write_text('dummy')
+        sftpauth.sync_sshd = lambda: synced.append('host')
+        assert sftpauth.host_key_info() is None
+        generated = sftpauth.ensure_host_key()
+        assert generated['type'] == 'ssh-ed25519' and generated['fingerprint'].startswith('SHA256:')
+        assert sftpauth.host_key_info()['fingerprint'] == generated['fingerprint']
+        assert stat.S_IMODE(sftpauth.HOST_KEY.stat().st_mode) == 0o600
+        assert stat.S_IMODE(sftpauth.HOST_KEY_PUB.stat().st_mode) == 0o644
+        assert sftpauth.ensure_host_key()['fingerprint'] == generated['fingerprint']
+        sftpauth.HOST_KEY_PUB.unlink()
+        assert sftpauth.ensure_host_key()['fingerprint'] == generated['fingerprint']
+        before_rotate = sftpauth.host_key_info()['fingerprint']
+        rotated = sftpauth.rotate_host_key()
+        assert rotated['fingerprint'] != before_rotate and rotated['type'] == 'ssh-ed25519'
+        assert sftpauth.host_key_info()['fingerprint'] == rotated['fingerprint']
+        private_before = sftpauth.HOST_KEY.read_bytes()
+
+        def broken_sync():
+            raise ValueError('sync gagal')
+
+        sftpauth.sync_sshd = broken_sync
+        rejected(sftpauth.rotate_host_key)
+        assert sftpauth.host_key_info()['fingerprint'] == rotated['fingerprint']
+        assert sftpauth.HOST_KEY.read_bytes() == private_before
+    finally:
+        sftpauth.HOST_KEY, sftpauth.HOST_KEY_PUB, sftpauth.SSHD, sftpauth.sync_sshd = saved_host
 print('sftpauth OK')

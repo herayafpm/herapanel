@@ -384,15 +384,18 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return save_certificate(site, data, reload)
     if kind=='sftp_accounts':
         require(data == {}, 'Permintaan akun SFTP tidak valid.')
-        return {'accounts': sftpauth.list_accounts(site['linux_user'])}
+        return {'accounts': sftpauth.list_accounts(site['linux_user']), 'host_key': sftpauth.host_key_info()}
     if kind=='sftp_save':
-        return {'accounts': sftpauth.save(site['linux_user'], data), 'message': 'Akun SFTP tersimpan.'}
+        return {'accounts': sftpauth.save(site['linux_user'], data), 'host_key': sftpauth.host_key_info(), 'message': 'Akun SFTP tersimpan.'}
     if kind=='sftp_delete':
-        return {'accounts': sftpauth.delete(site['linux_user'], data), 'message': 'Akun SFTP dihapus.'}
+        return {'accounts': sftpauth.delete(site['linux_user'], data), 'host_key': sftpauth.host_key_info(), 'message': 'Akun SFTP dihapus.'}
     if kind=='sftp_key_add':
-        return {'accounts': sftpauth.add_key(site['linux_user'], data), 'message': 'Kunci SSH ditambahkan.'}
+        return {'accounts': sftpauth.add_key(site['linux_user'], data), 'host_key': sftpauth.host_key_info(), 'message': 'Kunci SSH ditambahkan.'}
     if kind=='sftp_key_delete':
-        return {'accounts': sftpauth.delete_key(site['linux_user'], data), 'message': 'Kunci SSH dihapus.'}
+        return {'accounts': sftpauth.delete_key(site['linux_user'], data), 'host_key': sftpauth.host_key_info(), 'message': 'Kunci SSH dihapus.'}
+    if kind=='sftp_host_rotate':
+        key = sftpauth.rotate_host_key(data)
+        return {'accounts': sftpauth.list_accounts(site['linux_user']), 'host_key': key, 'message': 'Kunci host SFTP dirotasi.'}
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':
