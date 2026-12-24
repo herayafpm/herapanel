@@ -44,12 +44,28 @@ def validate(rules):
         source = item.get('from')
         require(isinstance(source, str) and len(source) <= 200 and source.startswith('/'),
                 'Jalur sumber pengalihan tidak valid.')
-        source = source if source == '/' else source.rstrip('/')
-        require(valid_path(source), 'Jalur sumber pengalihan tidak valid.')
+        prefix = source.endswith('/*')
+        if prefix:
+            base = source[:-2]
+            require(valid_path(base) and base != '/', 'Prefiks pengalihan tidak valid.')
+            source = base + '/*'
+        else:
+            source = source if source == '/' else source.rstrip('/')
+            require(valid_path(source), 'Jalur sumber pengalihan tidak valid.')
         target = item.get('to')
         require(isinstance(target, str) and 1 <= len(target) <= 500 and TARGET_CHARS.fullmatch(target) is not None,
                 'Tujuan pengalihan tidak valid.')
-        if target.startswith('/'):
+        if prefix:
+            require('?' not in target and '#' not in target,
+                    'Tujuan prefiks tidak boleh memuat query atau fragmen.')
+            if target.startswith('/'):
+                require(valid_path(target.rstrip('/') or '/', allow_root=True), 'Tujuan pengalihan tidak valid.')
+            else:
+                require(target.startswith(('http://', 'https://')), 'Tujuan pengalihan tidak valid.')
+                parsed = urlsplit(target)
+                require(parsed.scheme in ('http', 'https') and bool(parsed.netloc)
+                        and not parsed.username and not parsed.password, 'Tujuan pengalihan tidak valid.')
+        elif target.startswith('/'):
             path = target.split('?', 1)[0].split('#', 1)[0]
             require(valid_path(path, allow_root=True), 'Tujuan pengalihan tidak valid.')
         else:

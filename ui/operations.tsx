@@ -1155,7 +1155,7 @@ export function Operations({
         {tab === 5 && (
           <>
             <h3>{t("Pengalihan URL")}</h3>
-            <p>{t("Alihkan jalur persis ke jalur lain atau URL http(s). Jalur sumber diawali '/' dan tidak boleh berupa '/' atau memuat query. Tujuan relatif diawali '/'.")}</p>
+            <p>{t("Alihkan jalur persis atau prefiks (/lama/*) ke jalur lain atau URL http(s). Jalur sumber diawali '/' dan tidak boleh berupa '/' atau memuat query. Tujuan prefiks tanpa query atau fragmen; sisa jalur diteruskan setelah tujuan dan query string permintaan dipertahankan. Tujuan relatif diawali '/'.")}</p>
             {!(info?.redirects ?? []).length && <p>{t("Belum ada aturan pengalihan.")}</p>}
             {(info?.redirects ?? []).map((rule) => (
               <div className="row" key={rule.from}>

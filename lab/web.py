@@ -1,6 +1,7 @@
 """Local-only Nginx frontend and minimal PHP-FPM filesystem for the lab."""
 import os
 import pwd
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -207,6 +208,16 @@ http {
             hide = ''
             redirect_locations = ''
             for rule in model.get('redirects', []):
+                if rule['from'].endswith('/*'):
+                    prefix_base = rule['from'][:-2]
+                    destination = rule['to'].rstrip('/') + '/$1'
+                    flag = 'permanent' if rule['status'] == 301 else 'redirect'
+                    redirect_locations += (
+                        f'        location ^~ {prefix_base}/ {{\n'
+                        f'            rewrite ^{re.escape(prefix_base)}/(.*)$ {destination} {flag};\n'
+                        f'        }}\n'
+                    )
+                    continue
                 suffix = '' if '?' in rule['to'] else '$is_args$args'
                 redirect_locations += (
                     f'        location = {rule["from"]} {{ return {rule["status"]} {rule["to"]}{suffix}; }}\n'

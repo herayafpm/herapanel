@@ -23,9 +23,27 @@ valid = [
     {'from': '/promo', 'to': '/baru', 'status': 301},
     {'from': '/old/', 'to': 'https://example.org/new?x=1', 'status': 302},
     {'from': '/docs/a', 'to': '/dokumen', 'status': 301},
+    {'from': '/lama/*', 'to': '/baru', 'status': 302},
+    {'from': '/arsip/*', 'to': 'https://example.org/base/', 'status': 301},
 ]
 normalized = redirects.validate(valid)
 assert normalized[0] == valid[0] and normalized[1]['from'] == '/old' and normalized[2] == valid[2]
+assert normalized[3] == {'from': '/lama/*', 'to': '/baru', 'status': 302}
+assert normalized[4] == {'from': '/arsip/*', 'to': 'https://example.org/base/', 'status': 301}
+for prefix_bad in ['/*', '/a//*', '/../*', '/a/*/b', '/a/*?x']:
+    try:
+        redirects.validate([{'from': prefix_bad, 'to': '/baru', 'status': 301}])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f'accepted invalid prefix source: {prefix_bad}')
+for prefix_target in ['/baru?x=1', '/baru#isi', 'javascript:x', '//evil.test/x', 'https://user:pw@example.org/']:
+    try:
+        redirects.validate([{'from': '/lama/*', 'to': prefix_target, 'status': 301}])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f'accepted invalid prefix target: {prefix_target}')
 for bad in [
     None, {}, 'rules',
     [{'from': '/', 'to': '/new', 'status': 301}],

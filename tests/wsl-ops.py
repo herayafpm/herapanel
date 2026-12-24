@@ -144,6 +144,31 @@ response.read()
 assert response.status == 404, response.status
 conn.close()
 print('PASS redirect validation, Nginx apply and cleanup')
+prefix = '/pref-' + secrets.token_hex(4)
+try:
+    assert 'error' in op(3, 'redirect', rules=[{'from': prefix + '/*', 'to': '/baru?x=1', 'status': 301}])
+    assert 'error' in op(3, 'redirect', rules=[{'from': '/*', 'to': '/baru', 'status': 301}])
+    assert op(3, 'redirect', rules=[{'from': prefix + '/*', 'to': '/baru', 'status': 302}])['rules'] == [
+        {'from': prefix + '/*', 'to': '/baru', 'status': 302}]
+    for target, expected in [(prefix + '/a/b?x=1', '/baru/a/b?x=1'),
+                             (prefix + '/a/b', '/baru/a/b'),
+                             (prefix + '/', '/baru/')]:
+        conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10)
+        conn.request('GET', target, headers={'Host': 'selaras.example:18788'})
+        response = conn.getresponse()
+        response.read()
+        assert response.status == 302 and response.getheader('Location', '').endswith(expected), (response.status, response.getheader('Location'))
+        conn.close()
+    conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10)
+    conn.request('GET', prefix, headers={'Host': 'selaras.example:18788'})
+    response = conn.getresponse()
+    response.read()
+    assert response.status == 404, response.status
+    conn.close()
+finally:
+    op(3, 'redirect', rules=[])
+assert op(3, 'info')['redirects'] == []
+print('PASS prefix wildcard redirect, suffix and query preservation')
 
 # Per-site cron jobs are stored by the agent and written to the site account's own crontab.
 jobs = [

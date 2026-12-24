@@ -1019,7 +1019,7 @@ export const en: Record<string, string> = {
   "Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.": "Destination must be a new folder. Unencrypted archives are limited to 64 MiB, 2,000 entries and 16 levels. Links, special files, sparse files, ZIP64 and multi-disk archives are not supported. Extracted files use private permissions.",
   "Pengalihan": "Redirects",
   "Pengalihan URL": "URL redirects",
-  "Alihkan jalur persis ke jalur lain atau URL http(s). Jalur sumber diawali '/' dan tidak boleh berupa '/' atau memuat query. Tujuan relatif diawali '/'.": "Redirect an exact path to another path or an http(s) URL. The source path starts with '/' and cannot be '/' or contain a query. Relative destinations start with '/'.",
+  "Alihkan jalur persis atau prefiks (/lama/*) ke jalur lain atau URL http(s). Jalur sumber diawali '/' dan tidak boleh berupa '/' atau memuat query. Tujuan prefiks tanpa query atau fragmen; sisa jalur diteruskan setelah tujuan dan query string permintaan dipertahankan. Tujuan relatif diawali '/'.": "Redirect an exact path or prefix (/old/*) to another path or an http(s) URL. The source starts with '/' and cannot be '/' or contain a query. Prefix destinations cannot contain a query or fragment; the remaining path is appended after the destination and the request query string is preserved. Relative destinations start with '/'.",
   "Belum ada aturan pengalihan.": "No redirect rules yet.",
   "Tambah pengalihan": "Add redirect",
   "Jalur sumber": "Source path",
