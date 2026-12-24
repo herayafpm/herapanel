@@ -140,6 +140,7 @@ def main():
             'dovecot-imapd', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved',
             'roundcube-core', 'roundcube-sqlite3', 'roundcube-plugins',
             'php8.3-fpm', 'php8.3-sqlite3', 'php8.3-intl', 'php8.3-xml', 'php8.3-mbstring', 'restic', 'python3-boto3',
+            'spamassassin', 'spamd', 'spamass-milter',
             env=dict(os.environ, DEBIAN_FRONTEND='noninteractive'))
     os.umask(0o077)
     mail = system_user('hera-mail', STATE / 'mail')
@@ -155,6 +156,10 @@ def main():
     roundcube(web)
     for name in ('dovecot.conf', 'php-fpm.conf', 'nginx.conf'):
         write(CONFIG / name, (SOURCE / name).read_text())
+    spamd_user = pwd.getpwnam('debian-spamd')
+    directory(STATE / 'spamd', 0o700, spamd_user.pw_uid, spamd_user.pw_gid)
+    write(Path('/etc/default/spamd'), (SOURCE / 'spamd.default').read_text(), 0o644)
+    write(Path('/etc/default/spamass-milter'), (SOURCE / 'spamass-milter.default').read_text(), 0o644)
     postfix = CONFIG / 'postfix'
     directory(postfix, 0o755)
     for name in ('main', 'master'):
@@ -187,6 +192,10 @@ def main():
         run('systemctl', 'restart', unit)
         run('systemctl', 'is-active', unit)
     run('systemctl', 'enable', '--now', 'hera-mail-backup.timer')
+    for service in ('spamd.service', 'spamass-milter.service'):
+        run('systemctl', 'enable', service)
+        run('systemctl', 'restart', service)
+        run('systemctl', 'is-active', service)
     print('Hera internal webmail: https://127.0.0.1:19443/')
 
 

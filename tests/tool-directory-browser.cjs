@@ -43,7 +43,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let cronJobs = [];
   let protect = { paths: [], users: [] };
   let blockedIps = [];
-  const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
+  const mailData = { backups: [], domains: ["aksara.mail.test"], antispam: { enabled: false, required_score: 5, whitelist: [], blacklist: [], rewrite_subject: false }, mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
   let extraDatabases = [];
   let appInfoData = { app: "WordPress", managed: true, installed: true, version: "7.1", release_version: "7.2", update_available: true, missing: ["wp-settings.php"] };
@@ -52,6 +52,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
+  const antispamRequests = [];
   let usagePath = "";
   const uploadOffsets = new Map();
   let holdChunk = false, releaseChunk, markChunk, holdFinish = false, releaseFinish, markFinish;
@@ -94,6 +95,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (!body) return route.fulfill({ json: mailData });
         if (body.action === "mail_status") return route.fulfill({ json: { backups: [] } });
         if (body.action === "sieve_get") return route.fulfill({ json: { ...mailData, sieve: sieveState } });
+        if (body.action === "antispam_save") {
+          antispamRequests.push(body);
+          mailData.antispam = { enabled: body.enabled, required_score: body.required_score, whitelist: body.whitelist, blacklist: body.blacklist, rewrite_subject: body.rewrite_subject };
+          return route.fulfill({ json: mailData });
+        }
         if (body.action === "sieve_save") {
           sieveRequests.push(body);
           const active = body.rules.length || body.vacation.enabled;
@@ -897,6 +903,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator("aside").getByRole("button", { name: "Email internal" }).click();
     const mailPanel = page.getByRole("region", { name: "Email internal" });
     await mailPanel.waitFor();
+    const antispamForm = mailPanel.locator("section").filter({ hasText: "SpamAssassin lokal" });
+    await antispamForm.getByLabel("Aktifkan antispam", { exact: true }).check();
+    await antispamForm.getByLabel("Skor spam minimum", { exact: true }).fill("4");
+    await antispamForm.getByLabel("Tandai subjek spam", { exact: true }).check();
+    await antispamForm.getByLabel("Daftar putih antispam", { exact: true }).fill("friend@example.test");
+    await antispamForm.getByLabel("Daftar hitam antispam", { exact: true }).fill("spammer@example.test");
+    await antispamForm.getByRole("button", { name: "Simpan antispam", exact: true }).click();
+    await mailPanel.getByText("Pengaturan antispam tersimpan.", { exact: true }).waitFor();
+    assert.deepEqual(antispamRequests.at(-1), {
+      action: "antispam_save", enabled: true, required_score: 4, rewrite_subject: true,
+      whitelist: ["friend@example.test"], blacklist: ["spammer@example.test"],
+    });
     const mailboxRow = mailPanel.locator("section").filter({ hasText: "alice@aksara.mail.test" });
     await mailboxRow.getByRole("button", { name: "Edit alice@aksara.mail.test", exact: true }).waitFor();
     await mailboxRow.getByRole("button", { name: "Filter email", exact: true }).click();

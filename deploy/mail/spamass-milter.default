@@ -1,0 +1,2 @@
+# Managed by HeraPanel mail installer.
+OPTIONS="-u spamass-milter -I -- -d 127.0.0.1 -p 7830"

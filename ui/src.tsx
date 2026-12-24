@@ -560,7 +560,7 @@ function Dashboard({
   if (pickTab !== null) return workspace(<SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />);
   if (modulesOpen) return workspace(<Modules close={() => showModules(false)} />);
   if (monitoring) return workspace(<Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />);
-  if (mail && me.mail) return workspace(<MailSettings webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />);
+  if (mail && me.mail) return workspace(<MailSettings admin={admin} webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />);
   if (mfaOpen) return workspace(<MfaSettings enabled={!!me.mfa} close={() => { showMfa(false); request("me"); }} changed={() => request("me")} expired={() => { seq.current++; showMfa(false); passwordExit(false); }} />);
   if (passwordOpen) return workspace(<PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />);
   if (edit) return workspace(<Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />);

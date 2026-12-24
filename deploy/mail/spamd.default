@@ -1,0 +1,3 @@
+# Managed by HeraPanel mail installer.
+OPTIONS="--create-prefs --max-children 2 --username=debian-spamd --groupname=debian-spamd --helper-home-dir=/var/lib/hera-mail/spamd --local --nouser-config --listen=127.0.0.1:7830"
+PIDFILE="/run/spamd.pid"

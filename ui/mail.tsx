@@ -23,12 +23,13 @@ type CleanupPreview = {
   rows:{address:string;total:number;remove:number;keep:number}[];
   remove:number; token:string; limit:number; days:number;
 };
-type MailData = { cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[]; assignments?: {domain:string; owner:string|null; ownerId:number|null}[]; customers?: {id:number; name:string}[] };
+type MailData = { antispam?: Antispam; cleanupLimit?:number; cleanupDays?:number; cleanups?:CleanupRecord[]; preview?:CleanupPreview; removed?:number; noticeAudit?:NoticeAudit[]; notices?:Notice[]; history?:BackupStatus[]; backups:BackupStatus[]; offsite: {domain:string; enabled:boolean; endpoint?:string; bucket?:string; region?:string}[]; schedules: Schedule[]; snapshots?: { id: string; time: string; automatic: boolean }[]; result?: string; domains: string[]; mailboxes: Mailbox[]; aliases: Alias[]; assignments?: {domain:string; owner:string|null; ownerId:number|null}[]; customers?: {id:number; name:string}[] };
 type MailReply = MailData | { error: string } | null;
 type SieveRule = { field: "from" | "to" | "subject"; op: "contains" | "is"; value: string; action: "folder" | "discard"; target: string };
 type SieveVacation = { enabled: boolean; subject: string; message: string; days: number };
 type SieveData = { rules: SieveRule[]; vacation: SieveVacation; active: string; script_active: boolean; previous: string; scripts: string[] };
 type SieveReply = MailData & { sieve?: SieveData };
+type Antispam = { enabled: boolean; required_score: number; whitelist: string[]; blacklist: string[]; rewrite_subject: boolean };
 
 function downloadCSV(name:string,csv:string) {
     const blob = new Blob([csv], {type:"text/csv;charset=utf-8"});
@@ -749,12 +750,33 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
   );
 }
 
+function AntispamSettings({ antispam, perform, busy }: { antispam: Antispam; perform: (body?: { action: string; [key: string]: unknown }) => Promise<void>; busy: boolean }) {
+  const [enabled, setEnabled] = useState(antispam.enabled);
+  const [score, setScore] = useState(antispam.required_score);
+  const [rewrite, setRewrite] = useState(antispam.rewrite_subject);
+  const [whitelist, setWhitelist] = useState(antispam.whitelist.join("\n"));
+  const [blacklist, setBlacklist] = useState(antispam.blacklist.join("\n"));
+  const lines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return <section className="file-transfer" aria-label={t("Antispam")}>
+    <h3>{t("Antispam")}</h3>
+    <p>{t("SpamAssassin lokal memeriksa pesan masuk dan menambahkan header X-Spam. Pengaturan berlaku untuk semua domain email internal di server ini.")}</p>
+    <label><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> {t("Aktifkan antispam")}</label>
+    <label>{t("Skor spam minimum")}<input type="number" min={1} max={20} value={score} onChange={(event) => setScore(Number(event.target.value))} /></label>
+    <label><input type="checkbox" checked={rewrite} onChange={(event) => setRewrite(event.target.checked)} /> {t("Tandai subjek spam")}</label>
+    <label>{t("Daftar putih antispam")}<textarea rows={3} value={whitelist} onChange={(event) => setWhitelist(event.target.value)} /></label>
+    <label>{t("Daftar hitam antispam")}<textarea rows={3} value={blacklist} onChange={(event) => setBlacklist(event.target.value)} /></label>
+    <p>{t("Satu alamat atau pola *@domain per baris. Daftar putih mengurangi skor; daftar hitam menandai pengirim sebagai spam.")}</p>
+    <button type="button" disabled={busy || !Number.isInteger(score) || score < 1 || score > 20} onClick={() => void perform({ action: "antispam_save", enabled, required_score: score, rewrite_subject: rewrite, whitelist: lines(whitelist), blacklist: lines(blacklist) })}>{t("Simpan antispam")}</button>
+  </section>;
+}
+
 export function MailSettings({
-  webmail, backups, setBackups, close,
+  webmail, backups, setBackups, close, admin,
   request,
 }: {
   webmail?: string;
   backups:BackupStatus[]; setBackups:(rows:BackupStatus[])=>void; close: () => void;
+  admin: boolean;
   request: (body?: object) => Promise<MailReply>;
 }) {
   const [auditVersion,refreshAudit] = useState(0);
@@ -800,6 +822,7 @@ export function MailSettings({
           : body.action === "cancel_retry" ? t("Retry dibatalkan untuk ") + body.address + "."
           : body.action === "retry_now" ? t("Retry berhasil untuk ") + body.address + "."
           : body.action === "offsite" ? t("Pengaturan S3 tersimpan. Koneksi diperiksa saat backup.") : body.action === "schedule" ? t("Jadwal dan retensi tersimpan untuk ") + body.domain + "."
+          : body.action === "antispam_save" ? t("Pengaturan antispam tersimpan.")
           : body.action === "backup" ? t("Backup ") + (body.offsite ? "S3 " : "") + body.address + t(" tersimpan (") + response.result?.slice(0, 12) + ")."
           : body.action === "restore" ? t("Pemulihan ") + body.address + t(" selesai di ") + response.result + "."
           : t("Pengaturan email tersimpan."));
@@ -856,6 +879,7 @@ export function MailSettings({
       {data && (
         <fieldset disabled={busy}>
           <p>{t("Domain internal ·")} {data.domains.join(", ")}</p>
+          {admin && data.antispam && <AntispamSettings key={JSON.stringify(data.antispam)} antispam={data.antispam} perform={perform} busy={busy} />}
           {data.assignments && <details>
             <summary style={{cursor:"pointer"}}>{t("Domain email pelanggan")}</summary>
             <p>{t("Setiap pelanggan memiliki satu domain email. Domain baru langsung diterima Postfix, tetapi MX di DNS diatur terpisah. Domain hanya dapat dihapus setelah semua mailbox dan aliasnya dihapus.")}</p>

@@ -208,6 +208,7 @@ pub async fn mail_change(
                 | "test_notice"
                 | "sieve_get"
                 | "sieve_save"
+                | "antispam_save"
         )
     ) {
         return Err(INVALID);
@@ -237,7 +238,11 @@ async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Va
             _ => return Err(DENY),
         };
         if scope != "*" {
-            allowed(request["action"] != "offsite" && request["action"] != "test_s3")?;
+            allowed(
+                request["action"] != "offsite"
+                    && request["action"] != "test_s3"
+                    && request["action"] != "antispam_save",
+            )?;
             if matches!(
                 request["action"].as_str(),
                 Some(

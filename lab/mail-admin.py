@@ -886,7 +886,7 @@ def listing(mailboxes, aliases, domains):
         if domains == DOMAINS:
             item.update({k: config.get(k, '') for k in ('endpoint', 'bucket', 'region')})
         destinations.append(item)
-    return dict(domains=domains, offsite=destinations, backups=backup_status(domains), schedules=[dict(**policy(d), last=status(d), retry=retry_policy(d), noticeRetry=notice_retry(d), auditRetention=limit, auditDays=days, recipient=notice_recipient(d)) for d in domains for limit, days in [audit_policy(d)]],
+    return dict(domains=domains, antispam=antispam_read(), offsite=destinations, backups=backup_status(domains), schedules=[dict(**policy(d), last=status(d), retry=retry_policy(d), noticeRetry=notice_retry(d), auditRetention=limit, auditDays=days, recipient=notice_recipient(d)) for d in domains for limit, days in [audit_policy(d)]],
                 mailboxes=[dict(address=k, quota=quota(row), usedKiB=used.get(k))
                            for k, row in sorted(mailboxes.items()) if k.endswith(suffixes)],
                 aliases=[dict(address=k, target=v) for k, v in sorted(aliases.items())
@@ -1123,6 +1123,161 @@ def sieve_change(data, actor, key):
     return sieve_save(data, actor, key)
 
 
+ANTISPAM_STATE = CONFIG / 'antispam.json'
+ANTISPAM_DIR = Path('/etc/spamassassin')
+ANTISPAM_CF = ANTISPAM_DIR / 'zz-hera-antispam.cf'
+ANTISPAM_BEGIN = '# hera-antispam-begin'
+ANTISPAM_END = '# hera-antispam-end'
+ANTISPAM_ADDRESS = re.compile(r'(?:\*|[a-z0-9][a-z0-9._%+-]{0,63})@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
+
+
+def antispam_defaults():
+    return dict(enabled=False, required_score=5, whitelist=[], blacklist=[], rewrite_subject=False)
+
+
+def antispam_list(value, label):
+    require(isinstance(value, list) and len(value) <= 50, f'Maksimal 50 alamat pada {label}.')
+    out = []
+    for item in value:
+        require(isinstance(item, str) and 3 <= len(item.strip()) <= 254, 'Alamat daftar antispam tidak valid.')
+        item = item.strip().lower()
+        require(ANTISPAM_ADDRESS.fullmatch(item) is not None, 'Alamat daftar antispam tidak valid.')
+        require(item not in out, 'Alamat duplikat pada daftar antispam.')
+        out.append(item)
+    return out
+
+
+def validate_antispam(value):
+    require(isinstance(value, dict) and set(value) == {'enabled', 'required_score', 'whitelist', 'blacklist', 'rewrite_subject'},
+            'Pengaturan antispam tidak valid.')
+    require(type(value['enabled']) is bool and type(value['rewrite_subject']) is bool, 'Pengaturan antispam tidak valid.')
+    require(type(value['required_score']) is int and 1 <= value['required_score'] <= 20, 'Skor spam harus antara 1 dan 20.')
+    whitelist = antispam_list(value['whitelist'], 'daftar putih')
+    blacklist = antispam_list(value['blacklist'], 'daftar hitam')
+    require(not (set(whitelist) & set(blacklist)), 'Alamat tidak boleh ada di daftar putih dan hitam sekaligus.')
+    return dict(enabled=value['enabled'], required_score=value['required_score'], whitelist=whitelist,
+                blacklist=blacklist, rewrite_subject=value['rewrite_subject'])
+
+
+def antispam_available():
+    return Path('/usr/sbin/spamd').is_file() and Path('/usr/sbin/spamass-milter').is_file()
+
+
+def antispam_owner(info):
+    return info.st_uid == 0
+
+
+def antispam_read():
+    path = ANTISPAM_STATE
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return antispam_defaults()
+    except OSError:
+        raise ValueError('Berkas pengaturan antispam tidak aman.') from None
+    try:
+        with os.fdopen(fd, 'r', encoding='utf-8') as source:
+            info = os.fstat(source.fileno())
+            require(info.st_mode & 0o170000 == 0o100000 and antispam_owner(info) and not info.st_mode & 0o077,
+                    'Berkas pengaturan antispam tidak aman.')
+            raw = source.read(65537)
+        require(len(raw) <= 65536, 'Berkas pengaturan antispam terlalu besar.')
+        return validate_antispam(json.loads(raw))
+    except (ValueError, json.JSONDecodeError, UnicodeError):
+        raise ValueError('Berkas pengaturan antispam tidak valid.') from None
+
+
+def antispam_cf(config):
+    lines = ['# Managed by HeraPanel; manual edits are overwritten.',
+             f"required_score {config['required_score']}",
+             'report_safe 0', 'use_bayes 0',
+             'add_header spam Flag _YESNOCAPS_',
+             'add_header all Status _YESNO_, score=_SCORE_ required=_REQD_ tests=_TESTS_']
+    lines += [f'whitelist_from {item}' for item in config['whitelist']]
+    lines += [f'blacklist_from {item}' for item in config['blacklist']]
+    if config['rewrite_subject']:
+        lines.append('rewrite_header Subject [SPAM]')
+    return '\n'.join(lines) + '\n'
+
+
+def antispam_postfix(text, enabled):
+    lines, skipping = [], False
+    for line in text.splitlines():
+        if line.strip() == ANTISPAM_BEGIN:
+            skipping = True
+            continue
+        if line.strip() == ANTISPAM_END:
+            skipping = False
+            continue
+        if not skipping:
+            lines.append(line)
+    while lines and lines[-1] == '':
+        lines.pop()
+    if enabled:
+        lines += [ANTISPAM_BEGIN,
+                  'smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock',
+                  'non_smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock',
+                  'milter_default_action = accept', 'milter_protocol = 2', ANTISPAM_END]
+    return '\n'.join(lines) + '\n'
+
+
+def antispam_sync_files(config):
+    require(isinstance(config, dict), 'Pengaturan antispam tidak valid.')
+    config = validate_antispam(config)
+    ANTISPAM_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    write(ANTISPAM_CF, antispam_cf(config), 0o644)
+    main = POSTFIX / 'main.cf'
+    if main.is_file():
+        old = main.read_text()
+        updated = antispam_postfix(old, config['enabled'])
+        if updated != old:
+            write(main, updated, 0o644)
+
+
+def antispam_save(data, actor):
+    require(antispam_available(), 'Antispam belum dipasang di server.')
+    payload = {key: value for key, value in data.items() if key != 'action'}
+    config = validate_antispam(payload)
+    main = POSTFIX / 'main.cf'
+    require(main.is_file(), 'Konfigurasi Postfix tidak ditemukan.')
+    old_main = main.read_text()
+    old_cf = ANTISPAM_CF.read_text() if ANTISPAM_CF.is_file() else None
+    old_state = ANTISPAM_STATE.read_text() if ANTISPAM_STATE.is_file() else None
+    ANTISPAM_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    write(ANTISPAM_CF, antispam_cf(config), 0o644)
+    write(ANTISPAM_STATE, json.dumps(config, sort_keys=True), 0o600)
+    new_main = antispam_postfix(old_main, config['enabled'])
+    if new_main != old_main:
+        write(main, new_main, 0o644)
+
+    def restore():
+        write(main, old_main, 0o644)
+        if old_cf is None:
+            ANTISPAM_CF.unlink(missing_ok=True)
+        else:
+            write(ANTISPAM_CF, old_cf, 0o644)
+        if old_state is None:
+            ANTISPAM_STATE.unlink(missing_ok=True)
+        else:
+            write(ANTISPAM_STATE, old_state, 0o600)
+
+    try:
+        run('postfix', '-c', POSTFIX, 'check')
+        run('postfix', '-c', POSTFIX, 'reload')
+        run('systemctl', 'restart', 'spamd.service')
+    except Exception:
+        traceback.print_exc()
+        try:
+            restore()
+            run('postfix', '-c', POSTFIX, 'reload')
+            run('systemctl', 'restart', 'spamd.service')
+        except Exception:
+            traceback.print_exc()
+        raise ValueError('Layanan antispam gagal dimuat ulang.') from None
+    print(f'Mail actor={actor} action=antispam_save enabled={config["enabled"]}', flush=True)
+    return config
+
+
 def apply(data, actor, scope):
     action = data.get('action')
     if action in ('add_domain', 'remove_domain'):
@@ -1131,6 +1286,11 @@ def apply(data, actor, scope):
             return change_domain(action, data.get('domain'), actor)
     load_domains()
     require(scope == '*' or scope in DOMAINS, 'Akses tidak diizinkan.')
+    if action == 'antispam_save':
+        require(scope == '*', 'Khusus admin.')
+        with CONFIG_LOCK:
+            antispam_save(data, actor)
+        return listing(*current(), DOMAINS)
     domains = DOMAINS if scope == '*' else (scope,)
     if action in ('cleanup_retention', 'audit_cleanup_history'):
         with CONFIG_LOCK:
@@ -1319,6 +1479,10 @@ if __name__ == '__main__':
     load_domains()
     maps(*current())
     if sys.argv[1:] == ['--sync']:
+        try:
+            antispam_sync_files(antispam_read())
+        except (OSError, ValueError):
+            traceback.print_exc()
         raise SystemExit(0)
     SOCKET.unlink(missing_ok=True)
     with Server(str(SOCKET), Handler) as server:
