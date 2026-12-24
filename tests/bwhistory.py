@@ -12,6 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
 import bwhistory
 import sitelogs
 
+bwhistory.OWNER = os.geteuid()
+sitelogs.OWNER = os.geteuid()
+
 
 def rejected(fn, *args):
     try:

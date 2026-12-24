@@ -37,21 +37,24 @@ peralihan revisi, pemulihan saat uji atau muat ulang gagal, pemilihan web server
 
 Pilot terisolasi `tests/wsl-openlitespeed.py` dengan image OpenLiteSpeed asli di Docker lulus untuk dua UID uji
 (32101 dan 32102): proses PHP berjalan dengan identitas terpisah, soket `lsphp`, batas cgroup, penolakan konfigurasi
-salah dan pemulihan setelah restart. Uji itu tidak memvalidasi konfigurasi yang dihasilkan `lab/ols.py` maupun integrasi
-dengan PHP-FPM dan situs HeraPanel.
+salah dan pemulihan setelah restart. `tests/wsl-ols-config.py` menjalankan `openlitespeed -t` dengan biner nyata di
+Docker untuk konfigurasi hasil `lab/ols.py`; `tests/wsl-ols-runtime.py` menjalankan OpenLiteSpeed nyata di container
+terisolasi dan memverifikasi pengalihan persis/prefiks, perlindungan folder HTTP Basic, blokir IP, alias host, log
+akses per situs dan rollback. Kedua uji belum menjalankan unit systemd produksi atau PHP-FPM situs nyata lewat OLS.
 
 **Belum teruji, harus dilihat pertama kali di lab:**
 
 - Paket OpenLiteSpeed tidak ada di Ubuntu; repositori LiteSpeed tidak terjangkau dari sesi pengembangan, jadi
-  pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya).
-- Sintaks konfigurasi (`extprocessor ... address UDS:/...`, `context`, `realm`, `vhssl`, `rewrite` dengan `[F]`/`[L]`,
-  `map ... *`) ditulis dari dokumentasi, belum dimuat biner asli. Argumen `-t -c` dan `-n` pada `lab/ols.py` dan unit
-  juga belum diverifikasi.
-- Apakah FCGI OpenLiteSpeed memakai `docRoot` + `/index.php` sebagai `SCRIPT_FILENAME` (`/app/index.php`,
-  `/data/www/public/index.php`) tanpa memeriksa keberadaan berkas di host. Bila tidak, tidak ada situs yang menjawab.
-- `$_SERVER`/header, aset statis WordPress, login staging, urutan rewrite terhadap context, dan nama header.
+  pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian memakai image Docker, bukan
+  layanan systemd di host.
+- Konfigurasi hasil `lab/ols.py` sudah dimuat biner nyata di container Docker (`mime`, listener, vhost, rewrite,
+  realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; perilaku runtime penuh dengan PHP-FPM situs
+  HeraPanel, `SCRIPT_FILENAME` `/app/index.php`/`/data/www/public/index.php`, `$_SERVER`/header, aset statis WordPress
+  dan login staging tetap belum diuji end-to-end.
 - Unit systemd (kapabilitas yang dibuang, `ProtectSystem=strict`) belum dicoba dengan proses OpenLiteSpeed nyata.
-- Perlindungan folder dan blokir IP kini dirender pada konfigurasi OpenLiteSpeed (`realm`/`authName` pada context serta `accessControl { deny ... }`) dan lolos `openlitespeed -t` dengan biner nyata di Docker; perilaku runtime OLS belum diuji. Pengalihan URL juga dirender sebagai aturan rewrite OpenLiteSpeed dan lolos `openlitespeed -t`. Log akses/error per situs tetap belum tersedia pada OpenLiteSpeed; tab **Log** tetap dapat menampilkan log error PHP dari volume situs dan phpMyAdmin merupakan layanan terpisah.
+- Perlindungan folder, blokir IP, pengalihan, dan log akses/error per situs dirender pada vhost OpenLiteSpeed dan
+  diuji runtime HTTP di container Docker; rotasi logrotate jangka panjang untuk OLS dan uji layanan produksi belum
+  dilakukan. Tab **Log** kini membaca log OLS maupun error PHP.
 - Tidak ada ukuran RAM atau latensi dibanding Nginx.
 
 Karena itu modul ditandai **eksperimental** di Module Manager dan setiap rencana yang memuatnya membawa peringatan.

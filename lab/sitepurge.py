@@ -122,12 +122,12 @@ def database(site):
     drop = f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';"
     siterestore.sql(drop, sock)
     dbusers.drop_all(name, sock)
-    dbextra.drop_all(site, sock)
+    dbextra.drop_all(name, sock)
     # An old copy that an admin has not discarded yet sits in the shared instance (dedicated ones are removed whole).
     if site.get('dbleft'):
         siterestore.sql(drop, site['dbleft'])
         dbusers.drop_all(name, site['dbleft'])
-        dbextra.drop_all(site, site['dbleft'])
+        dbextra.drop_all(name, site['dbleft'])
     dbextra.path_for(name).unlink(missing_ok=True)
 
 

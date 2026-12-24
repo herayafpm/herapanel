@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 from email.message import EmailMessage
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import imaplib
 import json
 from pathlib import Path
 import secrets
@@ -48,11 +49,18 @@ def send_external(sender, recipient, subject):
 
 
 def headers(address, subject):
-    with mail.imap(address) as user:
-        uid = mail.wait_for(user, subject)
-        typ, data = user.uid('FETCH', uid, '(BODY.PEEK[HEADER.FIELDS (X-SPAM-FLAG X-SPAM-STATUS SUBJECT)])')
-        assert typ == 'OK' and data, data
-        return b'\n'.join(item[1] for item in data if isinstance(item, tuple)).decode('utf-8', 'replace')
+    error = None
+    for _ in range(5):
+        try:
+            with mail.imap(address) as user:
+                uid = mail.wait_for(user, subject)
+                typ, data = user.uid('FETCH', uid, '(BODY.PEEK[HEADER.FIELDS (X-SPAM-FLAG X-SPAM-STATUS SUBJECT)])')
+                assert typ == 'OK' and data, data
+                return b'\n'.join(item[1] for item in data if isinstance(item, tuple)).decode('utf-8', 'replace')
+        except (imaplib.IMAP4.abort, OSError) as exc:
+            error = exc
+            time.sleep(.3)
+    raise error
 
 
 def purge(address, subjects):

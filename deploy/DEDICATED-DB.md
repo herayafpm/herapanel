@@ -16,7 +16,7 @@ instance MariaDB sendiri: Akun hosting → **Database** → *Pindah ke instance 
 ## Pemindahan
 1. Panel mencatat permintaan (`dbmodes.wanted`). Agen mengambilnya dan memesan semua situs akun itu.
 2. Situs keluar dari rute dan berhenti. Akun database lama dikunci dan dihentikan koneksinya.
-3. Tiap database di-dump (`mariadb-dump --single-transaction`) dan diimpor ke instance tujuan.
+3. Tiap database di-dump (`mariadb-dump --single-transaction`) dan diimpor ke instance tujuan, termasuk database tambahan per situs dari `dbextra.names` beserta hak akses akun situs; pengguna database tambahan disalin dengan hash.
 4. Setiap tabel dibandingkan: jumlah baris dan `CHECKSUM TABLE`. Satu saja berbeda, pemindahan dibatalkan.
 5. Satu transaksi SQLite mengubah `actual` dan mengantrekan situs akun itu. Reconcile biasa menulis ulang unit
    sandbox dengan soket baru dan memulai situs.
@@ -33,6 +33,6 @@ Diuji dengan panel asli (`tests/dedicated.cjs`) dan agen dengan MariaDB palsu di
 urutan langkah, penguncian, verifikasi, satu titik peralihan, kegagalan di tiap langkah, jalan pulang, hapus salinan
 lama, pemulihan setelah agen mati, serta pemesanan semua situs oleh scheduler. Ada uji mutasi.
 
-Uji `sudo python3 -B tests/wsl-database-move.py` menjalankan dua `mariadbd` sementara tanpa jaringan, soket di direktori sementara, dan SQLite sementara. Uji mencakup perpindahan dua arah, `CHECKSUM TABLE`, isolasi akun lain, backup dari instance khusus, impor dump ke skema sementara, dan pembatalan saat verifikasi dibuat gagal. Tes juga menjalankan antrean agen untuk pemeriksaan metadata database dengan sesi pemilik, menolak akun lain dan parameter skema palsu, serta memeriksa pencabutan sesi. Pemeriksaan mount volume, penghentian situs dan pembaruan rute disimulasikan; tes tidak memakai layanan database lab.
+Uji `sudo python3 -B tests/wsl-database-move.py` menjalankan dua `mariadbd` sementara tanpa jaringan, soket di direktori sementara, dan SQLite sementara. Uji mencakup pemindahan database utama dan database tambahan per situs, `CHECKSUM TABLE`, isolasi akun lain, backup dari instance khusus, impor dump ke skema sementara, dan pembatalan saat verifikasi dibuat gagal. Tes juga menjalankan antrean agen untuk pemeriksaan metadata database dengan sesi pemilik, menolak akun lain dan parameter skema palsu, serta memeriksa pencabutan sesi. Pemeriksaan mount volume, penghentian situs dan pembaruan rute disimulasikan; tes tidak memakai layanan database lab. Database tambahan belum termasuk backup/restore penuh situs.
 
 Belum diuji sebagai alur penuh di lab WSL: unit instance kedua, `MemoryMax` systemd, bind mount baru setelah reconcile, serta dump dan impor database besar.

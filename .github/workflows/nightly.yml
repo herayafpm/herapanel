@@ -63,3 +63,8 @@ jobs:
           sudo python3 -B tests/wsl-mail-controls.py
           sudo python3 -B tests/wsl-mail-sieve.py
           sudo python3 -B tests/wsl-mail-continuity.py
+          sudo python3 -B tests/wsl-mail-antispam.py
+          sudo python3 -B tests/wsl-ols-config.py
+          sudo python3 -B tests/wsl-ols-runtime.py
+          sudo python3 -B tests/wsl-extra-db.py
+          sudo python3 -B tests/wsl-apps.py
