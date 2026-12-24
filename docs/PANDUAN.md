@@ -196,6 +196,12 @@ Admin dapat membuka tab **Log** pada halaman alat situs untuk melihat bagian akh
 
 Buka **Bandwidth situs** dari kelompok **Server dan layanan** untuk melihat ringkasan permintaan, byte terkirim, dan respons 4xx/5xx per situs yang terlihat oleh akun Anda, beserta totalnya. Pelanggan melihat situs miliknya sendiri; admin melihat semua situs siap. Angka dihitung dari log akses Nginx yang masih tersimpan dengan batas yang sama seperti tab **Log** (maksimal enam berkas per situs, termasuk arsip rotasi) dan bukan tagihan bandwidth atau riwayat bulanan. Situs OpenLiteSpeed belum memiliki log akses sehingga angkanya nol. Gunakan **Muat ulang bandwidth** untuk menghitung ulang.
 
+## Akun SFTP
+
+Admin atau pemilik situs membuka tab **SFTP** pada halaman alat situs untuk menambah hingga 5 akun SFTP tambahan. Nama akun berbentuk `hs_<id situs>_<akhiran>`; akhiran 1–12 huruf kecil, angka, atau garis bawah dan diawali huruf. Akun memakai UID situs yang sama, sehingga dapat membaca dan menulis berkas situs yang sama, tetapi dibatasi chroot ke folder situs dan hanya dapat memakai SFTP tanpa shell. Kata sandi minimal 12 karakter, tidak ditampilkan setelah disimpan; kosongkan saat mengedit untuk mempertahankan sandi. Menghapus akun mencabut akses dan memutus sesi baru; sesi aktif akan berakhir saat layanan dimulai ulang.
+
+Layanan OpenSSH terpisah (`hera-sftp.service`) mendengarkan hanya di `127.0.0.1:2222` dengan konfigurasi `/etc/ssh/hera-sftp_config`, host key yang ada, dan chroot per situs di `/var/lib/hera-sftp/`. Diperlukan paket `openssh-server` yang terpasang di server; agen menulis konfigurasi, mount jail, unit layanan, dan memuat ulang layanan saat akun berubah. Saat situs dibersihkan, akun SFTP dan jail-nya ikut dihapus sebelum volume dilepas.
+
 ## Konfigurasi PHP
 
 Admin membuka tab **PHP** pada halaman alat situs untuk mengatur pool PHP-FPM situs: `memory_limit` (32–1024 MiB), `upload_max_filesize` (1–512 MiB), `post_max_size` (1–512 MiB; harus sama atau lebih besar dari `upload_max_filesize`), dan `max_execution_time` (10–300 detik). Nilai awal 64/8/8/30. Menyimpan konfigurasi memulai ulang layanan situs Native atau membangun ulang image container situs sesaat; versi PHP mengikuti paket yang terpasang dan belum dapat dipilih per situs. Pengaturan non-default disimpan root 0600 di `/var/lib/hera-agent/hp_panel_ID.php.json`, ditulis ke `etc/fpm.conf` root situs, dan dikembalikan otomatis bila penerapan runtime gagal.
