@@ -612,6 +612,14 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await capture("volume");
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "DNS & HTTPS", exact: true }).click();
     await page.getByRole("heading", { name: "DNS publik dan sertifikat" }).waitFor();
+    await page.getByLabel("Sertifikat (PEM)", { exact: true }).fill("-----BEGIN CERTIFICATE-----\nsertifikat\n-----END CERTIFICATE-----");
+    await page.getByLabel("Kunci privat (PEM)", { exact: true }).fill("-----BEGIN PRIVATE KEY-----\nkunci\n-----END PRIVATE KEY-----");
+    await page.getByRole("button", { name: "Pasang sertifikat", exact: true }).click();
+    await page.getByText("Sertifikat manual terpasang.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "cert_upload").at(-1).payload, {
+      certificate: "-----BEGIN CERTIFICATE-----\nsertifikat\n-----END CERTIFICATE-----",
+      private_key: "-----BEGIN PRIVATE KEY-----\nkunci\n-----END PRIVATE KEY-----",
+    });
     await capture("dns");
     assert.equal(new URL(page.url()).hash, "#/site/1/4");
     await page.reload();

@@ -139,6 +139,8 @@ export function Operations({
     [redirectFrom, setRedirectFrom] = useState(""),
     [redirectTo, setRedirectTo] = useState(""),
     [redirectStatus, setRedirectStatus] = useState(301),
+    [certPem, setCertPem] = useState(""),
+    [keyPem, setKeyPem] = useState(""),
     [cronJobs, setCronJobs] = useState<CronJob[]>([]),
     [cronSchedule, setCronSchedule] = useState(""),
     [cronCommand, setCronCommand] = useState(""),
@@ -364,6 +366,8 @@ export function Operations({
     setBlockIp("");
     setLogKind("access");
     setLogData(null);
+    setCertPem("");
+    setKeyPem("");
   }
   function exit() {
     if (!busy && discard()) close();
@@ -455,6 +459,15 @@ export function Operations({
         setRedirectTo("");
         setRedirectStatus(301);
       }
+      await reload();
+    });
+  }
+  function saveCertificate() {
+    action(async () => {
+      await run("cert_upload", { certificate: certPem, private_key: keyPem });
+      notify(t("Sertifikat manual terpasang."));
+      setCertPem("");
+      setKeyPem("");
       await reload();
     });
   }
@@ -1188,6 +1201,15 @@ export function Operations({
               act={action}
               reload={reload}
             />
+            <h3>{t("Pasang sertifikat manual")}</h3>
+            <p>{t("Tempel rantai sertifikat PEM dan kunci privat yang cocok untuk domain situs. Sertifikat harus cocok dengan domain dan belum kedaluwarsa. Menyimpan mengganti sertifikat aktif situs ini; kunci privat dikirim ke agen melalui antrean lokal, dihapus saat pekerjaan diambil, dan tidak dicatat di audit.")}</p>
+            <label>{t("Sertifikat (PEM)")}
+              <textarea rows={4} spellCheck={false} value={certPem} onChange={(event) => setCertPem(event.target.value)} />
+            </label>
+            <label>{t("Kunci privat (PEM)")}
+              <textarea rows={4} spellCheck={false} value={keyPem} onChange={(event) => setKeyPem(event.target.value)} />
+            </label>
+            <button type="button" disabled={!certPem.trim() || !keyPem.trim()} onClick={saveCertificate}>{t("Pasang sertifikat")}</button>
             <p>
               {t("Listener TLS lokal memakai port 18443. Akses internet memerlukan penerusan trafik dari gerbang publik.")}
             </p>

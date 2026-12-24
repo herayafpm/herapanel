@@ -18,6 +18,7 @@ import siteid
 from sitefiles import require, safe
 from database import endpoint
 import cfdns
+import certupload
 import cron
 import dbusers
 import dirprotect
@@ -289,7 +290,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
-          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth'))).fetchone()
+          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth', 'cert_upload'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -377,6 +378,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='bandwidth':
         require(data == {}, 'Permintaan bandwidth tidak valid.')
         return sitelogs.summary(site['linux_user'])
+    if kind=='cert_upload':
+        return save_certificate(site, data, reload)
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':
@@ -392,6 +395,38 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='dns_change':
         return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
+
+
+def save_certificate(site, data, reload):
+    certificate, private_key = certupload.validate(data, site['domain'], ROOT)
+    target = public_site.certificate(site)
+    backup = {}
+    for name in ('fullchain.pem', 'privkey.pem'):
+        path = target / name
+        backup[name] = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix='cert-install-') as tmp:
+        folder = Path(tmp)
+        (folder / 'fullchain.pem').write_bytes(certificate)
+        (folder / 'privkey.pem').write_bytes(private_key)
+        public_site.install(site, folder)
+    try:
+        reload(site)
+    except Exception:
+        if all(value is not None for value in backup.values()):
+            with tempfile.TemporaryDirectory(dir=ROOT, prefix='cert-restore-') as tmp:
+                folder = Path(tmp)
+                for name, value in backup.items():
+                    (folder / name).write_bytes(value)
+                public_site.install(site, folder)
+        else:
+            for name in backup:
+                (target / name).unlink(missing_ok=True)
+        try:
+            reload(site)
+        except Exception:
+            traceback.print_exc()
+        raise
+    return {'message': 'Sertifikat manual terpasang.'}
 
 
 def save_php_config(site, row, data, reload):
