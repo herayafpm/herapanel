@@ -1,4 +1,5 @@
-"""Bounded tails of per-site access, error and PHP logs for admin diagnostics."""
+"""Bounded tails and bandwidth summaries of per-site logs for admin diagnostics."""
+import gzip
 import grp
 import os
 import pwd
@@ -15,6 +16,10 @@ FRONTEND = 'hera-nginx'
 MAX_BYTES = 65536
 NAME = re.compile(r'hp_panel_[1-9][0-9]{0,11}')
 KINDS = ('access', 'error', 'php')
+SUMMARY_FILES = 6
+SUMMARY_BYTES = 32 * 1024 * 1024
+SUMMARY_LINES = 200000
+ACCESS_LINE = re.compile(rb'^\S+ \S+ \S+ \[[^\]]+\] ".*" ([0-9]{3}) ([0-9]+)(?: |\r?$)')
 
 
 def require(ok, message):
@@ -62,9 +67,65 @@ def tail(path, limit=MAX_BYTES):
         os.close(fd)
 
 
+def _rotation(name, prefix):
+    rest = name[len(prefix):]
+    if rest == '':
+        return 0
+    match = re.fullmatch(r'\.([1-9][0-9]?)(?:\.gz)?', rest)
+    return int(match[1]) if match else None
+
+
+def summary(name):
+    """Count requests, sent bytes and error responses in the saved access logs (current and rotated)."""
+    require(isinstance(name, str) and NAME.fullmatch(name) is not None, 'Identitas situs tidak valid.')
+    prefix = name + '.access.log'
+    files = []
+    for path in ROOT.glob(prefix + '*'):
+        rotation = _rotation(path.name, prefix)
+        if rotation is not None:
+            files.append((rotation, path))
+    totals = dict(requests=0, bytes=0, errors=0, truncated=False)
+    consumed = seen = 0
+    for _, path in sorted(files)[:SUMMARY_FILES]:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                continue
+            with os.fdopen(fd, 'rb') as raw:
+                stream = gzip.GzipFile(fileobj=raw) if path.name.endswith('.gz') else raw
+                try:
+                    for line in stream:
+                        consumed += len(line)
+                        seen += 1
+                        match = ACCESS_LINE.match(line)
+                        if match:
+                            status, sent = int(match[1]), int(match[2])
+                            totals['requests'] += 1
+                            totals['bytes'] += sent
+                            if status >= 400:
+                                totals['errors'] += 1
+                        if seen >= SUMMARY_LINES or consumed >= SUMMARY_BYTES:
+                            totals['truncated'] = True
+                            break
+                finally:
+                    if stream is not raw:
+                        stream.close()
+        except (OSError, EOFError):
+            continue
+        if totals['truncated']:
+            break
+    return totals
+
+
 def read(site, kind):
-    result = tail(path_for(site, kind))
-    return dict(kind=kind, **result)
+    result = dict(kind=kind, **tail(path_for(site, kind)))
+    if kind == 'access':
+        result['summary'] = summary(site['linux_user'])
+    return result
 
 
 def remove(name):

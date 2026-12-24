@@ -36,7 +36,7 @@ type FileSearch = { entries: { path: string; folder: boolean }[]; scanned: numbe
 type UploadProgress = { name: string; offset: number; size: number; phase: "uploading" | "stopping" | "finishing" };
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
-type LogData = { kind: LogKind; text: string; size: number; truncated: boolean };
+type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -385,6 +385,18 @@ export function Operations({
     const result: LogData = await run("logs", { log: kind });
     setLogKind(kind);
     setLogData(result);
+  }
+  function downloadLog() {
+    if (!logData) return;
+    const blob = new Blob([logData.text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = (site.domain || "situs") + "-" + logKind + ".log";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function reload(offset = snapshotOffset) {
     const next: Info = await run("info", { snapshot_offset: offset });
@@ -1286,10 +1298,15 @@ export function Operations({
                 </select>
               </label>
               <button type="button" onClick={() => { void action(() => loadLog(logKind)); }}>{t("Muat ulang log")}</button>
+              <button type="button" disabled={!logData} onClick={downloadLog}>{t("Unduh log")}</button>
             </div>
             {logData && (
               <>
                 <p>{t("Ukuran berkas:")} {logData.size} {t("B")} · {logData.truncated ? t("Menampilkan bagian akhir log (maksimal 64 KiB).") : t("Seluruh berkas ditampilkan.")}</p>
+                {logData.summary && <>
+                  <p>{t("Ringkasan log akses tersimpan:")} {logData.summary.requests} · {(logData.summary.bytes / 1048576).toFixed(2)} {t("MiB ·")} {logData.summary.errors} {t("error 4xx/5xx")}{logData.summary.truncated ? " · " + t("dibatasi") : ""}</p>
+                  <p>{t("Ringkasan dihitung dari log akses yang masih tersimpan, bukan tagihan bandwidth.")}</p>
+                </>}
                 <pre className="log-view">{logData.text || t("Belum ada isi log.")}</pre>
               </>
             )}

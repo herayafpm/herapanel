@@ -114,7 +114,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         if (body.kind === "logs") {
           const kind = opsRequests.filter((entry) => entry.kind === "logs").at(-1)?.payload?.log;
-          return route.fulfill({ json: { state: "done", result: { kind, text: kind === "access" ? "baris log akses\n" : "", size: kind === "access" ? 16 : 0, truncated: false } } });
+          return route.fulfill({ json: { state: "done", result: { kind, text: kind === "access" ? "baris log akses\n" : "", size: kind === "access" ? 16 : 0, truncated: false, ...(kind === "access" ? { summary: { requests: 12, bytes: 3145728, errors: 2, truncated: false } } : {}) } } });
         }
         if (body.kind === "disk_usage") return route.fulfill({ json: { state: "done", result: {
           entries: usagePath ? [{ name: "index.php", bytes: 4096, folder: false }] : [{ name: "www", bytes: 8192, folder: true }, { name: "contoh.txt", bytes: 4096, folder: false }],
@@ -651,7 +651,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Log", exact: true }).click();
     await page.getByRole("heading", { name: "Log situs", exact: true }).waitFor();
     await page.locator(".log-view").filter({ hasText: "baris log akses" }).waitFor();
+    await page.locator("p").filter({ hasText: "Ringkasan log akses tersimpan:" }).filter({ hasText: "12 · 3.00 MiB · 2 error 4xx/5xx" }).waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "access" });
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Unduh log", exact: true }).click();
+    assert.equal((await downloadPromise).suggestedFilename(), "one.example-access.log");
     await page.getByLabel("Jenis log", { exact: true }).selectOption("php");
     await page.getByText("Belum ada isi log.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "php" });

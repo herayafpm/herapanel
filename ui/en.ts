@@ -1175,4 +1175,9 @@ export const en: Record<string, string> = {
   "Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.": "At least 12 characters. Leave blank while editing to keep the password.",
   "Hak akses": "Privilege",
   "Kelola pengguna database ": "Manage database users ",
+  "Unduh log": "Download log",
+  "Ringkasan log akses tersimpan:": "Saved access log summary:",
+  "error 4xx/5xx": "4xx/5xx errors",
+  "dibatasi": "limited",
+  "Ringkasan dihitung dari log akses yang masih tersimpan, bukan tagihan bandwidth.": "The summary counts access logs still retained, not a bandwidth bill.",
 };

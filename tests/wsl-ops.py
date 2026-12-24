@@ -247,7 +247,9 @@ post('ops',dict(site=3,kind='logs',payload={'log':'access','extra':1}),400)
 logs = op(3, 'logs', log='access')
 assert logs['kind'] == 'access' and isinstance(logs['text'], str) and isinstance(logs['size'], int), logs
 assert 'GET / HTTP/1.1' in logs['text'] and logs['size'] > 0 and logs['truncated'] is False, logs
-assert op(3, 'logs', log='error')['kind'] == 'error'
+summary = logs['summary']
+assert summary['requests'] >= 1 and summary['bytes'] >= 0 and summary['errors'] >= 0 and summary['truncated'] is False, summary
+assert op(3, 'logs', log='error')['kind'] == 'error' and 'summary' not in op(3, 'logs', log='error')
 assert op(3, 'logs', log='php')['kind'] == 'php'
 print('PASS per-site log tail: access log read, invalid kind rejected')
 
