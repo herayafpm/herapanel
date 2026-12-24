@@ -43,6 +43,7 @@ type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_file
 type SftpKey = { fingerprint: string; type: string; comment: string };
 type SftpHostKey = { fingerprint: string; type: string; comment: string };
 type SftpAccount = { username: string; suffix: string; password: boolean; keys: SftpKey[] };
+type AppInfo = { app: string; managed: boolean; installed: boolean; version: string | null; release_version: string | null; update_available: boolean; missing: string[] };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -57,7 +58,7 @@ function isGzipArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Aplikasi"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -174,6 +175,7 @@ export function Operations({
     [sftpKeyOnly, setSftpKeyOnly] = useState(false),
     [sftpPasswordDisabled, setSftpPasswordDisabled] = useState(false),
     [sftpHostKey, setSftpHostKey] = useState<SftpHostKey | null>(null),
+    [appInfo, setAppInfo] = useState<AppInfo | null>(null),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -414,7 +416,7 @@ export function Operations({
     notify(t("Draf yang belum disimpan dipulihkan."));
   }
   useEffect(() => {
-    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
+    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : initialTab === 11 ? () => loadApp() : reload);
   }, []);
   const editingSftp = sftpEditing ? (sftpAccounts ?? []).find((account) => account.suffix === sftpEditing) : undefined;
   function resetSftpForm() {
@@ -448,6 +450,28 @@ export function Operations({
     const parsed = parseSftp(result);
     setSftpAccounts(parsed.accounts);
     setSftpHostKey(parsed.hostKey);
+  }
+  function parseAppInfo(result: any): AppInfo {
+    if (!result || typeof result.app !== "string" || !result.app || typeof result.managed !== "boolean"
+      || typeof result.installed !== "boolean" || typeof result.update_available !== "boolean"
+      || (result.version !== null && (typeof result.version !== "string" || !result.version || result.version.length > 64))
+      || (result.release_version !== null && (typeof result.release_version !== "string" || !result.release_version || result.release_version.length > 64))
+      || !Array.isArray(result.missing) || result.missing.length > 20
+      || result.missing.some((item: any) => typeof item !== "string" || !item || item.length > 256))
+      throw Error(t("Respons aplikasi tidak valid."));
+    return result;
+  }
+  async function loadApp() {
+    const result = await run("app_info", {});
+    setAppInfo(parseAppInfo(result));
+  }
+  function repairApp() {
+    if (!window.confirm(t("Pulihkan berkas inti aplikasi dari rilis bertahap? Backup lokal dibuat lebih dulu; konfigurasi dan data situs dipertahankan."))) return;
+    action(async () => {
+      const result = await run("app_repair", {});
+      setAppInfo(parseAppInfo(result.info));
+      notify(t("Berkas inti aplikasi dipulihkan."));
+    });
   }
   async function loadSftp() {
     const result = await run("sftp_accounts", {});
@@ -660,7 +684,7 @@ export function Operations({
               reset();
               select(i);
               onTabChange?.(i);
-              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : reload);
+              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : i === 11 ? () => loadApp() : reload);
             }}
           >
             {t(name)}
@@ -1598,6 +1622,24 @@ export function Operations({
                 <button type="submit" className="primary" disabled={sftpSubmitDisabled}>{sftpEditing ? t("Simpan perubahan") : t("Tambah akun SFTP")}</button>
               </div>
             </form>
+          </>
+        )}
+        {tab === 11 && (
+          <>
+            <h3>{t("Aplikasi situs")}</h3>
+            <p>{t("Versi aplikasi terpasang dan rilis bertahap yang tersedia di server. Perbaikan berkas inti membuat snapshot lokal lebih dulu.")}</p>
+            {appInfo === null && <p>{t("Memuat informasi aplikasi…")}</p>}
+            {appInfo && !appInfo.managed && <p>{t("Aplikasi PHP kustom tidak memiliki rilis inti terkelola.")}</p>}
+            {appInfo && appInfo.managed && <>
+              <p><b>{appInfo.app}</b> · {appInfo.installed ? t("Terpasang") : t("Belum terpasang")}</p>
+              {appInfo.installed ? <>
+                <p>{t("Versi terpasang:")} <code>{appInfo.version ?? t("tidak diketahui")}</code></p>
+                <p>{t("Versi rilis bertahap:")} <code>{appInfo.release_version ?? t("tidak tersedia")}</code>{appInfo.update_available ? " · " + t("Pembaruan tersedia") : ""}</p>
+                {appInfo.missing.length > 0 && <p>{t("Berkas inti hilang:")} {appInfo.missing.join(", ")}</p>}
+                <p>{t("Perbaikan menyalin ulang berkas inti dari rilis bertahap setelah backup lokal. Konfigurasi dan data situs dipertahankan.")}</p>
+                <button type="button" onClick={repairApp} disabled={busy || !appInfo.release_version}>{t("Pulihkan berkas inti")}</button>
+              </> : <p>{t("Aplikasi belum terpasang atau berkas konfigurasi penandanya tidak ditemukan.")}</p>}
+            </>}
           </>
         )}
       </fieldset>

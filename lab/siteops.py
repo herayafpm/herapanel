@@ -18,6 +18,7 @@ import siteid
 from sitefiles import require, safe
 from database import endpoint
 import aliases
+import appmanager
 import bwhistory
 import cfdns
 import certupload
@@ -295,7 +296,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
           job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'db_extras', 'db_extra_create', 'db_extra_delete', 'bandwidth', 'cert_upload',
-                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases'))).fetchone()
+                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases', 'app_info', 'app_repair'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -314,6 +315,13 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
                     cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
                     ips=ipblock.load(name), php=phpconfig.load(name), aliases=aliases.load(name, site['domain']))
+    if kind=='app_info':
+        require(data == {}, appmanager.ERROR_INFO)
+        return appmanager.info(site)
+    if kind=='app_repair':
+        require(data == {}, appmanager.ERROR_REPAIR)
+        result = appmanager.repair(site, lambda current: backup(current, copy_external=False))
+        return {'info': result['info'], 'snapshot': result['snapshot'], 'message': 'Berkas inti aplikasi dipulihkan.'}
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)

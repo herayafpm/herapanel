@@ -46,6 +46,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
   let extraDatabases = [];
+  let appInfoData = { app: "WordPress", managed: true, installed: true, version: "7.1", release_version: "7.2", update_available: true, missing: ["wp-settings.php"] };
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
@@ -167,6 +168,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           const request = opsRequests.filter((entry) => entry.kind === "aliases" && entry.site === body.site).at(-1);
           domainAliases = request.payload.aliases;
           return route.fulfill({ json: { state: "done", result: { aliases: domainAliases } } });
+        }
+        if (body.kind === "app_info") {
+          return route.fulfill({ json: { state: "done", result: appInfoData } });
+        }
+        if (body.kind === "app_repair") {
+          appInfoData = { ...appInfoData, version: "7.2", update_available: false, missing: [] };
+          return route.fulfill({ json: { state: "done", result: { info: appInfoData, snapshot: "a".repeat(64), message: "Berkas inti aplikasi dipulihkan." } } });
         }
         if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete", "sftp_host_rotate"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
@@ -772,6 +780,16 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { version: "8.4", memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
     assert.equal(await page.getByLabel("memory_limit (MiB)", { exact: true }).inputValue(), "128");
     assert.equal(await page.getByLabel("Versi PHP", { exact: true }).inputValue(), "8.4");
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Aplikasi", exact: true }).click();
+    await page.getByRole("heading", { name: "Aplikasi situs", exact: true }).waitFor();
+    await page.locator("p").filter({ hasText: "Versi terpasang:" }).filter({ hasText: "7.1" }).waitFor();
+    await page.getByText("Pembaruan tersedia").waitFor();
+    await page.getByText("Berkas inti hilang:").filter({ hasText: "wp-settings.php" }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Pulihkan berkas inti", exact: true }).click();
+    await page.getByText("Berkas inti aplikasi dipulihkan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "app_repair").at(-1).payload, {});
+    await page.locator("p").filter({ hasText: "Versi terpasang:" }).filter({ hasText: "7.2" }).waitFor();
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "SFTP", exact: true }).click();
     await page.getByRole("heading", { name: "Akun SFTP", exact: true }).waitFor();
     await page.locator("p").filter({ hasText: "Kunci host SSH SFTP:" }).filter({ hasText: "SHA256:" + "H".repeat(43) }).waitFor();
