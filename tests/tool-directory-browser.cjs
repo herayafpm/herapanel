@@ -498,12 +498,17 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "Berkas baru" }).click();
     await page.locator(".cm-content").fill("contoh draf");
     await page.waitForFunction(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });
+    await page.reload();
+    await page.getByText("Draf yang belum disimpan dipulihkan.").waitFor();
+    assert.equal(await page.locator(".cm-content").textContent(), "contoh draf");
+    await page.waitForFunction(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; });
     page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Backup", exact: true }).click();
     assert.equal(await page.locator(".cm-content").count(), 1, "cancel keeps the unsaved draft");
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Backup", exact: true }).click();
     await page.getByRole("heading", { name: "Restic · lokal" }).waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("hera.file-draft.1")), null);
     await page.getByText("Menampilkan 1–20 dari 21").waitFor();
     await page.waitForFunction(() => !document.querySelector('.ops fieldset:disabled'));
     await capture("backup");
@@ -681,7 +686,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await mailboxRow.getByLabel("Subjek balasan", { exact: true }).fill("Cuti");
     await mailboxRow.getByLabel("Pesan balasan", { exact: true }).fill("Sedang cuti.");
     await mailboxRow.getByRole("button", { name: "Simpan filter", exact: true }).click();
-    await mailboxRow.getByText("Filter email tersimpan.").waitFor();
+    await mailboxRow.getByText("Filter email tersimpan.", { exact: true }).waitFor();
     assert.deepEqual(sieveRequests.at(-1), {
       action: "sieve_save", address: "alice@aksara.mail.test",
       rules: [{ field: "subject", op: "contains", value: "promo", action: "folder", target: "Promo" }],
@@ -689,7 +694,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     });
     await mailboxRow.getByText("Script Sieve panel aktif.").waitFor();
     await mailboxRow.getByRole("button", { name: "Kosongkan filter", exact: true }).click();
-    await mailboxRow.getByText("Filter panel dikosongkan.").waitFor();
+    await mailboxRow.getByText("Filter panel dikosongkan.", { exact: true }).waitFor();
     assert.deepEqual(sieveRequests.at(-1), {
       action: "sieve_save", address: "alice@aksara.mail.test", rules: [],
       vacation: { enabled: false, subject: "", message: "", days: 7 },

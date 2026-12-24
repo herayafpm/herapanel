@@ -1154,4 +1154,5 @@ export const en: Record<string, string> = {
   "Log situs tidak dapat dibaca.": "Site log cannot be read.",
   "Log situs harus berupa berkas biasa.": "Site log must be a regular file.",
   "Akun frontend tidak valid.": "Invalid frontend account.",
+  "Draf yang belum disimpan dipulihkan.": "Unsaved draft restored.",
 };

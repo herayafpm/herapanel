@@ -150,6 +150,7 @@ export function Operations({
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const uploadStop = useRef<"pause" | "cancel" | null>(null);
   const uploadPhase = useRef<"idle" | "uploading" | "finishing">("idle");
+  const draftBase = useRef("");
   useEffect(() => {
     if (transfer || permission || creatingFolder || trashReview || searchingFiles) { notify(""); fail(""); }
   }, [transfer, permission, creatingFolder, trashReview, searchingFiles]);
@@ -296,7 +297,36 @@ export function Operations({
   }
   const discard = () =>
     !dirty || window.confirm(t("Buang draf yang belum disimpan?"));
+  const draftKey = "hera.file-draft." + site.id;
+  function clearDraft() {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch { /* Storage can be unavailable in private browsing; the in-memory editor still works. */ }
+  }
+  function readDraft() {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return null;
+      const draft = JSON.parse(raw);
+      if (!draft || typeof draft.base !== "string" || draft.base.length > 512 || /[\0\r\n]/.test(draft.base)
+        || typeof draft.filename !== "string" || draft.filename.length > 255 || /[\0\r\n]/.test(draft.filename)
+        || typeof draft.text !== "string" || draft.text.length > 400000
+        || typeof draft.version !== "string" || draft.version.length > 100) {
+        clearDraft();
+        return null;
+      }
+      return draft as { base: string; filename: string; text: string; version: string };
+    } catch {
+      return null;
+    }
+  }
+  function saveDraft(base: string, draftName: string, draftText: string, draftVersion: string) {
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ base, filename: draftName, text: draftText, version: draftVersion }));
+    } catch { /* Ignore quota or disabled storage; the explicit unsaved-changes warning still applies. */ }
+  }
   function reset() {
+    clearDraft();
     confirmRestore(undefined);
     selectRestoreFile(undefined);
     selectRestoreCopy(undefined);
@@ -328,8 +358,28 @@ export function Operations({
   function exit() {
     if (!busy && discard()) close();
   }
+  async function restoreOrList() {
+    const draft = readDraft();
+    if (!draft) {
+      await list("");
+      return;
+    }
+    try {
+      await list(draft.base);
+      draftBase.current = draft.base;
+    } catch {
+      await list("");
+      draftBase.current = "";
+    }
+    edit(draft.text);
+    name(draft.filename);
+    revision(draft.version);
+    mark(true);
+    open(true);
+    notify(t("Draf yang belum disimpan dipulihkan."));
+  }
   useEffect(() => {
-    action(initialTab === 0 ? () => list("") : initialTab === 8 ? () => loadLog("access") : reload);
+    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : reload);
   }, []);
   async function loadLog(kind: LogKind = "access") {
     const result: LogData = await run("logs", { log: kind });
@@ -461,7 +511,10 @@ export function Operations({
                     placeholder={t("Nama berkas")}
                     readOnly={!!version}
                     value={filename}
-                    onChange={(e) => name(e.target.value)}
+                    onChange={(e) => {
+                      name(e.target.value);
+                      if (dirty) saveDraft(draftBase.current, e.target.value, text, version);
+                    }}
                   />
                   <button
                     onClick={() => {
@@ -482,6 +535,7 @@ export function Operations({
                         });
                         revision(r.version);
                         mark(false);
+                        clearDraft();
                         notify(t("Tersimpan."));
                         await list();
                       })
@@ -495,6 +549,7 @@ export function Operations({
                   change={(value) => {
                     edit(value);
                     mark(true);
+                    saveDraft(draftBase.current, filename, value, version);
                   }}
                 />
               </>
@@ -697,6 +752,7 @@ export function Operations({
                   <button
                     onClick={() => {
                       reset();
+                      draftBase.current = path;
                       open(true);
                     }}
                   >
@@ -743,6 +799,8 @@ export function Operations({
                             }).decode(editBytes(r.content));
                             if (text.includes("\0"))
                               throw Error(t("Berkas biner. Gunakan Unduh."));
+                            clearDraft();
+                            draftBase.current = path;
                             edit(text);
                             name(x.name);
                             revision(r.version);
