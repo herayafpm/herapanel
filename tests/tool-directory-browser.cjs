@@ -111,6 +111,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "ip_block") blockedIps = body.payload.ips;
           return route.fulfill({ json: { job: 1 } });
         }
+        if (body.kind === "logs") {
+          const kind = opsRequests.filter((entry) => entry.kind === "logs").at(-1)?.payload?.log;
+          return route.fulfill({ json: { state: "done", result: { kind, text: kind === "access" ? "baris log akses\n" : "", size: kind === "access" ? 16 : 0, truncated: false } } });
+        }
         if (body.kind === "disk_usage") return route.fulfill({ json: { state: "done", result: {
           entries: usagePath ? [{ name: "index.php", bytes: 4096, folder: false }] : [{ name: "www", bytes: 8192, folder: true }, { name: "contoh.txt", bytes: 4096, folder: false }],
           bytes: usagePath ? 4096 : 12288, scanned: 3, skipped: 1, truncated: false,
@@ -602,6 +606,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator(".row").filter({ hasText: "203.0.113.7" }).getByRole("button", { name: "Hapus", exact: true }).click();
     await page.waitForFunction(() => document.body.innerText.includes("Belum ada alamat IP yang diblokir."));
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "ip_block").at(-1).payload, { ips: [] });
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Log", exact: true }).click();
+    await page.getByRole("heading", { name: "Log situs", exact: true }).waitFor();
+    await page.locator(".log-view").filter({ hasText: "baris log akses" }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "access" });
+    await page.getByLabel("Jenis log", { exact: true }).selectOption("php");
+    await page.getByText("Belum ada isi log.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "php" });
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
     await capture("situs");

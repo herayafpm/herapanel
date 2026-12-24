@@ -23,6 +23,7 @@ import dirprotect
 import ipblock
 import public_site
 import redirects
+import sitelogs
 import webserver
 
 ROOT = Path('/var/lib/hera-agent')
@@ -357,6 +358,9 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return save_protect(site,data,reload)
     if kind=='ip_block':
         return save_ip_block(site,data,reload)
+    if kind=='logs':
+        require(isinstance(data, dict) and set(data) == {'log'}, 'Permintaan log tidak valid.')
+        return sitelogs.read(site, data['log'])
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':

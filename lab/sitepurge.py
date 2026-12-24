@@ -18,6 +18,7 @@ import cfdns
 import dirprotect
 import ipblock
 import public_site
+import sitelogs
 import siteops
 import siterestore
 from isolation import base as BASE, units as UNITS
@@ -141,6 +142,7 @@ def filesystem(site):
     remove_tree(RUN / name)
     dirprotect.remove(name)
     ipblock.remove(name)
+    sitelogs.remove(name)
 
 
 def account(site):

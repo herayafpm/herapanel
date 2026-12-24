@@ -35,6 +35,8 @@ type DiskUsage = { entries: { name: string; bytes: number; folder: boolean }[]; 
 type FileSearch = { entries: { path: string; folder: boolean }[]; scanned: number; skipped: number; truncated: boolean };
 type UploadProgress = { name: string; offset: number; size: number; phase: "uploading" | "stopping" | "finishing" };
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
+type LogKind = "access" | "error" | "php";
+type LogData = { kind: LogKind; text: string; size: number; truncated: boolean };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -45,7 +47,7 @@ function isArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -141,6 +143,8 @@ export function Operations({
     [protectPassword, setProtectPassword] = useState(""),
     [blockedIps, setBlockedIps] = useState<string[]>([]),
     [blockIp, setBlockIp] = useState(""),
+    [logKind, setLogKind] = useState<LogKind>("access"),
+    [logData, setLogData] = useState<LogData | null>(null),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -318,13 +322,20 @@ export function Operations({
     setProtectUser("");
     setProtectPassword("");
     setBlockIp("");
+    setLogKind("access");
+    setLogData(null);
   }
   function exit() {
     if (!busy && discard()) close();
   }
   useEffect(() => {
-    action(initialTab === 0 ? () => list("") : reload);
+    action(initialTab === 0 ? () => list("") : initialTab === 8 ? () => loadLog("access") : reload);
   }, []);
+  async function loadLog(kind: LogKind = "access") {
+    const result: LogData = await run("logs", { log: kind });
+    setLogKind(kind);
+    setLogData(result);
+  }
   async function reload(offset = snapshotOffset) {
     const next: Info = await run("info", { snapshot_offset: offset });
     setInfo(next);
@@ -414,7 +425,7 @@ export function Operations({
               reset();
               select(i);
               onTabChange?.(i);
-              action(i === 0 ? () => list() : reload);
+              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : reload);
             }}
           >
             {t(name)}
@@ -1202,6 +1213,28 @@ export function Operations({
               <input value={blockIp} placeholder="203.0.113.10" maxLength={64} onChange={(event) => setBlockIp(event.target.value)} />
             </label>
             <button type="button" disabled={!blockIp.trim()} onClick={() => saveIps([...blockedIps, blockIp.trim()])}>{t("Tambahkan blokir")}</button>
+          </>
+        )}
+        {tab === 8 && (
+          <>
+            <h3>{t("Log situs")}</h3>
+            <p>{t("Tampilkan bagian akhir log akses, log error Nginx, atau log error PHP situs. Setiap tampilan dibatasi 64 KiB terakhir. Log akses dan error Nginx diputar otomatis pada 5 MiB dengan empat arsip terkompresi.")}</p>
+            <div className="row">
+              <label>{t("Jenis log")}
+                <select aria-label={t("Jenis log")} value={logKind} onChange={(event) => { void action(() => loadLog(event.target.value as LogKind)); }}>
+                  <option value="access">{t("Log akses")}</option>
+                  <option value="error">{t("Log error Nginx")}</option>
+                  <option value="php">{t("Log error PHP")}</option>
+                </select>
+              </label>
+              <button type="button" onClick={() => { void action(() => loadLog(logKind)); }}>{t("Muat ulang log")}</button>
+            </div>
+            {logData && (
+              <>
+                <p>{t("Ukuran berkas:")} {logData.size} {t("B")} · {logData.truncated ? t("Menampilkan bagian akhir log (maksimal 64 KiB).") : t("Seluruh berkas ditampilkan.")}</p>
+                <pre className="log-view">{logData.text || t("Belum ada isi log.")}</pre>
+              </>
+            )}
           </>
         )}
       </fieldset>

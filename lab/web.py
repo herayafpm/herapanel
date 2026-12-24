@@ -242,6 +242,8 @@ http {
         {https}
         listen {address};
         server_name {site['domain']};
+        access_log /var/log/hera-sites/{site['linux_user']}.access.log combined;
+        error_log /var/log/hera-sites/{site['linux_user']}.error.log warn;
         {guard}
 {redirect_locations}        location = / {{
             include /etc/nginx/fastcgi_params;
@@ -310,6 +312,7 @@ http {
             os.close(directory)
     else:
         config.write_text(body + '}\n')
+    log_paths = 'ReadWritePaths=/var/log/hera-sites\n' if panel else ''
     (units / unit).write_text(f"""[Unit]
 Description=Hera lab loopback frontend
 [Service]
@@ -322,7 +325,7 @@ ExecStart=/usr/sbin/nginx -e stderr -c {config}
 ProtectSystem=strict
 ProtectHome=yes
 InaccessiblePaths=/srv/hera/sites {base}/homes {base}/php
-PrivateTmp=yes
+{log_paths}PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=

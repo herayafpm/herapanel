@@ -23,6 +23,7 @@ import downloads
 import github_bridge
 import isolation as linux
 import modules
+import sitelogs
 import siterestore
 import sitepurge
 import installretry
@@ -370,6 +371,8 @@ def webhook_task(db,pending,site):
 
 def main():
     state.mkdir(mode=0o700,exist_ok=True)
+    if os.geteuid() == 0:
+        sitelogs.prepare()
     db = connect()
     reserve_retained_ids(db)
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
@@ -396,6 +399,7 @@ def main():
                result='{"error":"Agen terputus. Periksa keadaan sebelum mencoba lagi."}' WHERE state='running'""")
     webhook.interrupted(db)
     dbmove.recover(db,query,descriptor)
+    routes(db)
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
     github_bridge.start(dbpath, query, descriptor)
     booted, probe_at, give_up = False, 0, time.time() + 180

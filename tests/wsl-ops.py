@@ -42,6 +42,7 @@ for actor in ['selaras','studio','admin']:
         post('ops',dict(site=3,kind='cron',payload={'jobs':[]}),403)
         post('ops',dict(site=3,kind='protect',payload={'paths':[],'users':[]}),403)
         post('ops',dict(site=3,kind='ip_block',payload={'ips':[]}),403)
+        post('ops',dict(site=3,kind='logs',payload={'log':'access'}),403)
         post('logout',{},204)
 
 for sid in (1,3):
@@ -214,6 +215,16 @@ try:
 finally:
     op(3, 'ip_block', ips=[])
 print('PASS IP blocker: validation, Nginx deny and cleanup')
+
+# Bounded site log tails contain this site's own Nginx access log; invalid kinds are rejected.
+post('ops',dict(site=3,kind='logs',payload={'log':'other'}),400)
+post('ops',dict(site=3,kind='logs',payload={'log':'access','extra':1}),400)
+logs = op(3, 'logs', log='access')
+assert logs['kind'] == 'access' and isinstance(logs['text'], str) and isinstance(logs['size'], int), logs
+assert 'GET / HTTP/1.1' in logs['text'] and logs['size'] > 0 and logs['truncated'] is False, logs
+assert op(3, 'logs', log='error')['kind'] == 'error'
+assert op(3, 'logs', log='php')['kind'] == 'php'
+print('PASS per-site log tail: access log read, invalid kind rejected')
 
 post('ops',dict(site=3,kind='resize',payload={'size':1}),400)
 assert 'error' in op(3,'dns')
