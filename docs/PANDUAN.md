@@ -188,6 +188,10 @@ Admin membuka **Module Manager**, memilih profil atau modul, lalu meninjau depen
 
 Jika modul email telah dipasang dan tersedia untuk akun, buka **Email internal** untuk mengelola mailbox dan alias yang diizinkan. Admin juga dapat menyiapkan jadwal backup, salinan offsite, dan notifikasi. Lihat [panduan email](../deploy/EMAIL-INTERNAL.md) untuk prasyarat, batas peran, restore mailbox, dan pengujian.
 
+Pemilik mailbox (pelanggan pada domainnya sendiri atau admin) dapat membuka **Filter email** pada mailbox untuk mengelola hingga 20 aturan Sieve: pilih header `From`, `To`, atau `Subject`, kondisi mengandung atau sama dengan, lalu pindahkan ke folder atau buang. Buat folder tujuan lebih dulu melalui webmail. Aturan diperiksa berurutan dan berhenti pada kecocokan pertama. **Balasan otomatis** dapat diaktifkan dengan subjek, pesan, dan interval 1–30 hari; balasan dikirim paling banyak sekali per pengirim dalam interval tersebut dan tidak dijalankan setelah aturan filter yang berhenti cocok.
+
+Menyimpan filter mengaktifkan script Sieve `hera-panel`; script Sieve lain (misalnya buatan Roundcube) tetap tersimpan tetapi tidak aktif. **Kosongkan filter** menghapus script panel dan memulihkan script aktif sebelumnya bila masih ada. Penerusan/redirect ke alamat lain belum tersedia karena kebijakan Sieve pilot menonaktifkan aksi redirect dan pengiriman keluar; gunakan alias untuk meneruskan ke mailbox lokal. Aturan dan balasan disimpan root 0600 di `/etc/hera-mail/sieve-<alamat>.json`.
+
 ## Pengoperasian dan bantuan
 
 - [Memulai ulang dan pemulihan lab](../deploy/REBOOT.md)

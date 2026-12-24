@@ -41,6 +41,8 @@ Alias meneruskan pesan ke satu mailbox lokal yang sudah ada. Admin dapat membuat
 
 Di Roundcube, pengguna mailbox membuka **Settings → Filters** untuk membuat aturan Sieve dan **Settings → Out of Office** untuk menyiapkan balasan otomatis. Pigeonhole menerapkan aturan saat pesan masuk melalui LMTP. Balasan otomatis mengikuti interval Sieve per pengirim. Pilot membatasi pengiriman ke domain lokal dan menonaktifkan aksi Sieve redirect. [Dokumentasi Sieve Dovecot](https://doc.dovecot.org/2.3/configuration_manual/sieve/configuration/)
 
+Panel dashboard juga menyediakan tombol **Filter email** pada setiap mailbox untuk mengelola aturan folder/buang dan balasan otomatis tanpa membuka webmail. Panel menulis script `hera-panel` melalui `doveadm sieve` setelah pemeriksaan sintaks `sievec`, mengaktifkannya, dan mengingat script aktif sebelumnya. Script Sieve lain tetap tersimpan tetapi tidak aktif selama filter panel aktif; **Kosongkan filter** menghapus script panel dan memulihkan script sebelumnya bila masih ada. Aturan dan balasan disimpan root 0600 di `/etc/hera-mail/sieve-<alamat>.json`. Penerusan/redirect belum tersedia karena `sieve_max_redirects = 0` dan pengiriman keluar dinonaktifkan; gunakan alias untuk penerusan lokal.
+
 Submission menerima paling banyak 10 penerima per mailbox terautentikasi dalam jendela bergulir 60 detik. Kelebihan mendapat respons SMTP sementara `451`. Listener penerimaan menolak alamat pengirim internal yang mencoba melewati submission.
 
 ## Backup dan restore satu mailbox
