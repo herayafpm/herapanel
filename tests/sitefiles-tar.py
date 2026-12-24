@@ -55,6 +55,22 @@ with tempfile.TemporaryDirectory() as temp:
     assert Path('unpacked/site/empty').is_dir()
     assert stat.S_IMODE(Path('unpacked/site/sub/index.txt').stat().st_mode) == 0o600
     assert stat.S_IMODE(Path('unpacked/site/sub').stat().st_mode) == 0o700
+    # Plain TAR, bzip2 and xz archives are created and extracted transparently.
+    for suffix in ('tar', 'tar.bz2', 'tbz2', 'tar.xz', 'txz'):
+        target = f'site-format.{suffix}'
+        sitefiles.files('file_zip', {'path': 'site', 'target': target})
+        with tarfile.open(target) as archive:
+            assert archive.extractfile('site/sub/index.txt').read() == b'hello'
+        folder = f'format-{suffix.replace(".", "-")}'
+        sitefiles.files('file_unzip', {'path': target, 'target': folder})
+        assert Path(folder, 'site/sub/index.txt').read_text() == 'hello'
+        assert Path(folder, 'site/empty').is_dir()
+        assert stat.S_IMODE(Path(folder, 'site/sub/index.txt').stat().st_mode) == 0o600
+        assert stat.S_IMODE(Path(folder, 'site/sub').stat().st_mode) == 0o700
+    Path('broken.tar.bz2').write_bytes(b'not-bzip2')
+    rejected('file_unzip', 'broken.tar.bz2', 'broken-bz2')
+    Path('broken.tar.xz').write_bytes(b'not-xz')
+    rejected('file_unzip', 'broken.tar.xz', 'broken-xz')
     rejected('file_zip', 'site', 'site.tar.gz')
     rejected('file_zip', 'site', 'site/in-source.tgz')
     rejected('file_unzip', 'site.tar.gz', 'unpacked')

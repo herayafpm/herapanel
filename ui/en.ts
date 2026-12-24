@@ -1015,7 +1015,7 @@ export const en: Record<string, string> = {
   "Ekstrak arsip": "Extract archive",
   "Arsip berhasil dibuat.": "Archive created.",
   "Arsip berhasil diekstrak.": "Archive extracted.",
-  "Tujuan harus berakhiran .zip, .tar.gz, atau .tgz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.": "Destination must end with .zip, .tar.gz, or .tgz. Limit: 64 MiB, 2,000 entries and 16 levels. Links, special files and protected names are rejected.",
+  "Tujuan harus berakhiran .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, atau .txz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.": "Destination must end with .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, or .txz. Limit: 64 MiB, 2,000 entries and 16 levels. Links, special files and protected names are rejected.",
   "Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.": "Destination must be a new folder. Unencrypted archives are limited to 64 MiB, 2,000 entries and 16 levels. Links, special files, sparse files, ZIP64 and multi-disk archives are not supported. Extracted files use private permissions.",
   "Pengalihan": "Redirects",
   "Pengalihan URL": "URL redirects",

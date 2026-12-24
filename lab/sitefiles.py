@@ -5,6 +5,7 @@ import ctypes
 import errno
 import hashlib
 import gzip
+import lzma
 import shutil
 import json
 import os
@@ -388,9 +389,24 @@ def zip_tree(archive, directory, prefix, device, budget, depth=0):
     return names
 
 
+TAR_SUFFIXES = ('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tar.xz', '.txz')
+
+
 def is_tar_archive(name):
+    return name.lower().endswith(TAR_SUFFIXES)
+
+
+def tar_write_mode(name):
     lower = name.lower()
-    return lower.endswith('.tar.gz') or lower.endswith('.tgz')
+    if lower.endswith('.tar'):
+        return 'w'
+    if lower.endswith(('.tar.gz', '.tgz')):
+        return 'w:gz'
+    if lower.endswith(('.tar.bz2', '.tbz2')):
+        return 'w:bz2'
+    if lower.endswith(('.tar.xz', '.txz')):
+        return 'w:xz'
+    raise ValueError('Tujuan arsip tidak valid.')
 
 
 class BoundedReader:
@@ -481,7 +497,7 @@ def create_tar(args):
                 out = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dst)
                 try:
                     with os.fdopen(out, 'w+b') as stream:
-                        with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+                        with tarfile.open(fileobj=stream, mode=tar_write_mode(target.name)) as archive:
                             budget = {'entries': 0, 'bytes': 0}
                             if stat.S_ISDIR(info.st_mode):
                                 names = tar_tree(archive, fd, source.name, info.st_dev, budget)
@@ -555,7 +571,7 @@ def extract_tar(args):
                             seen, files, directories = set(), set(), set()
                             total, count = 0, 0
                             try:
-                                with tarfile.open(fileobj=stream, mode='r|gz') as archive:
+                                with tarfile.open(fileobj=stream, mode='r|*') as archive:
                                     for member in archive:
                                         count += 1
                                         require(count <= COPY_ENTRY_LIMIT, 'Terlalu banyak entri arsip.')
@@ -608,7 +624,7 @@ def extract_tar(args):
                                                     os.fsync(dest.fileno())
                                             finally:
                                                 os.close(cursor)
-                            except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
+                            except (tarfile.TarError, EOFError, gzip.BadGzipFile, lzma.LZMAError, zlib.error):
                                 raise ValueError('Arsip TAR tidak valid atau tidak didukung.') from None
                             except OSError as error:
                                 if error.errno is None:

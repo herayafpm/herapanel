@@ -45,7 +45,7 @@ function transferLabel(kind: TransferKind, folder?: boolean) {
 }
 function isArchive(name: string) {
   const lower = name.toLowerCase();
-  return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
+  return [".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"].some((suffix) => lower.endsWith(suffix));
 }
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log"];
 function encode(data: Uint8Array) {
@@ -621,7 +621,7 @@ export function Operations({
                   <p>{t("Masukkan jalur tujuan relatif terhadap direktori utama. Nama yang sudah ada tidak akan ditimpa.")}</p>
                   {transfer.folder && transfer.kind === "file_move" && <p>{t("Seluruh isi folder ikut dipindahkan, termasuk berkas tersembunyi. Pemindahan folder aplikasi dapat menghentikan situs.")}</p>}
                   {transfer.folder && transfer.kind === "file_copy" && <p>{t("Salinan dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak. Izin salinan menjadi privat.")}</p>}
-                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip, .tar.gz, atau .tgz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
+                  {transfer.kind === "file_zip" && <p>{t("Tujuan harus berakhiran .zip, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tar.xz, atau .txz. Batas 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus dan nama terlindungi ditolak.")}</p>}
                   {transfer.kind === "file_zip" && transfer.folder && <p>{t("Simpan arsip di luar folder sumber.")}</p>}
                   {transfer.kind === "file_unzip" && <p>{t("Tujuan harus berupa folder baru. Arsip tanpa enkripsi dibatasi 64 MiB, 2.000 entri dan 16 tingkat. Tautan, berkas khusus, sparse, ZIP64 dan multi-disk tidak didukung. Izin hasil menjadi privat.")}</p>}
                   {(transfer.kind === "file_zip" || transfer.kind === "file_unzip") && <p>{t("Jeda perubahan pada sumber selama proses; operasi ini bukan snapshot.")}</p>}
