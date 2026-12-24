@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import time
@@ -68,6 +69,7 @@ def main():
         api('POST', 'ops', dict(site=3, kind='bandwidth', payload={}), other, expected=403)
         bandwidth = op(owner, 'bandwidth', {})
         assert bandwidth['requests'] >= 0 and bandwidth['bytes'] >= 0 and bandwidth['errors'] >= 0, bandwidth
+        assert isinstance(bandwidth['history'], list) and all(re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', item['month']) for item in bandwidth['history']), bandwidth
         assert op(admin, 'db_users', {}) == {'users': []}
         assert op(owner, 'db_users', {}) == {'users': []}
         # Rust shape checks reject malformed requests before queueing.

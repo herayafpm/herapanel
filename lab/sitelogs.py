@@ -20,6 +20,9 @@ SUMMARY_FILES = 6
 SUMMARY_BYTES = 32 * 1024 * 1024
 SUMMARY_LINES = 200000
 ACCESS_LINE = re.compile(rb'^\S+ \S+ \S+ \[[^\]]+\] ".*" ([0-9]{3}) ([0-9]+)(?: |\r?$)')
+STAMP = re.compile(rb'^\S+ \S+ \S+ \[\d{2}/([A-Za-z]{3})/(\d{4}):')
+MONTHS = {name: f'{index:02d}' for index, name in enumerate(
+    (b'Jan', b'Feb', b'Mar', b'Apr', b'May', b'Jun', b'Jul', b'Aug', b'Sep', b'Oct', b'Nov', b'Dec'), 1)}
 
 
 def require(ok, message):
@@ -119,6 +122,55 @@ def summary(name):
         if totals['truncated']:
             break
     return totals
+
+
+def monthly(name):
+    """Requests, sent bytes and errors grouped by YYYY-MM from the saved access logs, with the same bounds."""
+    require(isinstance(name, str) and NAME.fullmatch(name) is not None, 'Identitas situs tidak valid.')
+    prefix = name + '.access.log'
+    files = []
+    for path in ROOT.glob(prefix + '*'):
+        rotation = _rotation(path.name, prefix)
+        if rotation is not None:
+            files.append((rotation, path))
+    totals, consumed, seen, truncated = {}, 0, 0, False
+    for _, path in sorted(files)[:SUMMARY_FILES]:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                continue
+            with os.fdopen(fd, 'rb') as raw:
+                stream = gzip.GzipFile(fileobj=raw) if path.name.endswith('.gz') else raw
+                try:
+                    for line in stream:
+                        consumed += len(line)
+                        seen += 1
+                        match = ACCESS_LINE.match(line)
+                        stamp = STAMP.match(line)
+                        month = MONTHS.get(stamp[1]) if stamp else None
+                        if match and month is not None:
+                            key = stamp[2].decode('ascii') + '-' + month
+                            bucket = totals.setdefault(key, dict(requests=0, bytes=0, errors=0))
+                            status, sent = int(match[1]), int(match[2])
+                            bucket['requests'] += 1
+                            bucket['bytes'] += sent
+                            if status >= 400:
+                                bucket['errors'] += 1
+                        if seen >= SUMMARY_LINES or consumed >= SUMMARY_BYTES:
+                            truncated = True
+                            break
+                finally:
+                    if stream is not raw:
+                        stream.close()
+        except (OSError, EOFError):
+            continue
+        if truncated:
+            break
+    return totals, truncated
 
 
 def read(site, kind):

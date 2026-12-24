@@ -17,6 +17,7 @@ import obs
 import siteid
 from sitefiles import require, safe
 from database import endpoint
+import bwhistory
 import cfdns
 import certupload
 import cron
@@ -379,7 +380,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return save_php_config(site, row, data, reload)
     if kind=='bandwidth':
         require(data == {}, 'Permintaan bandwidth tidak valid.')
-        return sitelogs.summary(site['linux_user'])
+        return dict(**sitelogs.summary(site['linux_user']), history=bwhistory.record(site['linux_user']))
     if kind=='cert_upload':
         return save_certificate(site, data, reload)
     if kind=='sftp_accounts':

@@ -2,13 +2,22 @@ import React, { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
 
 type BandwidthSite = { id: number; domain?: string; state?: string; blocked?: number; paused?: number; deletePhase?: string | null };
-type Summary = { requests: number; bytes: number; errors: number; truncated: boolean };
+type Month = { month: string; requests: number; bytes: number; errors: number };
+type Summary = { requests: number; bytes: number; errors: number; truncated: boolean; history: Month[] };
 type Entry = Summary | "loading" | { error: string };
+
+function isMonth(value: any): value is Month {
+  return !!value && typeof value.month === "string" && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(value.month)
+    && Number.isSafeInteger(value.requests) && value.requests >= 0
+    && Number.isSafeInteger(value.bytes) && value.bytes >= 0
+    && Number.isSafeInteger(value.errors) && value.errors >= 0;
+}
 
 function isSummary(value: any): value is Summary {
   return !!value && Number.isSafeInteger(value.requests) && value.requests >= 0
     && Number.isSafeInteger(value.bytes) && value.bytes >= 0
-    && Number.isSafeInteger(value.errors) && value.errors >= 0 && typeof value.truncated === "boolean";
+    && Number.isSafeInteger(value.errors) && value.errors >= 0 && typeof value.truncated === "boolean"
+    && Array.isArray(value.history) && value.history.length <= 18 && value.history.every(isMonth);
 }
 
 export function Bandwidth({ sites, close }: { sites: BandwidthSite[]; close: () => void }) {
@@ -63,10 +72,10 @@ export function Bandwidth({ sites, close }: { sites: BandwidthSite[]; close: () 
 
   return <section className="workspace-card database-inventory" aria-labelledby="bandwidth-title">
     <div className="row between database-heading">
-      <div><h1 id="bandwidth-title">{t("Bandwidth situs")}</h1><p>{t("Ringkasan dari log akses Nginx yang masih tersimpan.")}</p></div>
+      <div><h1 id="bandwidth-title">{t("Bandwidth situs")}</h1><p>{t("Ringkasan dari log akses Nginx dan OpenLiteSpeed yang masih tersimpan.")}</p></div>
       <button type="button" className="secondary" onClick={close}>{t("Kembali ke daftar")}</button>
     </div>
-    <p className="database-note">{t("Jumlah permintaan, byte terkirim, dan respons 4xx/5xx dihitung dari log akses yang masih tersimpan (maksimal enam berkas per situs). Angka ini bukan tagihan bandwidth; situs OpenLiteSpeed belum memiliki log akses.")}</p>
+    <p className="database-note">{t("Jumlah permintaan, byte terkirim, dan respons 4xx/5xx dihitung dari log akses yang masih tersimpan (maksimal enam berkas per situs). Angka ini bukan tagihan bandwidth; riwayat bulanan menyimpan nilai tertinggi dari pemindaian berkala dan dapat terpengaruh rotasi log.")}</p>
     <div className="row">
       <p role="status">{t("Total")} {total.requests} {t("permintaan")} · {amount(total.bytes)} · {total.errors} {t("error")}</p>
       <button type="button" disabled={busy} onClick={() => { void load(); }}>{busy ? t("Memuat…") : t("Muat ulang bandwidth")}</button>
@@ -74,12 +83,26 @@ export function Bandwidth({ sites, close }: { sites: BandwidthSite[]; close: () 
     {!visible.length && <p className="database-empty">{t("Belum ada situs siap.")}</p>}
     <div className="database-list">{visible.map((site) => {
       const entry = results[site.id];
+      const months = entry && entry !== "loading" && !("error" in entry) ? entry.history.slice(-6) : [];
+      const peak = Math.max(1, ...months.map((item) => item.bytes));
       return <article className="database-item" key={site.id}>
         <div>
           <h2>{site.domain || `#${site.id}`}</h2>
           {(!entry || entry === "loading") ? <p>{t("Memuat ringkasan…")}</p>
             : "error" in entry ? <p role="alert">{t(entry.error)}</p>
             : <p>{t("Permintaan:")} {entry.requests} · {t("Terkirim:")} {amount(entry.bytes)} · {t("Error 4xx/5xx:")} {entry.errors}{entry.truncated ? " · " + t("dibatasi") : ""}</p>}
+          {entry && entry !== "loading" && !("error" in entry) && (months.length === 0
+            ? <p>{t("Belum ada riwayat bandwidth bulanan.")}</p>
+            : <>
+              <svg role="img" aria-label={t("Grafik bandwidth bulanan")} viewBox="0 0 240 60" width="240" height="60" style={{ display: "block", color: "var(--blue)", maxWidth: "100%" }}>
+                {months.map((item, index) => {
+                  const slot = 240 / months.length;
+                  const height = Math.max(2, Math.round(48 * item.bytes / peak));
+                  return <rect key={item.month} x={Math.round(index * slot) + 2} y={54 - height} width={Math.max(2, Math.round(slot) - 4)} height={height} fill="currentColor" rx="2"><title>{item.month + " · " + amount(item.bytes)}</title></rect>;
+                })}
+              </svg>
+              <p>{t("Riwayat bulanan:")} {months.map((item) => `${item.month} ${item.requests} ${t("permintaan")} · ${amount(item.bytes)} · ${item.errors} ${t("error")}`).join(" | ")}</p>
+            </>)}
         </div>
       </article>;
     })}</div>

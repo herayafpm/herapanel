@@ -145,7 +145,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           return route.fulfill({ json: { state: "done", result: { users: databaseUsers } } });
         }
         if (body.kind === "bandwidth") {
-          return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false } } });
+          return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false,
+            history: body.site === 1
+              ? [{ month: "2026-10", requests: 4, bytes: 524288, errors: 0 }, { month: "2026-11", requests: 6, bytes: 1048576, errors: 1 }]
+              : [{ month: "2026-11", requests: 8, bytes: 1048576, errors: 0 }, { month: "2026-12", requests: 12, bytes: 2097152, errors: 1 }] } } });
         }
         if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete", "sftp_host_rotate"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
@@ -257,6 +260,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("heading", { name: "Bandwidth situs", exact: true }).waitFor();
     await page.getByText(/30 permintaan/).waitFor();
     await page.getByText(/3\.00 MiB/).first().waitFor();
+    await page.getByRole("img", { name: "Grafik bandwidth bulanan" }).first().waitFor();
+    await page.getByText(/Riwayat bulanan:/).first().waitFor();
+    await page.locator("p").filter({ hasText: "2026-11 6 permintaan" }).waitFor();
     assert.equal(opsRequests.filter((entry) => entry.kind === "bandwidth").length, 2);
     await page.getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
