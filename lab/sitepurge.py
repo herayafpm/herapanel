@@ -15,6 +15,8 @@ import traceback
 from pathlib import Path
 
 import cfdns
+import dirprotect
+import ipblock
 import public_site
 import siteops
 import siterestore
@@ -137,6 +139,8 @@ def filesystem(site):
     remove_tree(BASE / 'php' / name)
     unlink(TMPFILES / f'hera-{name}.conf')
     remove_tree(RUN / name)
+    dirprotect.remove(name)
+    ipblock.remove(name)
 
 
 def account(site):
@@ -148,6 +152,7 @@ def account(site):
     if user.pw_uid < 1000 or user.pw_dir != str(BASE / 'homes' / name):
         raise RuntimeError('Akun Linux tidak sesuai dengan situs.')
     run('pkill', '-KILL', '-u', name, check=False)
+    run('crontab', '-u', name, '-r', check=False)
     with account_lock:
         run('userdel', '-r', name)
 

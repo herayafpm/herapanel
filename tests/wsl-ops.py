@@ -4,6 +4,7 @@ import http.client
 import json
 from pathlib import Path
 import secrets
+import subprocess
 import time
 
 from hera_bind import HOST, PORT
@@ -38,6 +39,9 @@ for actor in ['selaras','studio','admin']:
     cookie=post('login',dict(name=actor,password=credentials[actor]),204)
     if actor!='admin':
         post('ops',dict(site=3,kind='list',payload={}),403)
+        post('ops',dict(site=3,kind='cron',payload={'jobs':[]}),403)
+        post('ops',dict(site=3,kind='protect',payload={'paths':[],'users':[]}),403)
+        post('ops',dict(site=3,kind='ip_block',payload={'ips':[]}),403)
         post('logout',{},204)
 
 for sid in (1,3):
@@ -139,6 +143,78 @@ response.read()
 assert response.status == 404, response.status
 conn.close()
 print('PASS redirect validation, Nginx apply and cleanup')
+
+# Per-site cron jobs are stored by the agent and written to the site account's own crontab.
+jobs = [
+    {'schedule': '*/5 * * * *', 'command': 'echo hera-cron >/dev/null', 'enabled': True},
+    {'schedule': '@daily', 'command': 'echo hera-cron-off >/dev/null', 'enabled': False},
+]
+try:
+    assert 'error' in op(3, 'cron', jobs=[{'schedule': '61 * * * *', 'command': 'id', 'enabled': True}])
+    assert 'error' in op(3, 'cron', jobs=[{'schedule': '@daily', 'command': 'echo 50%', 'enabled': True}])
+    assert op(3, 'cron', jobs=jobs)['jobs'] == jobs
+    assert op(3, 'info')['cron'] == jobs
+    listed = subprocess.run(['crontab', '-u', 'hp_panel_3', '-l'], check=True, capture_output=True, text=True).stdout
+    assert '*/5 * * * * echo hera-cron >/dev/null' in listed and 'hera-cron-off' not in listed, listed
+    assert op(3, 'cron', jobs=[])['jobs'] == [] and op(3, 'info')['cron'] == []
+    assert subprocess.run(['crontab', '-u', 'hp_panel_3', '-l'], capture_output=True).returncode != 0
+finally:
+    op(3, 'cron', jobs=[])
+print('PASS per-site cron validation, crontab apply and cleanup')
+
+# Directory privacy hashes passwords, writes an Nginx htpasswd and enforces HTTP Basic auth.
+def guarded(path, credentials=None, source=None):
+    conn = http.client.HTTPConnection('127.0.0.1', 18788, timeout=10, source_address=source)
+    headers = {'Host': 'selaras.example:18788'}
+    if credentials:
+        headers['Authorization'] = 'Basic ' + base64.b64encode(credentials.encode()).decode()
+    conn.request('GET', path, headers=headers)
+    response = conn.getresponse()
+    response.read()
+    status, challenge = response.status, response.getheader('WWW-Authenticate')
+    conn.close()
+    return status, challenge
+
+
+try:
+    assert 'error' in op(3, 'protect', paths=['members'], users=[{'name': 'tester', 'password': 'Password123!'}])
+    assert 'error' in op(3, 'protect', paths=['/members'], users=[])
+    assert 'error' in op(3, 'protect', paths=['/members'], users=[{'name': 'tester'}])
+    saved = op(3, 'protect', paths=['/members', '/rahasia/'], users=[{'name': 'tester', 'password': 'Password123!'}])
+    assert saved['protect'] == {'paths': ['/members', '/rahasia'], 'users': ['tester']} and 'hash' not in json.dumps(saved)
+    assert op(3, 'info')['protect'] == saved['protect']
+    # Leaving the password blank keeps the stored hash for an existing user.
+    assert op(3, 'protect', paths=['/members'], users=[{'name': 'tester'}])['protect']['paths'] == ['/members']
+    status, challenge = guarded('/members')
+    assert status == 401 and 'Basic' in (challenge or ''), (status, challenge)
+    assert guarded('/members/anak')[0] == 401
+    assert guarded('/')[0] == 200
+    assert guarded('/members', 'tester:salah')[0] == 401
+    assert guarded('/members', 'tester:Password123!')[0] == 200
+    assert guarded('/members/anak', 'tester:Password123!')[0] == 200
+    assert guarded('/rahasia', 'tester:Password123!')[0] == 404
+    assert op(3, 'protect', paths=[], users=[])['protect'] == {'paths': [], 'users': []}
+    assert guarded('/members')[0] == 404
+finally:
+    op(3, 'protect', paths=[], users=[])
+print('PASS directory privacy: hashed htpasswd, Nginx Basic auth and cleanup')
+
+# Site IP block list renders deny rules and can be removed without locking out others.
+try:
+    assert 'error' in op(3, 'ip_block', ips=['bukan-ip'])
+    assert 'error' in op(3, 'ip_block', ips=['127.0.0.1/32'])
+    assert 'error' in op(3, 'ip_block', ips=['::1'])
+    assert op(3, 'ip_block', ips=['203.0.113.0/24'])['ips'] == ['203.0.113.0/24']
+    assert op(3, 'info')['ips'] == ['203.0.113.0/24'] and guarded('/')[0] == 200
+    assert op(3, 'ip_block', ips=['127.0.0.2/32'])['ips'] == ['127.0.0.2/32']
+    assert guarded('/', source=('127.0.0.2', 0))[0] == 403
+    assert guarded('/')[0] == 200
+    assert op(3, 'ip_block', ips=[])['ips'] == [] and op(3, 'info')['ips'] == []
+    assert guarded('/', source=('127.0.0.2', 0))[0] == 200
+finally:
+    op(3, 'ip_block', ips=[])
+print('PASS IP blocker: validation, Nginx deny and cleanup')
+
 post('ops',dict(site=3,kind='resize',payload={'size':1}),400)
 assert 'error' in op(3,'dns')
 assert 'error' in op(3,'https')

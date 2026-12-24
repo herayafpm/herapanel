@@ -21,8 +21,13 @@ type Info = {
   snapshot_total?: number;
   snapshot_offset?: number;
   redirects?: RedirectRule[];
+  cron?: CronJob[];
+  protect?: { paths: string[]; users: string[] };
+  ips?: string[];
 };
 type RedirectRule = { from: string; to: string; status: number };
+type CronJob = { schedule: string; command: string; enabled: boolean };
+type ProtectUser = { name: string; password: string; existing: boolean };
 type Entry = { name: string; size: number; folder: boolean; mode?: number; modified?: number };
 const validModified = (value?: number): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8640000000000000;
 type TrashEntry = { id: string; path: string; size: number; deleted: number; folder?: boolean; empty?: boolean };
@@ -40,7 +45,7 @@ function isArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".zip") || lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -124,6 +129,16 @@ export function Operations({
     [redirectFrom, setRedirectFrom] = useState(""),
     [redirectTo, setRedirectTo] = useState(""),
     [redirectStatus, setRedirectStatus] = useState(301),
+    [cronJobs, setCronJobs] = useState<CronJob[]>([]),
+    [cronSchedule, setCronSchedule] = useState(""),
+    [cronCommand, setCronCommand] = useState(""),
+    [protectPaths, setProtectPaths] = useState<string[]>([]),
+    [protectUsers, setProtectUsers] = useState<ProtectUser[]>([]),
+    [protectPath, setProtectPath] = useState(""),
+    [protectUser, setProtectUser] = useState(""),
+    [protectPassword, setProtectPassword] = useState(""),
+    [blockedIps, setBlockedIps] = useState<string[]>([]),
+    [blockIp, setBlockIp] = useState(""),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -295,6 +310,12 @@ export function Operations({
     setSearchingFiles(false);
     setSearchResult(null);
     showUsage(null);
+    setCronSchedule("");
+    setCronCommand("");
+    setProtectPath("");
+    setProtectUser("");
+    setProtectPassword("");
+    setBlockIp("");
   }
   function exit() {
     if (!busy && discard()) close();
@@ -306,6 +327,10 @@ export function Operations({
     const next: Info = await run("info", { snapshot_offset: offset });
     setInfo(next);
     setSnapshotOffset(next.snapshot_offset ?? 0);
+    setCronJobs(next.cron ?? []);
+    setProtectPaths(next.protect?.paths ?? []);
+    setProtectUsers((next.protect?.users ?? []).map((name) => ({ name, password: "", existing: true })));
+    setBlockedIps(next.ips ?? []);
   }
   function op(kind: string, payload: object = {}) {
     action(async () => {
@@ -340,6 +365,30 @@ export function Operations({
         setRedirectTo("");
         setRedirectStatus(301);
       }
+      await reload();
+    });
+  }
+  function saveCron() {
+    action(async () => {
+      const result = await run("cron", { jobs: cronJobs });
+      notify(t("Jadwal cron tersimpan."));
+      await reload();
+    });
+  }
+  function saveProtect() {
+    action(async () => {
+      await run("protect", {
+        paths: protectPaths,
+        users: protectUsers.map((user) => user.password ? { name: user.name, password: user.password } : { name: user.name }),
+      });
+      notify(t("Perlindungan folder tersimpan."));
+      await reload();
+    });
+  }
+  function saveIps(next: string[]) {
+    action(async () => {
+      await run("ip_block", { ips: next });
+      notify(t("Aturan alamat IP tersimpan."));
       await reload();
     });
   }
@@ -1055,6 +1104,101 @@ export function Operations({
               </select>
             </label>
             <button type="button" disabled={!redirectFrom.trim() || !redirectTo.trim()} onClick={() => saveRedirects([...(info?.redirects ?? []), { from: redirectFrom.trim(), to: redirectTo.trim(), status: redirectStatus }], true)}>{t("Tambah pengalihan")}</button>
+          </>
+        )}
+        {tab === 6 && (
+          <>
+            <h3>{t("Cron situs")}</h3>
+            <p>{t("Jadwalkan perintah shell sebagai akun Linux situs. Perintah berjalan di host sebagai pengguna situs dan tidak berada di dalam sandbox PHP, jadi gunakan hanya perintah yang tepercaya. Cron memakai zona waktu server.")}</p>
+            <p>{t("Gunakan lima kolom cron (menit jam tanggal bulan hari) atau makro @hourly, @daily, @weekly, @monthly, atau @yearly. Maksimal 20 pekerjaan. Baris baru dan tanda % ditolak.")}</p>
+            {!cronJobs.length && <p>{t("Belum ada pekerjaan cron.")}</p>}
+            {cronJobs.map((job, index) => (
+              <div className="fileline" key={index}>
+                <span><b>{job.schedule}</b> · <code>{job.command}</code></span>
+                <label><input type="checkbox" checked={job.enabled} onChange={(event) => setCronJobs(cronJobs.map((item, i) => i === index ? { ...item, enabled: event.target.checked } : item))} /> {t("Aktif")}</label>
+                <button type="button" onClick={() => setCronJobs(cronJobs.filter((_, i) => i !== index))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <div className="row">
+              <label>{t("Jadwal")}
+                <input value={cronSchedule} placeholder="*/15 * * * *" maxLength={100} onChange={(event) => setCronSchedule(event.target.value)} />
+              </label>
+              <label>{t("Perintah")}
+                <input value={cronCommand} placeholder={t("php /data/www/artisan schedule:run")} maxLength={500} onChange={(event) => setCronCommand(event.target.value)} />
+              </label>
+              <button type="button" disabled={!cronSchedule.trim() || !cronCommand.trim() || cronJobs.length >= 20} onClick={() => {
+                setCronJobs([...cronJobs, { schedule: cronSchedule.trim(), command: cronCommand.trim(), enabled: true }]);
+                setCronSchedule("");
+                setCronCommand("");
+              }}>{t("Tambah pekerjaan")}</button>
+            </div>
+            <button type="button" className="primary" onClick={saveCron}>{t("Simpan cron")}</button>
+          </>
+        )}
+        {tab === 7 && (
+          <>
+            <h3>{t("Perlindungan folder")}</h3>
+            <p>{t("Minta nama pengguna dan kata sandi sebelum mengakses folder atau seluruh situs. Hanya tersedia pada frontend Nginx, bukan OpenLiteSpeed atau situs staging.")}</p>
+            {!protectPaths.length && <p>{t("Belum ada folder terlindungi.")}</p>}
+            {protectPaths.map((item) => (
+              <div className="row" key={item}>
+                <span><b>{item}</b></span>
+                <button type="button" onClick={() => setProtectPaths(protectPaths.filter((path) => path !== item))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              const value = protectPath.trim();
+              if (!value) return;
+              setProtectPaths((current) => current.includes(value) ? current : [...current, value]);
+              setProtectPath("");
+            }}>
+              <label>{t("Jalur folder")}
+                <input value={protectPath} placeholder={t("/anggota")} maxLength={200} onChange={(event) => setProtectPath(event.target.value)} />
+              </label>
+              <button type="submit" disabled={!protectPath.trim()}>{t("Tambah folder")}</button>
+            </form>
+            <h4>{t("Pengguna perlindungan folder")}</h4>
+            {!protectUsers.length && <p>{t("Belum ada pengguna.")}</p>}
+            {protectUsers.map((user, index) => (
+              <div className="fileline" key={user.name}>
+                <span><b>{user.name}</b> {user.existing ? t("(kata sandi tersimpan)") : t("(baru)")}</span>
+                <label>{user.existing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}
+                  <input type="password" autoComplete="new-password" maxLength={128} value={user.password} placeholder={user.existing ? t("Kosongkan untuk mempertahankan") : ""} onChange={(event) => setProtectUsers(protectUsers.map((item, i) => i === index ? { ...item, password: event.target.value } : item))} />
+                </label>
+                <button type="button" onClick={() => setProtectUsers(protectUsers.filter((_, i) => i !== index))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              const name = protectUser.trim();
+              if (!name || !protectPassword || protectUsers.some((user) => user.name === name)) return;
+              setProtectUsers([...protectUsers, { name, password: protectPassword, existing: false }]);
+              setProtectUser("");
+              setProtectPassword("");
+            }}>
+              <label>{t("Nama pengguna")}
+                <input value={protectUser} maxLength={32} placeholder={t("anggota")} onChange={(event) => setProtectUser(event.target.value)} />
+              </label>
+              <label>{t("Kata sandi")}
+                <input type="password" autoComplete="new-password" maxLength={128} value={protectPassword} onChange={(event) => setProtectPassword(event.target.value)} />
+              </label>
+              <button type="submit" disabled={!protectUser.trim() || !protectPassword || protectUsers.some((user) => user.name === protectUser.trim())}>{t("Tambah pengguna")}</button>
+            </form>
+            <button type="button" className="primary" disabled={protectUsers.some((user) => !user.existing && !user.password)} onClick={saveProtect}>{t("Simpan perlindungan folder")}</button>
+            <h3>{t("Blokir alamat IP")}</h3>
+            <p>{t("Tolak akses ke situs dari alamat IP atau rentang CIDR (IPv4/IPv6). Maksimal 50 aturan dan hanya tersedia pada frontend Nginx.")}</p>
+            {!blockedIps.length && <p>{t("Belum ada alamat IP yang diblokir.")}</p>}
+            {blockedIps.map((item) => (
+              <div className="row" key={item}>
+                <span><b>{item}</b></span>
+                <button type="button" onClick={() => saveIps(blockedIps.filter((ip) => ip !== item))}>{t("Hapus")}</button>
+              </div>
+            ))}
+            <label>{t("Alamat IP atau CIDR")}
+              <input value={blockIp} placeholder="203.0.113.10" maxLength={64} onChange={(event) => setBlockIp(event.target.value)} />
+            </label>
+            <button type="button" disabled={!blockIp.trim()} onClick={() => saveIps([...blockedIps, blockIp.trim()])}>{t("Tambahkan blokir")}</button>
           </>
         )}
       </fieldset>

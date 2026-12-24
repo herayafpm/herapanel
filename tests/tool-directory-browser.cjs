@@ -39,6 +39,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let trashEntries = [];
   let folderIsEmpty = false;
   let redirectRules = [];
+  let cronJobs = [];
+  let protect = { paths: [], users: [] };
+  let blockedIps = [];
   let usagePath = "";
   const uploadOffsets = new Map();
   let holdChunk = false, releaseChunk, markChunk, holdFinish = false, releaseFinish, markFinish;
@@ -88,6 +91,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "trash_restore" || body.kind === "trash_delete") trashEntries = [];
           if (body.kind === "disk_usage") usagePath = body.payload.path;
           if (body.kind === "redirect") redirectRules = body.payload.rules;
+          if (body.kind === "cron") cronJobs = body.payload.jobs;
+          if (body.kind === "protect") protect = { paths: body.payload.paths, users: body.payload.users.map((user) => user.name) };
+          if (body.kind === "ip_block") blockedIps = body.payload.ips;
           return route.fulfill({ json: { job: 1 } });
         }
         if (body.kind === "disk_usage") return route.fulfill({ json: { state: "done", result: {
@@ -125,7 +131,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
           public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
-          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0 } : {}),
+          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps } : {}),
           ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
           ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
@@ -534,6 +540,35 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator(".row").filter({ hasText: "/promo" }).getByRole("button", { name: "Hapus", exact: true }).click();
     await page.getByText("Belum ada aturan pengalihan.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "redirect").at(-1).payload, { rules: [] });
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Cron", exact: true }).click();
+    await page.getByRole("heading", { name: "Cron situs" }).waitFor();
+    assert.equal(await page.getByText("Belum ada pekerjaan cron.").count(), 1);
+    await page.getByLabel("Jadwal", { exact: true }).fill("*/10 * * * *");
+    await page.getByLabel("Perintah", { exact: true }).fill("php /data/www/artisan schedule:run");
+    await page.getByRole("button", { name: "Tambah pekerjaan", exact: true }).click();
+    await page.getByText("*/10 * * * *").waitFor();
+    await page.getByRole("button", { name: "Simpan cron", exact: true }).click();
+    await page.getByText("Jadwal cron tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "cron").at(-1).payload, { jobs: [{ schedule: "*/10 * * * *", command: "php /data/www/artisan schedule:run", enabled: true }] });
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Keamanan", exact: true }).click();
+    await page.getByRole("heading", { name: "Perlindungan folder", exact: true }).waitFor();
+    await page.getByLabel("Jalur folder", { exact: true }).fill("/anggota");
+    await page.getByRole("button", { name: "Tambah folder", exact: true }).click();
+    await page.getByText("/anggota", { exact: true }).waitFor();
+    await page.getByLabel("Nama pengguna", { exact: true }).fill("anggota");
+    await page.getByLabel("Kata sandi", { exact: true }).fill("rahasia123");
+    await page.getByRole("button", { name: "Tambah pengguna", exact: true }).click();
+    await page.getByText("(baru)").waitFor();
+    await page.getByRole("button", { name: "Simpan perlindungan folder", exact: true }).click();
+    await page.getByText("Perlindungan folder tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "protect").at(-1).payload, { paths: ["/anggota"], users: [{ name: "anggota", password: "rahasia123" }] });
+    await page.getByLabel("Alamat IP atau CIDR", { exact: true }).fill("203.0.113.7");
+    await page.getByRole("button", { name: "Tambahkan blokir", exact: true }).click();
+    await page.getByText("Aturan alamat IP tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "ip_block").at(-1).payload, { ips: ["203.0.113.7"] });
+    await page.locator(".row").filter({ hasText: "203.0.113.7" }).getByRole("button", { name: "Hapus", exact: true }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("Belum ada alamat IP yang diblokir."));
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "ip_block").at(-1).payload, { ips: [] });
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.locator("aside").getByRole("button", { name: "Situs web" }).click();
     await capture("situs");

@@ -5,6 +5,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+import dirprotect
+import ipblock
 import redirects
 
 frontend = 'hera-nginx'
@@ -140,11 +142,25 @@ def panel_model(site, private=None):
         redirect_rules = redirects.load(site['linux_user'])
     except (OSError, ValueError):
         redirect_rules = []
+    try:
+        protect_config = dirprotect.load(site['linux_user'])
+    except (OSError, ValueError):
+        protect_config = dirprotect.empty()
+    protect = []
+    if protect_config['paths'] and protect_config['users']:
+        htpasswd = dirprotect.htpasswd(site['linux_user'])
+        if htpasswd.is_file():
+            protect = [dict(path=path, htpasswd=str(htpasswd)) for path in protect_config['paths']]
+    try:
+        blocked_ips = ipblock.load(site['linux_user'])
+    except (OSError, ValueError):
+        blocked_ips = []
     return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'], entry=entry,
                 cert=cert if (cert/'fullchain.pem').exists() else None,
                 restore=private[1] if private and site['linux_user'] == private[0] else None,
                 staging=bool(site.get('staging')), htpasswd=htpasswd if htpasswd.exists() else None,
-                wordpress=site['app'] == 'WordPress', redirects=redirect_rules)
+                wordpress=site['app'] == 'WordPress', redirects=redirect_rules,
+                protect=protect, blocked_ips=blocked_ips)
 
 
 def frontend_for(base, units, sites, panel=False, private=None):
@@ -195,6 +211,29 @@ http {
                 redirect_locations += (
                     f'        location = {rule["from"]} {{ return {rule["status"]} {rule["to"]}{suffix}; }}\n'
                 )
+            protect_root = False
+            for rule in model.get('protect', []):
+                auth = (f'auth_basic "Hera Panel";\n'
+                        f'            auth_basic_user_file {rule["htpasswd"]};')
+                if rule['path'] == '/':
+                    protect_root = True
+                    guard += '\n        ' + auth.replace('            ', '        ')
+                    continue
+                locations = ''
+                for location in (f'location = {rule["path"]}',
+                                 f'location ^~ {rule["path"]}/'):
+                    locations += f'''        {location} {{
+            {auth}
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME {entry};
+            fastcgi_pass unix:{site["socket"]};
+        }}
+'''
+                redirect_locations += locations
+            if model.get('blocked_ips'):
+                redirect_locations = ''.join(
+                    f'        deny {address};\n' for address in model['blocked_ips']
+                ) + redirect_locations
             if site.get('staging'):
                 guard += '\n        ' + stagingauth_rules(site)
                 hide = '            fastcgi_param HTTP_X_HERA_PROBE "";\n'

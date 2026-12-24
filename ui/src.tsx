@@ -335,7 +335,8 @@ function Dashboard({
     { id: "sites", name: t("Situs dan domain"), items: [
       { name: t("Situs web"), icon: "globe", run: () => nav("site") },
       { name: t("Tambah situs"), icon: "home", run: () => add("site") },
-      ...(admin && me.linux ? [{ name: t("DNS & HTTPS"), icon: "dns", run: () => openSiteTool(4) }, { name: t("Pengalihan"), icon: "arrow", run: () => openSiteTool(5) }] : []),
+      ...(admin && me.linux ? [{ name: t("DNS & HTTPS"), icon: "dns", run: () => openSiteTool(4) }, { name: t("Pengalihan"), icon: "arrow", run: () => openSiteTool(5) },
+        { name: t("Cron"), icon: "clock", run: () => openSiteTool(6) }, { name: t("Keamanan situs"), icon: "shield", run: () => openSiteTool(7) }] : []),
     ] },
     ...(admin && me.linux ? [{ id: "files", name: t("File dan deployment"), items: [
       { name: t("File Manager"), icon: "file", run: () => openSiteTool(0) },

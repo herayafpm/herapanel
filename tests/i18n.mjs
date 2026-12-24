@@ -33,7 +33,7 @@ const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang
   "Staging belum punya rilis dari Git.", "Commit tidak valid."]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
-for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "src/mfa.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs"]) {
+for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "src/mfa.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs", "lab/cron.py", "lab/dirprotect.py", "lab/ipblock.py"]) {
   const file = path.join(uiDir, "..", f);
   const quote = f.endsWith(".py") ? /'([A-Z][^'{}]{8,}\.)'/g : /"([A-Z][^"]{8,}\.)"/g;
   const source = fs.readFileSync(file, "utf8");

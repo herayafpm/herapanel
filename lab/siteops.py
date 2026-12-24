@@ -18,6 +18,9 @@ import siteid
 from sitefiles import require, safe
 from database import endpoint
 import cfdns
+import cron
+import dirprotect
+import ipblock
 import public_site
 import redirects
 import webserver
@@ -297,7 +300,9 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return dict(**page,external=(CONFIG/(name+'.repository')).exists(), release=active(name),rollback=(ROOT/(name+'.previous')).exists(),
                     schedule=schedule_info(name),public=public_site.status(site),git=(Path('/var/lib/hera-git')/name).is_dir(),
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
-                    staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name))
+                    staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
+                    cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
+                    ips=ipblock.load(name))
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
@@ -344,6 +349,14 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return grow(db,site,row,job,auth)
     if kind=='redirect':
         return save_redirects(site,data,reload)
+    if kind=='cron':
+        require(isinstance(data, dict) and set(data) == {'jobs'}, 'Permintaan cron tidak valid.')
+        jobs = cron.save(name, data['jobs'])
+        return {'jobs': jobs, 'message': 'Jadwal cron tersimpan.'}
+    if kind=='protect':
+        return save_protect(site,data,reload)
+    if kind=='ip_block':
+        return save_ip_block(site,data,reload)
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':
@@ -359,6 +372,36 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='dns_change':
         return cfdns.change(site,data,public_site.profile,auth)
     raise ValueError('Operasi tidak tersedia.')
+
+
+def save_protect(site, data, reload):
+    require(webserver.name() == 'nginx', 'Perlindungan folder belum didukung pada OpenLiteSpeed.')
+    require(not site.get('staging'), 'Perlindungan folder belum didukung pada situs staging.')
+    name = site['linux_user']
+    previous = dirprotect.load(name)
+    config = dirprotect.build(data, previous)
+    dirprotect.save(name, config)
+    try:
+        reload(site)
+    except Exception:
+        dirprotect.save(name, previous)
+        raise
+    return {'protect': dirprotect.public(config), 'message': 'Perlindungan folder tersimpan.'}
+
+
+def save_ip_block(site, data, reload):
+    require(webserver.name() == 'nginx', 'Pemblokiran IP belum didukung pada OpenLiteSpeed.')
+    require(isinstance(data, dict) and set(data) == {'ips'}, 'Permintaan pemblokiran IP tidak valid.')
+    name = site['linux_user']
+    previous = ipblock.load(name)
+    entries = ipblock.validate(data['ips'])
+    ipblock.save(name, entries)
+    try:
+        reload(site)
+    except Exception:
+        ipblock.save(name, previous)
+        raise
+    return {'ips': entries, 'message': 'Aturan alamat IP tersimpan.'}
 
 
 def save_redirects(site, data, reload):
