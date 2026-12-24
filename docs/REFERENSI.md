@@ -86,7 +86,11 @@ Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (men
 
 Dashboard menyimpan halaman aktif pada fragmen URL (`#/home`, `#/site`, `#/account`, `#/plan`) dan alat situs pada `#/site/<id>/<tab>`. Perubahan hash memakai `history.replaceState` saat state berubah, `history.pushState` saat menu utama dipilih, dan listener `hashchange` memvalidasi ulang situs serta peran (customer dibatasi ke halaman situs/ringkasan). Alat situs hanya dibuka dari hash bila pengguna admin dengan mode Linux dan situs siap. Urutan kelompok alat disimpan di `localStorage` kunci `hera.groups.order`; tombol **Naik**/**Turun** hanya mengubah urutan tampilan. `tests/tool-directory-browser.cjs` memeriksa urutan kelompok, pemulihan urutan, navigasi hash halaman, dan muat ulang pada tab alat situs. Draf editor yang belum disimpan belum dipulihkan otomatis lintas halaman.
 
-### Log situs
+## File Manager
+
+- `sitefiles.py`: operasi arsip TAR memakai `tarfile` streaming dengan batas 64 MiB, 2.000 entri, 16 tingkat dan penolakan tautan/berkas khusus. Format tujuan `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz` memilih mode tulis sesuai akhiran; ekstraksi memakai `r|*` sehingga kompresi terdeteksi, kesalahan `lzma`/`zlib`/`gzip` diubah menjadi galat validasi. `tests/sitefiles-tar.py` mencakup semua format, arsip rusak, path traversal dan batas; UI `isArchive` mengenali akhiran yang sama. Zona lain File Manager tetap seperti sebelumnya (izin, tempat sampah, unggah, cari, transfer).
+
+## Log situs
 
 `lab/sitelogs.py` membaca ekor maksimal 64 KiB dari `/var/log/hera-sites/hp_panel_ID.access.log`, `.error.log` (ditulis frontend Nginx) dan `php-errors.log` di volume situs; berkas harus reguler, symlink ditolak, dan pembacaan dibatasi agar tidak memuat seluruh berkas. `lab/agent.py` memanggil `sitelogs.prepare()` saat startup sebagai root untuk membuat direktori milik `hera-nginx` dan kebijakan `/etc/logrotate.d/hera-sites` (5 MiB, 4 arsip, `copytruncate`); unit `hera-sites.service` diberi `ReadWritePaths=/var/log/hera-sites` dan `web.py` menambahkan `access_log`/`error_log` per server. Operasi `/api/ops` `logs` (`{"log":"access"|"error"|"php"}`) hanya untuk admin dan menghormati antrean situs; `sitepurge.py` menghapus log situs yang dibersihkan. Uji unit: `tests/sitelogs.py`; uji lab: bagian log di `tests/wsl-ops.py` dan komponen UI di `tests/tool-directory-browser.cjs`. OpenLiteSpeed belum menulis log akses/error per situs.
 
