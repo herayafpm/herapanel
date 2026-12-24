@@ -88,6 +88,10 @@ check('realm hera-protect-hp_panel_1\n  authName Protected\n  required valid-use
 check('accessControl {\n  deny 203.0.113.0/24\n  deny 2001:db8::/32\n}' in protected, 'IP deny rules')
 prefix_protected = ols.render([model(protect=[dict(path='/members', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')])], root)['vhosts/hp_panel_1/vhconf.conf']
 check('context /members {\n  type fcgi\n  handler hera-hp_panel_1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
+check(prefix_protected.index('RewriteRule ^/members(?:/.*)?$ - [L]') < prefix_protected.rindex('RewriteRule .* - [F]'), 'protected paths pass rewrite before refusal')
+check('accesslog /var/log/hera-sites/hp_panel_1.access.log {' in protected, 'per-site access log')
+check('errorlog /var/log/hera-sites/hp_panel_1.error.log {' in protected, 'per-site error log')
+check('mime /usr/local/lsws/conf/mime.properties' in ols.render([model()], root)['httpd_config.conf'], 'mime map for runtime startup')
 check(raises(lambda: ols.render([model(blocked_ips=['bad ip'])], root), 'invalid blocked IP') is None, 'IP validation')
 
 # Staging: login on the public site, none on the probe site, closed while no password exists.

@@ -17,6 +17,7 @@ from pathlib import Path
 
 BIN = '/usr/local/lsws/bin/openlitespeed'
 FRONTEND = 'hera-nginx'          # the unprivileged identity the web workers drop to (shared with Nginx)
+LOGS = Path('/var/log/hera-sites')
 PUBLIC, PROBE, SECURE = 18788, 18789, 18443
 KEEP = 3
 
@@ -89,6 +90,11 @@ def vhost(model, root, probe=False):
                          for item in protect]
         protect_auth = f'  realm hera-protect-{name}\n  authName Protected\n  required valid-user\n'
     protect_root = '/' in protect_paths
+    if protect_paths and not locked:
+        allowed = [f'RewriteRule ^{re.escape(path)}(?:/.*)?$ - [L]'
+                   for path in sorted((item for item in protect_paths if item != '/'), key=len, reverse=True)]
+        if allowed:
+            rules = rules[:-1] + allowed + rules[-1:]
     access_control = ''
     if model.get('blocked_ips'):
         deny = ''.join(f'  deny {ipaddress.ip_network(value, strict=False)}\n'
@@ -146,6 +152,19 @@ allowSymbolLink 0
 {chr(10).join(rules)}
 END_rules
 }}
+accesslog {LOGS / name}.access.log {{
+  useServer 0
+  rollingSize 0
+  keepDays 7
+  compressArchive 1
+}}
+errorlog {LOGS / name}.error.log {{
+  useServer 0
+  logLevel WARN
+  rollingSize 0
+  keepDays 7
+  compressArchive 1
+}}
 {contexts}'''
 
 
@@ -172,8 +191,8 @@ group {FRONTEND}
 priority 0
 inMemBufSize 16M
 swappingDir /run/hera-sites/swap
+mime /usr/local/lsws/conf/mime.properties
 indexFiles index.php
-autoUpdateInterval 0
 errorlog {root}/log/error.log {{
   logLevel WARN
   rollingSize 5M
