@@ -24,6 +24,7 @@ import github_bridge
 import isolation as linux
 import modules
 import phpconfig
+import phpmyadmin
 import sitelogs
 import siterestore
 import sitepurge
@@ -140,6 +141,7 @@ WantedBy=local-fs.target""")
 
 def setup(site,row):
     name = site['linux_user']
+    php = phpconfig.load(name)
     check_site_artifacts(site)
     uid,gid = linux.account(name)
     volume(site,row['disk'],uid,gid)
@@ -156,18 +158,18 @@ def setup(site,row):
         raise RuntimeError('Identity mismatch')
     version = state/(name+'.v1')
     if not version.exists():
-        web.prepare_root(base,site,[],phpconfig.load(name))
+        web.prepare_root(base,site,[],php)
         version.touch()
     limits = f"CPUQuota={row['cpu']}%\nMemoryMax={row['ram']}M\nTasksMax={row['tasks']}"
     root = base/'php'/name
     if site['backend']=='systemd':
-        linux.native(site,root,limits)
+        linux.native(site,root,limits,php['version'])
         group = f'hera_{name}.slice'
     else:
         user = as_user(name,uid)
         cached = state/(name+'.v1.image')
         image = cached.read_text() if cached.exists() else None
-        linux.container(site,root,limits,uid,image)
+        linux.container(site,root,limits,uid,image,php['version'])
         cached.write_text(output(*user,'podman','inspect','--format','{{.Image}}',name))
         group = f'user-{uid}.slice'
     group_path = Path('/sys/fs/cgroup')/('user.slice' if group.startswith('user-') else '')/group
@@ -374,6 +376,11 @@ def main():
     state.mkdir(mode=0o700,exist_ok=True)
     if os.geteuid() == 0:
         sitelogs.prepare()
+        try:
+            phpmyadmin.ensure()
+        except Exception:
+            traceback.print_exc()
+            obs.event('error', 'agent.phpmyadmin_failed')
     db = connect()
     reserve_retained_ids(db)
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")

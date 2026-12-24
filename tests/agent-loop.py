@@ -54,6 +54,7 @@ agent.bootcheck.settled = lambda: True
 agent.bootcheck.drift = lambda site, prefix: 'volume tidak terpasang' if site['linux_user'] == 'hp_panel_5' else None
 downloads.start = lambda *a: None
 agent.github_bridge.start = lambda *a: None
+agent.phpmyadmin.ensure = lambda: False
 # This scheduler smoke test must not inspect the host's real module state or services.
 module_runs = []
 agent.modules.load_state = lambda: {'profile': None, 'modules': {}, 'history': []}

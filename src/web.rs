@@ -30,6 +30,7 @@ pub(crate) struct Config {
     data: PathBuf,
     hosts: Vec<String>,
     webmail: String,
+    phpmyadmin: String,
     metrics: PathBuf,
     https: bool,
     hsts: u64,
@@ -37,6 +38,7 @@ pub(crate) struct Config {
 
 const MAX_HSTS: u64 = 63_072_000;
 const DEFAULT_WEBMAIL: &str = "https://127.0.0.1:19443/";
+const DEFAULT_PHPMYADMIN: &str = "http://127.0.0.1:19444/";
 
 impl Config {
     /// `HERA_BIND` listen address (default 127.0.0.1:8787), `HERA_DATA` data directory
@@ -108,6 +110,23 @@ impl Config {
                 url
             }
         };
+        let phpmyadmin = match get("HERA_PHPMYADMIN").filter(|v| !v.is_empty()) {
+            None => DEFAULT_PHPMYADMIN.to_string(),
+            Some(url) => {
+                let valid = (url.starts_with("https://") || url.starts_with("http://"))
+                    && url.len() <= 2048
+                    && !url
+                        .bytes()
+                        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control());
+                if !valid {
+                    return Err(
+                        "HERA_PHPMYADMIN harus berupa alamat http:// atau https:// tanpa spasi."
+                            .into(),
+                    );
+                }
+                url
+            }
+        };
         let metrics = get("HERA_METRICS")
             .filter(|v| !v.is_empty())
             .map_or_else(|| PathBuf::from(&data).join("metrics.db"), PathBuf::from);
@@ -116,6 +135,7 @@ impl Config {
             data: data.into(),
             hosts,
             webmail,
+            phpmyadmin,
             metrics,
             https,
             hsts,
@@ -137,6 +157,16 @@ pub(crate) fn webmail_url() -> String {
     CONFIG
         .get()
         .map_or_else(|| DEFAULT_WEBMAIL.to_string(), |c| c.webmail.clone())
+}
+
+/// Optional phpMyAdmin address; shown only after the agent marked the local service ready.
+pub(crate) fn phpmyadmin_url() -> String {
+    if !std::path::Path::new("/var/lib/hera-agent/phpmyadmin.ready").is_file() {
+        return String::new();
+    }
+    CONFIG
+        .get()
+        .map_or_else(|| DEFAULT_PHPMYADMIN.to_string(), |c| c.phpmyadmin.clone())
 }
 
 /// Metrics database written by the collector; the panel only opens it read-only.

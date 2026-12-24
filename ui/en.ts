@@ -1183,7 +1183,9 @@ export const en: Record<string, string> = {
   "dibatasi": "limited",
   "Ringkasan dihitung dari log akses yang masih tersimpan, bukan tagihan bandwidth.": "The summary counts access logs still retained, not a bandwidth bill.",
   "Konfigurasi PHP": "PHP configuration",
-  "Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi PHP yang terpasang tetap.": "Values are applied to the site's PHP-FPM pool. Saving briefly restarts the site service or container; the installed PHP version stays the same.",
+  "Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi 8.3 dan 8.4 dapat dipilih.": "Values are applied to the site's PHP-FPM pool. Saving briefly restarts the site service or container; versions 8.3 and 8.4 can be selected.",
+  "Versi PHP": "PHP version",
+  "Versi PHP tidak didukung.": "Unsupported PHP version.",
   "memory_limit (MiB)": "memory_limit (MiB)",
   "upload_max_filesize (MiB)": "upload_max_filesize (MiB)",
   "post_max_size (MiB)": "post_max_size (MiB)",
@@ -1263,4 +1265,5 @@ export const en: Record<string, string> = {
   "Perintah SFTP tidak dapat dijalankan.": "SFTP command could not be run.",
   "Permintaan akun SFTP tidak valid.": "Invalid SFTP account request.",
   "Volume situs tidak ditemukan.": "Site volume not found.",
+  "Buka phpMyAdmin": "Open phpMyAdmin",
 };

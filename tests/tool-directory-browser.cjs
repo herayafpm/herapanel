@@ -10,8 +10,8 @@ const sites = [
   { id: 1, domain: "one.example", owner: "customer", ownerId: 2, app: "PHP", mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
   { id: 2, domain: "two.example", owner: "other", ownerId: 3, app: "WordPress", mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
 ];
-const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, sites, accounts: [{ id: 2, name: "customer", role: "customer", used: 2, slots: 5, disk: 10, package: "Basic" }], plans: [] };
-const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, sites: [sites[0]],
+const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, phpmyadmin: "http://127.0.0.1:19444/", sites, accounts: [{ id: 2, name: "customer", role: "customer", used: 2, slots: 5, disk: 10, package: "Basic" }], plans: [] };
+const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, phpmyadmin: "http://127.0.0.1:19444/", sites: [sites[0]],
   accounts: [{ id: 2, name: "customer", package: "Basic", used: 1, slots: 5, disk: 10 }], plans: [] };
 
 (async () => {
@@ -45,7 +45,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
   let sftpAccounts = [];
-  let phpInfo = { memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
+  let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
   let usagePath = "";
@@ -241,6 +241,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
     await page.getByRole("button", { name: "Database situs" }).click();
     await page.getByRole("heading", { name: "Database situs" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Buka phpMyAdmin", exact: true }).count(), 1);
     await page.getByText("hp_panel_1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Periksa database one.example" }).click();
     await page.getByText("Ditemukan · 3 tabel/view · perkiraan 2.00 MiB").waitFor();
@@ -693,14 +694,16 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "php" });
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "PHP", exact: true }).click();
     await page.getByRole("heading", { name: "Konfigurasi PHP", exact: true }).waitFor();
+    await page.getByLabel("Versi PHP", { exact: true }).selectOption("8.4");
     await page.getByLabel("memory_limit (MiB)", { exact: true }).fill("128");
     await page.getByLabel("upload_max_filesize (MiB)", { exact: true }).fill("16");
     await page.getByLabel("post_max_size (MiB)", { exact: true }).fill("20");
     await page.getByLabel("max_execution_time (detik)", { exact: true }).fill("60");
     await page.getByRole("button", { name: "Simpan konfigurasi PHP", exact: true }).click();
-    await page.getByText("Konfigurasi PHP tersimpan.").waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
+    await page.getByText("Konfigurasi PHP tersimpan.", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { version: "8.4", memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
     assert.equal(await page.getByLabel("memory_limit (MiB)", { exact: true }).inputValue(), "128");
+    assert.equal(await page.getByLabel("Versi PHP", { exact: true }).inputValue(), "8.4");
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "SFTP", exact: true }).click();
     await page.getByRole("heading", { name: "Akun SFTP", exact: true }).waitFor();
     await page.getByText("Belum ada akun SFTP tambahan.").waitFor();

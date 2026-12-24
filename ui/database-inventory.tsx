@@ -16,10 +16,11 @@ type DatabaseInspection = { present: boolean; tables: number; bytes: number; tim
 type DatabaseUser = { name: string; suffix: string; privilege: "read" | "write" };
 
 /** Inventory from the already role-filtered site list; this is not a live MariaDB inspection. */
-export function DatabaseInventory({ sites, admin, actorId, close, backup }: {
+export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, backup }: {
   sites: DatabaseSite[];
   admin: boolean;
   actorId: number;
+  phpmyadmin?: string;
   close: () => void;
   backup: (site: DatabaseSite) => void;
 }) {
@@ -233,7 +234,10 @@ export function DatabaseInventory({ sites, admin, actorId, close, backup }: {
   return <section className="workspace-card database-inventory" aria-labelledby="database-inventory-title">
     <div className="row between database-heading">
       <div><h1 id="database-inventory-title">{t("Database situs")}</h1><p>{t("Inventaris database bawaan berdasarkan situs yang dapat Anda lihat.")}</p></div>
-      <button type="button" className="secondary" onClick={close}>{t("Kembali ke daftar")}</button>
+      <div className="row">
+        {phpmyadmin && <button type="button" onClick={() => window.open(phpmyadmin, "_blank", "noopener,noreferrer")}>{t("Buka phpMyAdmin")}</button>}
+        <button type="button" className="secondary" onClick={close}>{t("Kembali ke daftar")}</button>
+      </div>
     </div>
     <p className="database-note">{t("Nama berasal dari konfigurasi situs. Pemilik situs dan admin dapat memeriksa MariaDB serta mengelola pengguna database tambahan; membuat database baru atau phpMyAdmin belum tersedia.")}</p>
     {error && <p className="database-error" role="alert">{error === "Database tidak dapat diperiksa. Periksa layanan MariaDB." ? t("Database tidak dapat diperiksa. Periksa layanan MariaDB.") : t(error)}</p>}

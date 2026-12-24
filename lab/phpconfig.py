@@ -15,6 +15,7 @@ FIELDS = {
     'post_max_size': (1, 512),
     'max_execution_time': (10, 300),
 }
+VERSIONS = ('8.3', '8.4')
 
 
 def require(ok, message):
@@ -23,12 +24,13 @@ def require(ok, message):
 
 
 def defaults():
-    return dict(memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
+    return dict(version='8.3', memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
 
 
 def validate(settings):
-    require(isinstance(settings, dict) and set(settings) == set(FIELDS), 'Konfigurasi PHP tidak valid.')
-    out = {}
+    require(isinstance(settings, dict) and set(settings) == set(FIELDS) | {'version'}, 'Konfigurasi PHP tidak valid.')
+    require(settings['version'] in VERSIONS, 'Versi PHP tidak didukung.')
+    out = {'version': settings['version']}
     for key, (low, high) in FIELDS.items():
         value = settings[key]
         require(type(value) is int and low <= value <= high, f'Nilai {key} harus {low}–{high}.')

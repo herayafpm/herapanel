@@ -443,19 +443,20 @@ def save_php_config(site, row, data, reload):
     settings = phpconfig.validate(data)
     previous = phpconfig.load(name)
     root = linux.base / 'php' / name
-    pool = root / 'etc' / 'fpm.conf'
-    require(pool.is_file() and not pool.is_symlink(), 'Konfigurasi pool PHP situs tidak ditemukan.')
-    old_text = pool.read_text()
     limits = f"CPUQuota={row['cpu']}%\nMemoryMax={row['ram']}M\nTasksMax={row['tasks']}"
 
-    def runtime():
+    def prepare(config):
+        import web
+        web.prepare_root(linux.base, site, [], config)
+
+    def runtime(config):
         if site['backend'] == 'systemd':
-            linux.native(site, root, limits)
+            linux.native(site, root, limits, config['version'])
         elif site['backend'] == 'podman-rootless':
             uid, _ = linux.account(name)
             cache = ROOT / (name + '.v1.image')
             old_image = cache.read_text() if cache.is_file() else None
-            linux.container(site, root, limits, uid)
+            linux.container(site, root, limits, uid, None, config['version'])
             new_image = linux.output(*linux.as_user(name, uid), 'podman', 'inspect',
                                      '--format', '{{.Image}}', name)
             cache.write_text(new_image)
@@ -467,14 +468,13 @@ def save_php_config(site, row, data, reload):
 
     phpconfig.save(name, settings)
     try:
-        import web
-        web.refresh_php_config(linux.base, site, settings)
-        runtime()
+        prepare(settings)
+        runtime(settings)
     except Exception:
         phpconfig.save(name, previous)
         try:
-            pool.write_text(old_text)
-            runtime()
+            prepare(previous)
+            runtime(previous)
         except Exception:
             traceback.print_exc()
         raise

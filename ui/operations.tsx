@@ -38,7 +38,7 @@ type UploadProgress = { name: string; offset: number; size: number; phase: "uplo
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
 type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
-type PhpConfig = { memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
+type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
 type SftpAccount = { username: string; suffix: string };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
@@ -154,6 +154,7 @@ export function Operations({
     [blockIp, setBlockIp] = useState(""),
     [logKind, setLogKind] = useState<LogKind>("access"),
     [logData, setLogData] = useState<LogData | null>(null),
+    [phpVersion, setPhpVersion] = useState<"8.3" | "8.4">("8.3"),
     [phpMemory, setPhpMemory] = useState(64),
     [phpUpload, setPhpUpload] = useState(8),
     [phpPost, setPhpPost] = useState(8),
@@ -464,7 +465,8 @@ export function Operations({
     setProtectPaths(next.protect?.paths ?? []);
     setProtectUsers((next.protect?.users ?? []).map((name) => ({ name, password: "", existing: true })));
     setBlockedIps(next.ips ?? []);
-    const php = next.php ?? { memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
+    const php = next.php ?? { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
+    setPhpVersion(php.version);
     setPhpMemory(php.memory_limit);
     setPhpUpload(php.upload_max_filesize);
     setPhpPost(php.post_max_size);
@@ -542,6 +544,7 @@ export function Operations({
   function savePhp() {
     action(async () => {
       await run("php_config", {
+        version: phpVersion,
         memory_limit: phpMemory,
         upload_max_filesize: phpUpload,
         post_max_size: phpPost,
@@ -1410,8 +1413,14 @@ export function Operations({
         {tab === 9 && (
           <>
             <h3>{t("Konfigurasi PHP")}</h3>
-            <p>{t("Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi PHP yang terpasang tetap.")}</p>
+            <p>{t("Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi 8.3 dan 8.4 dapat dipilih.")}</p>
             <div className="row">
+              <label>{t("Versi PHP")}
+                <select aria-label={t("Versi PHP")} value={phpVersion} onChange={(event) => setPhpVersion(event.target.value as "8.3" | "8.4")}>
+                  <option value="8.3">8.3</option>
+                  <option value="8.4">8.4</option>
+                </select>
+              </label>
               <label>{t("memory_limit (MiB)")}
                 <input type="number" min={32} max={1024} value={phpMemory} onChange={(event) => setPhpMemory(Number(event.target.value))} />
               </label>

@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from web import prepare_root, sockets, nginx, account_lock
+from web import prepare_root, sockets, nginx, account_lock, FPM_BINARIES
 from verify import as_user, output, verify
 
 base = Path('/var/lib/hera-lab')
@@ -37,9 +37,10 @@ def account(name):
     return user.pw_uid, user.pw_gid
 
 
-def native(site, root, limits):
+def native(site, root, limits, version='8.3'):
     name = site['linux_user']
     unit = f'hera-{name}.service'
+    fpm_bin = FPM_BINARIES[version]
     write(units / f'hera_{name}.slice', '[Slice]\n' + limits)
     write(units / unit, f"""[Unit]
 Description=Hera lab {name}
@@ -66,7 +67,7 @@ RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=@system-service
 UMask=0077
 {limits}
-ExecStart=/usr/sbin/php-fpm8.3 -c /etc/php.ini -F -y /etc/fpm.conf
+ExecStart={fpm_bin} -c /etc/php.ini -F -y /etc/fpm.conf
 Restart=on-failure
 [Install]
 WantedBy=multi-user.target""")
@@ -75,7 +76,7 @@ WantedBy=multi-user.target""")
     run('systemctl', 'restart', unit)
 
 
-def container(site, root, limits, uid, image=None):
+def container(site, root, limits, uid, image=None, version='8.3'):
     name = site['linux_user']
     user = as_user(name, uid)
     write(units / f'user-{uid}.slice.d/hera.conf', '[Slice]\n' + limits)
@@ -100,7 +101,7 @@ Volume={site['volume']}:/data:rw
 Volume={Path(site['socket']).parent}:/run/fpm:rw
 Volume={Path(site.get('dbsock', endpoint)).parent}:/run/db:ro
 PodmanArgs=--pull=never
-Exec=/usr/sbin/php-fpm8.3 -c /etc/php.ini -F -y /etc/fpm.conf
+Exec={FPM_BINARIES[version]} -c /etc/php.ini -F -y /etc/fpm.conf
 [Service]
 {limits}
 Restart=on-failure

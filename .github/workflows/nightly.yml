@@ -57,6 +57,7 @@ jobs:
           sudo python3 -B tests/wsl-php-config.py
           sudo python3 -B tests/wsl-certificate.py
           sudo python3 -B tests/wsl-sftp.py
+          sudo python3 -B tests/wsl-phpmyadmin.py
           sudo python3 -B tests/wsl-mail.py
           sudo python3 -B tests/wsl-mail-tenants.py
           sudo python3 -B tests/wsl-mail-controls.py

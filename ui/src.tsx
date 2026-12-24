@@ -50,6 +50,7 @@ type Session = {
   mail?: boolean;
   mfa?: boolean;
   webmail?: string;
+  phpmyadmin?: string;
   id: number;
   name: string;
   role: string;
@@ -552,7 +553,7 @@ function Dashboard({
     );
   };
   const workspace = (content: React.ReactNode) => <main className="workspace"><div className="workspace-brand"><Logo /></div>{content}</main>;
-  if (databaseInventory && me.linux) return workspace(<DatabaseInventory sites={me.sites} admin={admin} actorId={me.id} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />);
+  if (databaseInventory && me.linux) return workspace(<DatabaseInventory sites={me.sites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />);
   if (bandwidthOpen && me.linux) return workspace(<Bandwidth sites={me.sites} close={() => showBandwidth(false)} />);
   if (dbAccount) return workspace(<DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />);
   if (tools) return workspace(<Operations site={tools} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);

@@ -8,7 +8,7 @@ import time
 
 from hera_bind import HOST, PORT
 
-DEFAULTS = dict(memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
+DEFAULTS = dict(version='8.3', memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
 
 
 def api(method, endpoint, body=None, cookie='', expected=200):
@@ -44,13 +44,16 @@ def op(cookie, site, kind, payload):
     raise AssertionError('operation timeout')
 
 
-def http_ok(domain):
+def http_ok(domain, version=None):
     conn = HTTPConnection('127.0.0.1', 18788, timeout=10)
     try:
         conn.request('GET', '/', headers={'Host': domain + ':18788'})
         response = conn.getresponse()
         body = response.read()
         assert response.status == 200 and body, (response.status, body[:120])
+        if version is not None:
+            actual = json.loads(body).get('php', '')
+            assert actual.startswith(version + '.'), (actual, version)
     finally:
         conn.close()
 
@@ -63,7 +66,7 @@ def main():
     admin = login('admin')
     try:
         assert op(admin, 3, 'info', {})['php'] == DEFAULTS
-        settings = dict(memory_limit=96, upload_max_filesize=12, post_max_size=16, max_execution_time=45)
+        settings = dict(version='8.3', memory_limit=96, upload_max_filesize=12, post_max_size=16, max_execution_time=45)
         result = op(admin, 3, 'php_config', settings)
         assert result['php'] == settings, result
         assert op(admin, 3, 'info', {})['php'] == settings
@@ -73,28 +76,35 @@ def main():
             assert line in text, (line, text)
         state = Path('/var/lib/hera-agent/hp_panel_3.php.json')
         assert stat.S_IMODE(state.stat().st_mode) == 0o600 and state.stat().st_uid == 0
-        http_ok('selaras.example')
+        http_ok('selaras.example', '8.3')
         for bad in [dict(settings, post_max_size=4), dict(settings, memory_limit=16),
-                    dict(settings, upload_max_filesize=1.5),
+                    dict(settings, upload_max_filesize=1.5), dict(settings, version='8.2'),
                     {key: value for key, value in settings.items() if key != 'max_execution_time'}]:
             api('POST', 'ops', dict(site=3, kind='php_config', payload=bad), admin, expected=400)
+        # Versi 8.4 mengganti biner dan ekstensi di root situs lalu me-restart layanan Native.
+        upgraded = dict(settings, version='8.4')
+        assert op(admin, 3, 'php_config', upgraded)['php'] == upgraded
+        assert op(admin, 3, 'info', {})['php'] == upgraded
+        assert (Path('/var/lib/hera-lab/php/hp_panel_3/usr/sbin/php-fpm8.4')).is_file()
+        http_ok('selaras.example', '8.4')
         assert op(admin, 3, 'php_config', DEFAULTS)['php'] == DEFAULTS
         assert not state.exists()
         assert 'php_admin_value[memory_limit] = 64M' in pool('hp_panel_3').read_text()
         assert 'php_admin_value[post_max_size] = 8M' in pool('hp_panel_3').read_text()
-        http_ok('selaras.example')
+        http_ok('selaras.example', '8.3')
 
-        # Container mode rebuilds the per-site image from the updated root filesystem.
+        # Container mode rebuilds the per-site image from the updated root filesystem, including PHP 8.4.
         assert op(admin, 1, 'info', {})['php'] == DEFAULTS
-        container = dict(memory_limit=80, upload_max_filesize=10, post_max_size=12, max_execution_time=40)
+        container = dict(version='8.4', memory_limit=80, upload_max_filesize=10, post_max_size=12, max_execution_time=40)
         result = op(admin, 1, 'php_config', container)
         assert result['php'] == container, result
         text = pool('hp_panel_1').read_text()
         assert 'php_admin_value[memory_limit] = 80M' in text and 'php_admin_value[post_max_size] = 12M' in text
+        assert Path('/var/lib/hera-lab/php/hp_panel_1/usr/sbin/php-fpm8.4').is_file()
         http_ok('aksara.example')
         image = Path('/var/lib/hera-agent/hp_panel_1.v1.image').read_text().strip()
         assert image and len(image) >= 12, image
-        print('PASS per-site PHP configuration: Native restart, Container image rebuild, validation and reset', flush=True)
+        print('PASS per-site PHP configuration: Native/Container, version 8.3/8.4 switch, validation and reset', flush=True)
     finally:
         for site in (1, 3):
             try:

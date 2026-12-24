@@ -492,7 +492,7 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
     let plans=rows(db,"SELECT json_object('id',p.id,'name',p.name,'manager',p.manager,'by',u.name,'slots',p.slots,'disk',p.disk,'used',(SELECT count(*) FROM subscriptions WHERE plan=p.id))
  FROM plans p JOIN users u ON u.id=p.manager WHERE ?1='admin' OR p.manager=?2 ORDER BY p.id",a)?;
     Ok(Json(
-        json!({"mail":mail,"mfa":mfa,"webmail":crate::web::webmail_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
+        json!({"mail":mail,"mfa":mfa,"webmail":crate::web::webmail_url(),"phpmyadmin":crate::web::phpmyadmin_url(),"linux":linux_enabled(),"id":a.id,"name":a.name,"role":a.role,"sites":sites,"accounts":accounts,"plans":plans}),
     ))
 }
 pub async fn me(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
@@ -1130,7 +1130,8 @@ pub async fn operations(
             if !valid { return Err(INVALID); }
         }
         if input.kind == "php_config" {
-            let valid = input.payload.as_object().is_some_and(|p| p.len() == 4
+            let valid = input.payload.as_object().is_some_and(|p| p.len() == 5
+                && p.get("version").and_then(Value::as_str).is_some_and(|version| matches!(version, "8.3" | "8.4"))
                 && p.get("memory_limit").and_then(Value::as_i64).is_some_and(|value| (32..=1024).contains(&value))
                 && p.get("upload_max_filesize").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))
                 && p.get("post_max_size").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))

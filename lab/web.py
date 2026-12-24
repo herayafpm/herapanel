@@ -13,13 +13,16 @@ import redirects
 
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
-fpm = '/usr/sbin/php-fpm8.3'
+FPM_BINARIES = {'8.3': '/usr/sbin/php-fpm8.3', '8.4': '/usr/sbin/php-fpm8.4'}
+PHP_EXTENSIONS = {'8.3': '/usr/lib/php/20230831', '8.4': '/usr/lib/php/20240924'}
 # useradd fails when another process holds /etc/passwd, so agent threads take turns.
 account_lock = threading.Lock()
 
 
 def prepare_root(base, site, names, settings=None):
     settings = phpconfig.validate(settings) if settings is not None else phpconfig.defaults()
+    fpm = FPM_BINARIES[settings['version']]
+    extensions = PHP_EXTENSIONS[settings['version']]
     root = base / 'php' / site['linux_user']
     for folder in ('tmp', 'proc', 'dev', 'run/fpm', 'run/db', 'data', 'etc', 'app'):
         (root / folder).mkdir(parents=True, exist_ok=True)
@@ -37,7 +40,7 @@ opcache.jit_buffer_size=0
     (root / 'etc/php.ini').write_text(cache + 'date.timezone=UTC\nlog_errors=On\nerror_log=/data/php-errors.log\n' +
         ''.join(f'extension=/{mod}.so\n' for mod in modules))
     for module in [m + '.so' for m in modules + ['opcache']]:
-        subprocess.run(['install', '-m644', '/usr/lib/php/20230831/' + module, root / module], check=True)
+        subprocess.run(['install', '-m644', extensions + '/' + module, root / module], check=True)
     (root / 'app/check.php').write_bytes(Path(__file__).with_name('check.php').read_bytes())
     libs = subprocess.check_output(['ldd', fpm, *(str(root / (m + '.so')) for m in modules + ['opcache'])], text=True)
     paths = [part for part in libs.split() if part.startswith('/') and not part.endswith(':')]
