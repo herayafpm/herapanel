@@ -65,6 +65,9 @@ def main():
     try:
         admin, owner, other = login('admin'), login('selaras'), login('aksara')
         api('POST', 'ops', dict(site=3, kind='db_users', payload={}), other, expected=403)
+        api('POST', 'ops', dict(site=3, kind='bandwidth', payload={}), other, expected=403)
+        bandwidth = op(owner, 'bandwidth', {})
+        assert bandwidth['requests'] >= 0 and bandwidth['bytes'] >= 0 and bandwidth['errors'] >= 0, bandwidth
         assert op(admin, 'db_users', {}) == {'users': []}
         assert op(owner, 'db_users', {}) == {'users': []}
         # Rust shape checks reject malformed requests before queueing.

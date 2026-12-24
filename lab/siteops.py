@@ -289,7 +289,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
-          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete'))).fetchone()
+          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'bandwidth'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -374,6 +374,9 @@ def perform(db,job,query,descriptor,reload,restore_full):
         return sitelogs.read(site, data['log'])
     if kind=='php_config':
         return save_php_config(site, row, data, reload)
+    if kind=='bandwidth':
+        require(data == {}, 'Permintaan bandwidth tidak valid.')
+        return sitelogs.summary(site['linux_user'])
     if kind in ('git','publish','rollback'):
         return publish(site,kind,data,reload,auth)
     if kind=='promote':

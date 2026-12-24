@@ -142,6 +142,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           }
           return route.fulfill({ json: { state: "done", result: { users: databaseUsers } } });
         }
+        if (body.kind === "bandwidth") {
+          return route.fulfill({ json: { state: "done", result: { requests: body.site === 1 ? 10 : 20, bytes: body.site === 1 ? 1048576 : 2097152, errors: 1, truncated: false } } });
+        }
         if (body.kind.startsWith("upload_")) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
           if (body.kind === "upload_chunk" && holdChunk) await new Promise((resolve) => { holdChunk = false; releaseChunk = resolve; markChunk(); });
@@ -217,6 +220,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       }
     };
     await capture("dashboard", true);
+    await page.getByRole("button", { name: "Bandwidth situs", exact: true }).click();
+    await page.getByRole("heading", { name: "Bandwidth situs", exact: true }).waitFor();
+    await page.getByText(/30 permintaan/).waitFor();
+    await page.getByText(/3\.00 MiB/).first().waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "bandwidth").length, 2);
+    await page.getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
+    await page.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
     await page.getByRole("button", { name: "Database situs" }).click();
     await page.getByRole("heading", { name: "Database situs" }).waitFor();
     await page.getByText("hp_panel_1", { exact: true }).waitFor();

@@ -6,6 +6,7 @@ import { Monitoring } from "./monitoring";
 import { Modules } from "./modules";
 import { DedicatedDb } from "./dedicated";
 import { DatabaseInventory } from "./database-inventory";
+import { Bandwidth } from "./bandwidth";
 import { PasswordSettings } from "./password";
 import { MfaSettings } from "./mfa";
 import React, { useState, useEffect, useRef } from "react";
@@ -236,6 +237,7 @@ function Dashboard({
   const [pickTab, setPickTab] = useState<number | null>(null);
   const [dbAccount,openDb] = useState<Item|null>(null);
   const [databaseInventory, showDatabaseInventory] = useState(false);
+  const [bandwidthOpen, showBandwidth] = useState(false);
   const [mail, showMail] = useState(false);
   const [monitoring, showMonitoring] = useState(false);
   const [modulesOpen, showModules] = useState(false);
@@ -405,7 +407,8 @@ function Dashboard({
       { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
     ] }] : []),
     { id: "services", name: t("Server dan layanan"), items: [
-      ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => showDatabaseInventory(true) }] : []),
+      ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => showDatabaseInventory(true) },
+        { name: t("Bandwidth situs"), icon: "monitor", run: () => showBandwidth(true) }] : []),
       { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
       ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
       ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
@@ -550,6 +553,7 @@ function Dashboard({
   };
   const workspace = (content: React.ReactNode) => <main className="workspace"><div className="workspace-brand"><Logo /></div>{content}</main>;
   if (databaseInventory && me.linux) return workspace(<DatabaseInventory sites={me.sites} admin={admin} actorId={me.id} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />);
+  if (bandwidthOpen && me.linux) return workspace(<Bandwidth sites={me.sites} close={() => showBandwidth(false)} />);
   if (dbAccount) return workspace(<DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />);
   if (tools) return workspace(<Operations site={tools} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />);
   if (pickTab !== null) return workspace(<SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />);
