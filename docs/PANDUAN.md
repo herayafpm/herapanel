@@ -12,7 +12,9 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 2. Ketik nama alat atau situs pada kotak pencarian; `Ctrl+K` memindahkan fokus ke pencarian. Alat dikelompokkan menurut fungsi.
    Pintasan kategori membawa Anda ke kelompok alat; informasi akun dan jumlah situs ditampilkan di samping direktori pada layar lebar.
 3. Jika alat memerlukan situs dan ada beberapa situs yang siap, pilih situs di halaman pemilihan. Menu untuk akun customer lebih terbatas daripada menu admin.
-4. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser.
+4. Alamat halaman disimpan pada fragmen URL: `#/home`, `#/site`, `#/account`, `#/plan`, dan `#/site/<id>/<tab>` untuk alat situs. Muat ulang atau bagikan alamat tersebut untuk membuka halaman yang sama; halaman akun/paket tetap dibatasi untuk customer. Tautan pintasan kategori (`#tools-...`) hanya menggulir direktori.
+5. Pilih **Atur urutan kelompok** di direktori alat, lalu gunakan **Naik**/**Turun** untuk mengubah urutan kelompok. Urutan disimpan di `localStorage` peramban ini (`hera.groups.order`) dan tidak memengaruhi akun lain.
+6. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser. Draf File Manager yang belum disimpan masih dilindungi konfirmasi/penganjur sebelum ditutup atau dimuat ulang, tetapi belum dipulihkan otomatis setelah berpindah halaman.
 
 ![Halaman pemilihan situs](screenshots/pilih-situs.png)
 

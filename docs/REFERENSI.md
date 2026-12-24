@@ -82,6 +82,10 @@ Dashboard punya dua pilihan di header (dan di halaman masuk): tema Otomatis (men
 - Ekspor CSV tetap berbahasa Indonesia agar berkas dari pengguna berbeda sebanding.
 - Teks yang hanya tampil di dialog yang butuh lab (File Manager, backup, email internal) diperiksa oleh pemindai statis, belum dilihat satu per satu di peramban.
 
+## Navigasi dan URL
+
+Dashboard menyimpan halaman aktif pada fragmen URL (`#/home`, `#/site`, `#/account`, `#/plan`) dan alat situs pada `#/site/<id>/<tab>`. Perubahan hash memakai `history.replaceState` saat state berubah, `history.pushState` saat menu utama dipilih, dan listener `hashchange` memvalidasi ulang situs serta peran (customer dibatasi ke halaman situs/ringkasan). Alat situs hanya dibuka dari hash bila pengguna admin dengan mode Linux dan situs siap. Urutan kelompok alat disimpan di `localStorage` kunci `hera.groups.order`; tombol **Naik**/**Turun** hanya mengubah urutan tampilan. `tests/tool-directory-browser.cjs` memeriksa urutan kelompok, pemulihan urutan, navigasi hash halaman, dan muat ulang pada tab alat situs. Draf editor yang belum disimpan belum dipulihkan otomatis lintas halaman.
+
 ## Module Manager
 
 Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan sehat, lalu menyusun rencana perubahan dari profil Minimal, Web Hosting atau Full Hosting. Dashboard hanya merencanakan: ia menunjukkan dependensi, konflik, paket dan perintah `sudo python3 /opt/hera/lab/modules.py apply …` yang dijalankan admin di server. Katalog ada di `lab/modules.json`. Cakupan dan hal yang belum teruji ada di [deploy/MODULES.md](../deploy/MODULES.md). Web server dipilih saat instalasi baru: Nginx (bawaan) atau OpenLiteSpeed eksperimental ([deploy/OPENLITESPEED.md](../deploy/OPENLITESPEED.md)). Uji tanpa server: `python3 -B tests/modules.py` dan `node tests/modules.cjs`.
