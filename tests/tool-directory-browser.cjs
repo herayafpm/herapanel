@@ -43,6 +43,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let protect = { paths: [], users: [] };
   let blockedIps = [];
   const mailData = { backups: [], domains: ["aksara.mail.test"], mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
+  let databaseUsers = [];
   let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
   let usagePath = "";
@@ -126,6 +127,19 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (body.kind === "database_inspect") return route.fulfill({ json: inspectFails
           ? { state: "error", result: { error: "Database tidak dapat diperiksa. Periksa layanan MariaDB." } }
           : { state: "done", result: { present: true, tables: 3, bytes: 2097152, items: [{ name: "wp_posts", kind: "table", bytes: 1048576 }, { name: "active_users", kind: "view", bytes: 0 }], truncated: true } } });
+        if (["db_users", "db_user_save", "db_user_delete"].includes(body.kind)) {
+          const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
+          if (body.kind === "db_user_save") {
+            const suffix = request.payload.suffix;
+            const existing = databaseUsers.find((user) => user.suffix === suffix);
+            if (existing) existing.privilege = request.payload.privilege;
+            else databaseUsers.push({ name: `hp_panel_${body.site}_${suffix}`, suffix, privilege: request.payload.privilege });
+            databaseUsers.sort((left, right) => left.suffix.localeCompare(right.suffix));
+          } else if (body.kind === "db_user_delete") {
+            databaseUsers = databaseUsers.filter((user) => user.suffix !== request.payload.suffix);
+          }
+          return route.fulfill({ json: { state: "done", result: { users: databaseUsers } } });
+        }
         if (body.kind.startsWith("upload_")) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind).at(-1).payload;
           if (body.kind === "upload_chunk" && holdChunk) await new Promise((resolve) => { holdChunk = false; releaseChunk = resolve; markChunk(); });
@@ -244,6 +258,29 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByLabel("Cari database atau situs").fill("missing");
     await page.getByText("Tidak ada hasil.").waitFor();
     await page.getByLabel("Cari database atau situs").fill("one.example");
+    await page.getByRole("button", { name: "Kelola pengguna database one.example" }).click();
+    await page.getByRole("heading", { name: "Pengguna database", exact: true }).waitFor();
+    await page.getByText("Belum ada pengguna database tambahan.").waitFor();
+    await page.getByLabel("Akhiran nama pengguna").fill("app");
+    await page.getByLabel("Kata sandi", { exact: true }).fill("Sandi-Db-123!");
+    await page.getByLabel("Hak akses", { exact: true }).selectOption("write");
+    await page.getByRole("button", { name: "Tambah pengguna", exact: true }).click();
+    await page.getByText("Pengguna database ditambahkan.").waitFor();
+    await page.getByText("hp_panel_1_app", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, { suffix: "app", password: "Sandi-Db-123!", privilege: "write" });
+    await page.getByRole("button", { name: "Edit hp_panel_1_app" }).click();
+    await page.getByLabel("Hak akses", { exact: true }).selectOption("read");
+    await page.getByRole("button", { name: "Simpan perubahan", exact: true }).click();
+    await page.getByText("Pengguna database diperbarui.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, { suffix: "app", password: "", privilege: "read" });
+    await page.locator(".database-object").filter({ hasText: "hp_panel_1_app" }).getByText("Hanya baca", { exact: true }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Hapus hp_panel_1_app" }).click();
+    await page.getByText("Pengguna database dihapus.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_delete").at(-1).payload, { suffix: "app" });
+    await page.getByText("Belum ada pengguna database tambahan.").waitFor();
+    await page.getByRole("button", { name: "Kembali ke database" }).click();
+    await page.getByRole("heading", { name: "Database situs" }).waitFor();
     await page.getByRole("button", { name: "Backup situs" }).click();
     await page.getByRole("heading", { name: "Backup", exact: true }).waitFor();
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar" }).click();

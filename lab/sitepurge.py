@@ -15,6 +15,7 @@ import traceback
 from pathlib import Path
 
 import cfdns
+import dbusers
 import dirprotect
 import ipblock
 import public_site
@@ -114,9 +115,11 @@ def database(site):
     name = site['linux_user']
     drop = f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';"
     siterestore.sql(drop, site.get('dbsock', siterestore.endpoint))
+    dbusers.drop_all(name, site.get('dbsock', siterestore.endpoint))
     # An old copy that an admin has not discarded yet sits in the shared instance (dedicated ones are removed whole).
     if site.get('dbleft'):
         siterestore.sql(drop, site['dbleft'])
+        dbusers.drop_all(name, site['dbleft'])
 
 
 def dns(site):

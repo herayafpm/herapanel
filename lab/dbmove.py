@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 import database
+import dbusers
 import siteops
 from siterestore import ident, lock_account, sql, tables, unlock_account
 
@@ -109,6 +110,8 @@ def move(db, owner, query, descriptor, stop, routes, root=None):
         for name in names:
             copied.append(name)
             copy(name, src, dst, work)
+        for name in names:
+            dbusers.copy_users(name, src, dst)
         step = 'verify'
         for name in names:
             if fingerprint(dst, name) != before[name]:
@@ -137,6 +140,7 @@ def move(db, owner, query, descriptor, stop, routes, root=None):
         for name in copied:
             try:
                 sql(f"DROP DATABASE IF EXISTS `{name}`;", dst)
+                dbusers.drop_all(name, dst)
             except Exception:
                 traceback.print_exc()
         fail(db, owner, step)
@@ -166,6 +170,7 @@ def discard(db, owner, query, descriptor):
                 if not NAME.fullmatch(name):
                     raise ValueError('Unexpected site name')
                 sql(f"DROP DATABASE IF EXISTS `{name}`; DROP USER IF EXISTS '{name}'@'localhost';", database.endpoint)
+                dbusers.drop_all(name, database.endpoint)
     except Exception:
         traceback.print_exc()
         db.execute("UPDATE dbmodes SET state='failed',message=?,discard=0 WHERE owner=?", (MESSAGES['discard'], owner))

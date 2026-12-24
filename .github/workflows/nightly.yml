@@ -53,6 +53,7 @@ jobs:
         run: |
           sudo python3 -B tests/wsl-panel.py
           sudo python3 -B tests/wsl-ops.py
+          sudo python3 -B tests/wsl-database-users.py
           sudo python3 -B tests/wsl-mail.py
           sudo python3 -B tests/wsl-mail-tenants.py
           sudo python3 -B tests/wsl-mail-controls.py

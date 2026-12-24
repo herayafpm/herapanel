@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 import agent  # noqa: E402
 import database  # noqa: E402
 import dbmove  # noqa: E402
+import dbusers  # noqa: E402
 import siteid  # noqa: E402
 import siteops  # noqa: E402
 import sitepurge  # noqa: E402
@@ -74,6 +75,10 @@ def sql(query, sock=database.endpoint):
         return [str(len(inst.dbs[m[1]][m[2]]))]
     if m := re.fullmatch(r"CHECKSUM TABLE `(\w+)`.`(\w+)`", query):
         return [f'{m[1]}.{m[2]}\t{zlib.crc32(repr(inst.dbs[m[1]][m[2]]).encode())}']
+    if query == "SELECT User FROM mysql.user WHERE Host='localhost'":
+        return sorted(inst.users)
+    if query == "SELECT User, Password FROM mysql.user WHERE Host='localhost'":
+        return [f'{user}\t' for user in sorted(inst.users)]
     raise AssertionError('unexpected SQL: ' + query)
 
 
@@ -125,6 +130,7 @@ dbmove.tables = tables
 dbmove.lock_account = lambda name, sock: sql(f"ALTER USER '{name}'@'localhost' ACCOUNT LOCK", sock)
 dbmove.unlock_account = lambda name, sock: sql(f"ALTER USER '{name}'@'localhost' ACCOUNT UNLOCK", sock)
 dbmove.subprocess.run = fake_run
+dbusers.query = sql
 database.grant_sites = grant_sites
 database.ensure_dedicated = ensure
 database.retire_dedicated = lambda owner: events.append(f'retire:{owner}')

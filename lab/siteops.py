@@ -19,6 +19,7 @@ from sitefiles import require, safe
 from database import endpoint
 import cfdns
 import cron
+import dbusers
 import dirprotect
 import ipblock
 import public_site
@@ -285,7 +286,8 @@ def perform(db,job,query,descriptor,reload,restore_full):
          AND EXISTS(SELECT 1 FROM actors a JOIN sessions se ON a.id=se.user_id
          WHERE a.id=? AND se.digest=? AND se.expires>unixepoch()
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
-         (job['site'],job['generation'],job['actor'],job['session'],job['kind']=='database_inspect')).fetchone()
+         (job['site'],job['generation'],job['actor'],job['session'],
+          job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -307,6 +309,13 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
+    if kind=='db_users':
+        require(data == {}, 'Permintaan pengguna database tidak valid.')
+        return {'users': dbusers.list_users(site)}
+    if kind=='db_user_save':
+        return {'users': dbusers.save(site, data), 'message': 'Pengguna database tersimpan.'}
+    if kind=='db_user_delete':
+        return {'users': dbusers.delete(site, data), 'message': 'Pengguna database dihapus.'}
     if kind in ('list','read','write','mkdir','file_search','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':
