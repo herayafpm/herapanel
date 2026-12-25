@@ -87,7 +87,7 @@ function wrongCode(secret) {
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
 
     // Enroll from the account settings panel after re-entering the current password.
-    await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
     await assertMobile("MFA setup form");
     await page.getByLabel("Kata sandi saat ini").fill("wrong-password");
     await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).click();
@@ -129,7 +129,7 @@ function wrongCode(secret) {
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
 
     // Disabling needs the current password and an unused recovery code.
-    await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
     await page.getByText("Verifikasi dua faktor aktif.", { exact: false }).waitFor();
     await assertMobile("MFA disable form");
     await page.getByLabel("Kata sandi saat ini").fill("wrong-password");
@@ -146,7 +146,7 @@ function wrongCode(secret) {
     await login(pass.admin);
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Verifikasi", exact: true }).count(), 0);
-    await page.locator("aside").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Verifikasi dua faktor", exact: true }).click();
     await page.getByRole("button", { name: "Aktifkan verifikasi dua faktor", exact: true }).waitFor();
     await page.getByRole("button", { name: "Batal", exact: true }).click();
     await page.getByRole("heading", { name: "Ringkasan server" }).waitFor();

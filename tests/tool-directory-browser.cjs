@@ -298,15 +298,24 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator(".tool-group").filter({ hasText: "Situs dan domain" }).getByRole("button", { name: "Naik", exact: true }).click();
     assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["Situs dan domain", "File dan deployment", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);
     await page.getByRole("button", { name: "Selesai mengatur urutan", exact: true }).click();
-    await page.getByRole("button", { name: "Situs web", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Situs web", exact: true }).click();
     await page.waitForFunction(() => location.hash === "#/site");
     assert.equal(await page.getByRole("heading", { name: "Situs web", exact: true }).count(), 1);
-    assert.equal(await page.locator("aside").getByRole("button", { name: "Situs web", exact: true }).count(), 0);
-    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    assert.equal(await page.locator("aside").count(), 0, "sidebar is removed");
+    assert.equal(await page.locator(".history-chip").filter({ hasText: "Situs web" }).count(), 1, "visited page appears in menu history");
+    assert.equal(await page.locator(".history-chip.on").textContent(), "Situs web");
+    await page.locator(".history-chip").filter({ hasText: "Ringkasan" }).click();
     await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    await page.locator("aside").getByRole("button", { name: "Panel pelanggan", exact: true }).click();
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === "#/site");
+    await page.getByRole("heading", { name: "Situs web", exact: true }).waitFor();
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === "#/home");
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    await page.locator(".tool-directory").getByRole("button", { name: "Panel pelanggan", exact: true }).click();
     await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
+    await page.waitForFunction(() => location.hash === "#/panel/2");
     await page.getByLabel("Akun pelanggan").waitFor();
     assert.deepEqual(await page.locator(".panel-quota b").allTextContents(), ["Basic", "2 / 5", "10 GB"]);
     assert.equal(await page.locator(".tool-group").count(), 3);
@@ -314,10 +323,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator("#panel-sites").getByText("one.example").waitFor();
     await page.getByRole("button", { name: "Tambah situs", exact: true }).click();
     await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
+    await page.waitForFunction(() => location.hash.startsWith("#/edit/site"));
     assert.equal(await page.getByLabel("Pemilik").inputValue(), "2");
     await page.locator(".editor-page").getByRole("button", { name: "Batal" }).click();
     await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
-    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.waitForFunction(() => location.hash === "#/panel/2");
+    await page.locator(".brand-button").click();
+    await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     const toolDirectory = page.locator(".tool-directory");
     for (const name of ["Panel pelanggan", "Situs web", "Tambah situs", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan situs", "Routing & scan",
@@ -333,9 +345,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       }
     };
     await capture("dashboard", true);
-    await page.getByRole("button", { name: "Bandwidth situs", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Bandwidth situs", exact: true }).click();
     await page.getByRole("heading", { name: "Bandwidth situs", exact: true }).waitFor();
-    assert.equal(await page.locator("aside").isVisible(), true, "subpages keep the unified shell");
+    assert.equal(await page.locator(".history-bar").isVisible(), true, "subpages keep the menu history bar");
+    assert.equal(new URL(page.url()).hash, "#/bandwidth");
     await page.locator("header .search").waitFor();
     await page.getByText(/30 permintaan/).waitFor();
     await page.getByText(/3\.00 MiB/).first().waitFor();
@@ -345,7 +358,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(opsRequests.filter((entry) => entry.kind === "bandwidth").length, 2);
     await page.getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
     await page.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Database situs" }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Database situs", exact: true }).click();
     await page.getByRole("heading", { name: "Database situs" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Buka phpMyAdmin", exact: true }).count(), 1);
     await page.getByText("hp_panel_1", { exact: true }).waitFor();
@@ -436,7 +449,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("heading", { name: "Backup", exact: true }).waitFor();
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar" }).click();
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    await page.getByRole("button", { name: "Git", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Git", exact: true }).click();
     assert.equal(await page.getByRole("region", { name: "Pilih situs" }).getByText("one.example").count(), 1);
     await capture("pilih-situs");
     await page.getByRole("region", { name: "Pilih situs" }).getByRole("button", { name: /one\.example/ }).click();
@@ -915,13 +928,15 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByText("Akun SFTP dihapus.", { exact: true }).waitFor();
     await page.getByText("Belum ada akun SFTP tambahan.").waitFor();
     await page.getByRole("region", { name: "one.example" }).getByRole("button", { name: "Kembali ke daftar", exact: true }).click();
-    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.locator(".brand-button").click();
+    await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    await page.getByRole("button", { name: "Situs web", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Situs web", exact: true }).click();
     await capture("situs");
-    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.locator(".brand-button").click();
+    await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    await page.getByRole("button", { name: "Akun hosting", exact: true }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Akun hosting", exact: true }).click();
     await capture("akun");
     await page.getByRole("button", { name: "Database", exact: true }).click();
     await page.getByText("Mode saat ini:").waitFor();
@@ -957,9 +972,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(databaseRequests.filter((entry) => entry.action === "discard").length, 1);
     assert.deepEqual(databaseRequests.filter((entry) => entry.action === "shared").at(-1), { owner: 2, action: "shared" });
     await page.getByRole("region", { name: "Database" }).getByRole("button", { name: "Tutup" }).click();
-    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.locator(".brand-button").click();
+    await page.waitForFunction(() => location.hash === "#/home");
     for (const name of ["Monitoring", "Module Manager", "Email internal"]) {
-      await page.locator("aside").getByRole("button", { name }).click();
+      await page.locator(".tool-directory").getByRole("button", { name, exact: true }).click();
       const panel = page.getByRole("region", { name });
       await panel.waitFor();
       if (name === "Monitoring") {
@@ -983,7 +999,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       assert.equal(await page.locator("dialog[open]").count(), 0);
       await panel.getByRole("button", { name: name === "Monitoring" ? "Kembali" : "Tutup", exact: true }).click();
     }
-    await page.locator("aside").getByRole("button", { name: "Email internal" }).click();
+    await page.locator(".tool-directory").getByRole("button", { name: "Email internal", exact: true }).click();
     const mailPanel = page.getByRole("region", { name: "Email internal" });
     await mailPanel.waitFor();
     const antispamForm = mailPanel.locator("section").filter({ hasText: "SpamAssassin lokal" });
@@ -1047,11 +1063,12 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.locator("dialog[open]").count(), 0);
     await page.locator(".editor-page").getByRole("button", { name: "Batal" }).click();
     await page.getByRole("searchbox", { name: "Cari" }).fill("Git");
-    assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: "Backup", exact: true }).count(), 0);
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Git", exact: true }).count(), 1);
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Backup", exact: true }).count(), 0);
     holdMe = true;
     await meHeld;
-    await page.locator("aside").getByRole("button", { name: "Ubah kata sandi" }).click();
+    await page.getByRole("searchbox", { name: "Cari" }).fill("");
+    await page.locator(".tool-directory").getByRole("button", { name: "Ubah kata sandi", exact: true }).click();
     await page.getByRole("heading", { name: "Ubah kata sandi" }).waitFor();
     await capture("ubah-sandi");
     await page.getByLabel("Kata sandi saat ini").fill("wrong");
@@ -1076,10 +1093,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     session = customer;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
+    await page.getByRole("heading", { name: "Ubah kata sandi" }).waitFor();
+    await page.locator(".brand-button").click();
+    await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
-    assert.equal(await page.getByRole("button", { name: "Tambah situs", exact: true }).count(), 1);
-    await page.getByRole("button", { name: "Database situs" }).click();
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Git", exact: true }).count(), 0);
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Tambah situs", exact: true }).count(), 1);
+    await page.locator(".tool-directory").getByRole("button", { name: "Database situs", exact: true }).click();
     await page.getByText("hp_panel_1", { exact: true }).waitFor();
     assert.equal(await page.getByText("hp_panel_2", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Backup situs" }).count(), 0);
@@ -1095,8 +1115,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     session = { ...admin, linux: false, mail: false };
     await page.reload();
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
-    assert.equal(await page.getByRole("button", { name: "Module Manager", exact: true }).count(), 0);
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Git", exact: true }).count(), 0);
+    assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Module Manager", exact: true }).count(), 0);
     await page.getByText("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.").waitFor();
     session = null;
     await page.reload();

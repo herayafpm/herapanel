@@ -1,6 +1,6 @@
 import { t, stamp, useI18n } from "./i18n";
 import { Preferences } from "./preferences";
-import { Operations } from "./operations";
+import { Operations, tabs as siteTabs } from "./operations";
 import { MailSettings, type BackupStatus } from "./mail";
 import { Monitoring } from "./monitoring";
 import { Modules } from "./modules";
@@ -72,16 +72,93 @@ const labels = {
 };
 const titles = { site: "situs", account: "akun", plan: "paket" };
 const icons = { home: "home", panel: "panel", site: "globe", account: "users", plan: "box" };
-type Route = { page: Page; site?: number; tab?: number };
+type ViewName = "home" | "panel" | Kind | "tools" | "database" | "bandwidth" | "db-account" | "modules" | "monitoring" | "mail" | "password" | "mfa" | "picker" | "edit";
+type Route = {
+  name: ViewName;
+  site?: number;
+  tab?: number;
+  account?: number;
+  panel?: number;
+  from?: Page;
+  kind?: Kind;
+  id?: number;
+  deploy?: boolean;
+  remove?: boolean;
+  now?: boolean;
+  owner?: number;
+};
 type ToolItem = { name: string; icon: string; run: () => void };
+function isPage(value: string | null | undefined): value is Page {
+  return value === "home" || value === "panel" || value === "site" || value === "account" || value === "plan";
+}
 function routeFromHash(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/");
-  if (parts[0] === "site" && /^[1-9][0-9]{0,11}$/.test(parts[1] ?? "")) {
-    const tab = /^[0-9]$/.test(parts[2] ?? "") ? Number(parts[2]) : 0;
-    return { page: "site", site: Number(parts[1]), tab: Math.min(tab, 10) };
+  const raw = (hash || "").replace(/^#\/?/, "");
+  const [pathPart, queryPart = ""] = raw.split("?");
+  const parts = pathPart.split("/").filter(Boolean);
+  const q = new URLSearchParams(queryPart);
+  const num = (v?: string | null) => v && /^[1-9][0-9]{0,11}$/.test(v) ? Number(v) : undefined;
+  const tab = (v?: string | null) => v && /^[0-9]$/.test(v) ? Math.min(Number(v), siteTabs.length - 1) : 0;
+  const panel = num(q.get("panel"));
+  const fromRaw = q.get("from");
+  const from = isPage(fromRaw) ? fromRaw : undefined;
+  const base: Pick<Route, "panel" | "from"> = {};
+  if (panel) base.panel = panel;
+  if (from) base.from = from;
+  switch (parts[0]) {
+    case "home": return { name: "home", ...base };
+    case "panel": return { name: "panel", account: num(parts[1]), ...base };
+    case "site":
+      if (num(parts[1]) !== undefined) return { name: "tools", site: num(parts[1])!, tab: tab(parts[2]), ...base };
+      return { name: "site", ...base };
+    case "account": return { name: "account", ...base };
+    case "plan": return { name: "plan", ...base };
+    case "database":
+      if (parts[1] === "account" && num(parts[2]) !== undefined) return { name: "db-account", account: num(parts[2])!, ...base };
+      return { name: "database", ...base };
+    case "bandwidth": return { name: "bandwidth", ...base };
+    case "picker": return { name: "picker", tab: tab(parts[1]), ...base };
+    case "edit": {
+      const kind = parts[1] === "site" || parts[1] === "account" || parts[1] === "plan" ? parts[1] : undefined;
+      if (!kind) return { name: "home" };
+      return { name: "edit", kind, id: num(parts[2]), deploy: q.get("mode") === "deploy", remove: q.get("remove") === "1", now: q.get("now") === "1", owner: num(q.get("owner")), ...base };
+    }
+    case "modules": return { name: "modules", ...base };
+    case "monitoring": return { name: "monitoring", ...base };
+    case "mail": return { name: "mail", ...base };
+    case "password": return { name: "password", ...base };
+    case "mfa": return { name: "mfa", ...base };
+    default: return { name: "home" };
   }
-  const page = parts[0];
-  return { page: page === "site" || page === "account" || page === "plan" || page === "panel" ? page : "home" };
+}
+function hashForRoute(route: Route): string {
+  const query = new URLSearchParams();
+  if (route.panel) query.set("panel", String(route.panel));
+  if (route.from && route.from !== "home" && route.from !== "panel") query.set("from", route.from);
+  const suffix = () => query.toString() ? "?" + query.toString() : "";
+  switch (route.name) {
+    case "home": return "#/home";
+    case "panel": return "#/panel" + (route.account ? "/" + route.account : "");
+    case "site": case "account": case "plan": return "#/" + route.name;
+    case "tools": return "#/site/" + route.site + "/" + (route.tab ?? 0) + suffix();
+    case "database": case "bandwidth": case "modules": case "monitoring": case "mail": case "password": case "mfa":
+      return "#/" + route.name + suffix();
+    case "db-account": return "#/database/account/" + route.account + suffix();
+    case "picker": return "#/picker/" + (route.tab ?? 0) + suffix();
+    case "edit": {
+      if (route.deploy) query.set("mode", "deploy");
+      if (route.remove) query.set("remove", "1");
+      if (route.now) query.set("now", "1");
+      if (route.owner) query.set("owner", String(route.owner));
+      return "#/edit/" + route.kind + (route.id ? "/" + route.id : "") + suffix();
+    }
+    default: return "#/home";
+  }
+}
+function routeDepth(route: Route): number {
+  if (route.name === "edit") return 3;
+  if (route.name === "tools") return 2;
+  if (route.name === "database" || route.name === "bandwidth" || route.name === "db-account" || route.name === "modules" || route.name === "monitoring" || route.name === "mail" || route.name === "password" || route.name === "mfa" || route.name === "picker") return 1;
+  return 0;
 }
 function routePage(page: Page, customer: boolean): Page {
   return customer && (page === "account" || page === "plan" || page === "panel") ? "home" : page;
@@ -253,12 +330,34 @@ function Dashboard({
   passwordExit: (success: boolean) => void;
 }) {
   const initialRoute = useRef(routeFromHash(typeof window === "undefined" ? "" : window.location.hash)).current;
-  const initialSite = initialRoute.site && me.role === "admin" && me.linux
+  function editFromRoute(route: Route): Edit | null {
+    if (route.name !== "edit" || !route.kind) return null;
+    const kind = route.kind;
+    const source = kind === "site" ? me.sites : kind === "account" ? me.accounts : me.plans;
+    const item = route.id ? source.find((x) => x.id === route.id) : undefined;
+    if (route.id && !item) return null;
+    if (route.deploy && (!item || me.role !== "admin")) return null;
+    if (route.remove && !item) return null;
+    if (me.role === "customer" && (kind === "account" || kind === "plan")) return null;
+    return { kind, item, deploy: route.deploy, remove: route.remove, now: route.now, owner: route.owner };
+  }
+  const initialSite = initialRoute.name === "tools" && me.linux
     ? me.sites.find((site) => site.id === initialRoute.site && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase) ?? null
     : null;
-  const startPage = initialSite ? "site" : routePage(initialRoute.page, me.role === "customer");
+  const initialAccount = initialRoute.name === "db-account" ? me.accounts.find((a) => a.id === initialRoute.account) ?? null : null;
+  const initialEdit = editFromRoute(initialRoute);
+  const initialPage: Page = (() => {
+    const roleCustomer = me.role === "customer";
+    const n = initialRoute.name;
+    if (n === "panel") return roleCustomer ? "home" : "panel";
+    if (n === "site" || n === "account" || n === "plan") return routePage(n, roleCustomer);
+    if (initialRoute.panel) return roleCustomer ? "home" : "panel";
+    if (initialRoute.from) return routePage(initialRoute.from, roleCustomer);
+    if (n === "tools") return initialSite ? "site" : "home";
+    return "home";
+  })();
   const [tools, manageSite] = useState<Item | null>(initialSite);
-  const [toolTab, setToolTab] = useState(initialRoute.tab ?? 0);
+  const [toolTab, setToolTab] = useState(initialRoute.name === "tools" && initialSite ? initialRoute.tab ?? 0 : 0);
   const [ordering, setOrdering] = useState(false);
   const [groupOrder, setGroupOrder] = useState<string[]>(() => {
     try {
@@ -268,16 +367,22 @@ function Dashboard({
       return [];
     }
   });
-  const [pickTab, setPickTab] = useState<number | null>(null);
-  const [dbAccount,openDb] = useState<Item|null>(null);
-  const [databaseInventory, showDatabaseInventory] = useState(false);
-  const [bandwidthOpen, showBandwidth] = useState(false);
-  const [mail, showMail] = useState(false);
-  const [monitoring, showMonitoring] = useState(false);
-  const [modulesOpen, showModules] = useState(false);
-  const [passwordOpen, showPassword] = useState(false);
-  const [mfaOpen, showMfa] = useState(false);
-  const [panelAccount, setPanelAccount] = useState<number | null>(null);
+  const [pickTab, setPickTab] = useState<number | null>(initialRoute.name === "picker" ? initialRoute.tab ?? 0 : null);
+  const [dbAccount,openDb] = useState<Item|null>(initialAccount);
+  const [databaseInventory, showDatabaseInventory] = useState(initialRoute.name === "database");
+  const [bandwidthOpen, showBandwidth] = useState(initialRoute.name === "bandwidth");
+  const [mail, showMail] = useState(initialRoute.name === "mail" && !!me.mail);
+  const [monitoring, showMonitoring] = useState(initialRoute.name === "monitoring");
+  const [modulesOpen, showModules] = useState(initialRoute.name === "modules" && me.role === "admin" && !!me.linux);
+  const [passwordOpen, showPassword] = useState(initialRoute.name === "password");
+  const [mfaOpen, showMfa] = useState(initialRoute.name === "mfa");
+  const [panelAccount, setPanelAccount] = useState<number | null>(initialRoute.name === "panel" ? initialRoute.account ?? null : initialRoute.panel ?? null);
+  const [historyHashes, setHistoryHashes] = useState<string[]>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("hera.menu.history") || "[]");
+      return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === "string" && item.startsWith("#/")).slice(0, 8) : [];
+    } catch { return []; }
+  });
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -293,9 +398,9 @@ function Dashboard({
     return () => { active = false; clearInterval(timer); };
   }, [me.mail, me.id, mail]);
   const failures = backups.filter(row => row.error || row.pendingError).length;
-  const [page, jump] = useState<Page>(startPage),
+  const [page, jump] = useState<Page>(initialPage),
     [filter, search] = useState(""),
-    [edit, open] = useState<Edit | null>(null);
+    [edit, open] = useState<Edit | null>(initialEdit);
   const [usage, setUsage] = useState<{ usedMiB: number; totalMiB: number; measured: number; sites: number } | null>(null);
   useEffect(() => {
     if (page !== "home") return;
@@ -360,6 +465,61 @@ function Dashboard({
     showMfa(false);
     open(null);
   }
+  function currentRoute(): Route {
+    const onPanel = page === "panel" && !customer && !!panelOwner;
+    const panel = onPanel ? panelOwner.id : undefined;
+    const from = page !== "home" && page !== "panel" ? page : undefined;
+    if (tools) return { name: "tools", site: tools.id, tab: toolTab, ...(panel ? { panel } : {}) };
+    const base: Route = { name: "home", ...(panel ? { panel } : {}), ...(from ? { from } : {}) };
+    if (databaseInventory) return { ...base, name: "database" };
+    if (bandwidthOpen) return { ...base, name: "bandwidth" };
+    if (dbAccount) return { ...base, name: "db-account", account: dbAccount.id };
+    if (modulesOpen) return { ...base, name: "modules" };
+    if (monitoring) return { ...base, name: "monitoring" };
+    if (mail && me.mail) return { ...base, name: "mail" };
+    if (mfaOpen) return { ...base, name: "mfa" };
+    if (passwordOpen) return { ...base, name: "password" };
+    if (edit) return { ...base, name: "edit", kind: edit.kind, id: edit.item?.id, deploy: edit.deploy, remove: edit.remove, now: edit.now, owner: edit.owner };
+    if (pickTab !== null) return { ...base, name: "picker", tab: pickTab };
+    if (page === "panel" && !customer) return { name: "panel", account: panelOwner?.id };
+    if (page === "site" || page === "account" || page === "plan") return { name: page };
+    return { name: "home" };
+  }
+  function applyRoute(route: Route) {
+    const roleCustomer = me.role === "customer";
+    resetViews();
+    let basePage: Page = "home";
+    if (route.name === "panel") basePage = routePage("panel", roleCustomer);
+    else if (route.name === "site" || route.name === "account" || route.name === "plan") basePage = routePage(route.name, roleCustomer);
+    else if (route.panel) basePage = routePage("panel", roleCustomer);
+    else if (route.from) basePage = routePage(route.from, roleCustomer);
+    else if (route.name === "tools") basePage = "site";
+    jump(basePage);
+    setPanelAccount(route.panel ?? (route.name === "panel" ? route.account ?? null : null));
+    if (route.name === "tools") {
+      const site = me.sites.find((item) => item.id === route.site && item.state === "ready" && !item.blocked && !item.paused && !item.deletePhase);
+      if (site) { setToolTab(route.tab ?? 0); manageSite(site); } else jump("home");
+    } else if (route.name === "database") showDatabaseInventory(true);
+    else if (route.name === "bandwidth") showBandwidth(true);
+    else if (route.name === "db-account") {
+      const account = me.accounts.find((a) => a.id === route.account);
+      if (account) openDb(account); else jump("home");
+    } else if (route.name === "modules") {
+      if (me.role === "admin" && me.linux) showModules(true); else jump("home");
+    } else if (route.name === "monitoring") showMonitoring(true);
+    else if (route.name === "mail") { if (me.mail) showMail(true); else jump("home"); }
+    else if (route.name === "password") showPassword(true);
+    else if (route.name === "mfa") showMfa(true);
+    else if (route.name === "picker") setPickTab(route.tab ?? 0);
+    else if (route.name === "edit") {
+      const value = editFromRoute(route);
+      if (value) open(value); else jump("home");
+    }
+    search("");
+    notify("");
+    fail("");
+    scrollTo(0, 0);
+  }
   function nav(p: Page) {
     resetViews();
     const targetPage = routePage(p, customer);
@@ -368,9 +528,12 @@ function Dashboard({
     notify("");
     fail("");
     document.body.classList.remove("open");
-    const target = targetPage === "home" ? "#/home" : "#/" + targetPage;
-    if (typeof window !== "undefined" && window.location.hash !== target) window.history.pushState(null, "", target);
     scrollTo(0, 0);
+  }
+  function openHistory(hash: string) {
+    if (!hash || hash === activeHash) return;
+    window.history.pushState(null, "", hash);
+    applyRoute(routeFromHash(hash));
   }
   function form(v: Edit | null) {
     open(v);
@@ -429,33 +592,37 @@ function Dashboard({
       document.body.classList.remove("open", "slim");
     };
   }, [busy, edit, me.linux, passwordOpen, mfaOpen]);
+  const activeHash = hashForRoute(currentRoute());
+  const firstSync = useRef(true);
   useEffect(() => {
-    const target = tools ? `#/site/${tools.id}/${toolTab}` : page === "home" ? "#/home" : `#/${page}`;
-    if (window.location.hash !== target) window.history.replaceState(null, "", target);
-  }, [page, tools, toolTab]);
+    const route = currentRoute();
+    const target = hashForRoute(route);
+    const current = window.location.hash;
+    if (current !== target) {
+      const previous = routeFromHash(current);
+      if (firstSync.current || routeDepth(route) < routeDepth(previous)) window.history.replaceState(null, "", target);
+      else window.history.pushState(null, "", target);
+    }
+    firstSync.current = false;
+    setHistoryHashes((previous) => {
+      if (previous[0] === target) return previous;
+      const next = [target, ...previous.filter((hash) => hash !== target)].slice(0, 8);
+      try { localStorage.setItem("hera.menu.history", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, me.id, me.mail]);
   useEffect(() => {
-    const onHash = () => {
+    const onLocation = () => {
       if (window.location.hash.startsWith("#tools-")) return;
-      const next = routeFromHash(window.location.hash);
-      if (next.site) {
-        if (tools && tools.id === next.site) return;
-        if (me.role === "admin" && me.linux) {
-          const site = me.sites.find((item) => item.id === next.site && item.state === "ready" && !item.blocked && !item.paused && !item.deletePhase);
-          if (site) {
-            setToolTab(next.tab ?? 0);
-            manageSite(site);
-            jump("site");
-            return;
-          }
-        }
-      }
-      manageSite(null);
-      setToolTab(0);
-      jump(routePage(next.page, me.role === "customer"));
+      applyRoute(routeFromHash(window.location.hash));
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, [me, tools]);
+    window.addEventListener("popstate", onLocation);
+    window.addEventListener("hashchange", onLocation);
+    return () => {
+      window.removeEventListener("popstate", onLocation);
+      window.removeEventListener("hashchange", onLocation);
+    };
+  }, [me]);
   const add = (k: Kind) => {
     const preset: Edit = { kind: k };
     if (k === "site" && panelMode && panelOwner) preset.owner = panelOwner.id;
@@ -673,78 +840,57 @@ function Dashboard({
   else if (mfaOpen) subpage = <MfaSettings enabled={!!me.mfa} close={() => { showMfa(false); request("me"); }} changed={() => request("me")} expired={() => { seq.current++; showMfa(false); passwordExit(false); }} />;
   else if (passwordOpen) subpage = <PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />;
   else if (edit) subpage = <Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />;
+  function routeMeta(route: Route): { label: string; icon: string } {
+    switch (route.name) {
+      case "home": return { label: t("Ringkasan"), icon: "home" };
+      case "panel": {
+        const owner = route.account ? me.accounts.find((a) => a.id === route.account) : undefined;
+        return { label: owner ? `${t("Panel pelanggan")} · ${owner.name}` : t("Panel pelanggan"), icon: "panel" };
+      }
+      case "site": case "account": case "plan":
+        return { label: t(labels[route.name]), icon: icons[route.name] };
+      case "tools": {
+        const site = me.sites.find((item) => item.id === route.site);
+        const tabName = siteTabs[route.tab ?? 0] ?? "";
+        return { label: (site?.domain ?? t("Situs web")) + (tabName ? " · " + t(tabName) : ""), icon: "globe" };
+      }
+      case "database": return { label: t("Database situs"), icon: "database" };
+      case "bandwidth": return { label: t("Bandwidth situs"), icon: "monitor" };
+      case "db-account": {
+        const account = me.accounts.find((a) => a.id === route.account);
+        return { label: `${t("Database")} · ${account?.name ?? "#" + route.account}`, icon: "database" };
+      }
+      case "modules": return { label: t("Module Manager"), icon: "box" };
+      case "monitoring": return { label: t("Monitoring"), icon: "monitor" };
+      case "mail": return { label: t("Email internal"), icon: "mail" };
+      case "password": return { label: t("Ubah kata sandi"), icon: "key" };
+      case "mfa": return { label: t("Verifikasi dua faktor"), icon: "lock" };
+      case "picker": return { label: t("Pilih situs"), icon: "globe" };
+      case "edit": {
+        const kind = route.kind ?? "site";
+        const action = route.deploy ? t("Terapkan") : route.remove ? (route.now ? t("Hapus sekarang") : t("Hapus")) : route.id ? t("Edit") : t("Tambah");
+        return { label: `${action} ${t(titles[kind])}`, icon: route.remove ? "trash" : route.deploy ? "settings" : route.id ? "edit" : "plus" };
+      }
+    }
+    return { label: t("Ringkasan"), icon: "home" };
+  }
+  const seenHistory = new Set<string>();
+  const visibleHistory = historyHashes.map((hash) => ({ hash, route: routeFromHash(hash) })).filter(({ route }) => {
+    if (customer && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
+    if (route.name === "mail" && !me.mail) return false;
+    if (route.name === "tools" && !me.linux) return false;
+    return true;
+  }).map(({ hash, route }) => ({ hash, meta: routeMeta(route) })).filter(({ meta }) => {
+    if (seenHistory.has(meta.label)) return false;
+    seenHistory.add(meta.label);
+    return true;
+  });
   return (
     <div className="app-shell">
-      <button
-        className="shade"
-        aria-label={t("Tutup")}
-        onClick={() => document.body.classList.remove("open")}
-      />
-      <aside>
-        <div className="brand-row"><Logo /></div>
-        <nav aria-label={t("Menu utama")}>
-          <div className="heading">{t("Menu utama")}</div>
-          <button className={page === "home" && !subpage ? "on" : ""} title={t("Ringkasan")} onClick={() => nav("home")}>
-            <Icon name="home" /><span>{t("Ringkasan")}</span>
-          </button>
-          <div className="heading">{t("Menu tambahan")}</div>
-          {!customer && (
-            <button className={page === "panel" && !subpage ? "on" : ""} title={t("Panel pelanggan")} onClick={() => nav("panel")}>
-              <Icon name="panel" /><span>{t("Panel pelanggan")}</span>
-            </button>
-          )}
-          <button className={monitoring ? "on" : ""} title={t("Monitoring")} onClick={() => {
-            document.body.classList.remove("open");
-            showMonitoring(true);
-          }}>
-            <Icon name="monitor" />
-            <span>{t("Monitoring")}</span>
-          </button>
-          {admin && me.linux && (
-            <button className={modulesOpen ? "on" : ""} title={t("Module Manager")} onClick={() => {
-              document.body.classList.remove("open");
-              showModules(true);
-            }}>
-              <Icon name="box" />
-              <span>{t("Module Manager")}</span>
-            </button>
-          )}
-          {me.mail && (
-            <button className={mail ? "on" : ""} title={t("Email internal")} onClick={() => {
-              document.body.classList.remove("open");
-              showMail(true);
-            }}>
-              <Icon name="mail" />
-              <span>{t("Email internal")}{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} {t("backup S3 gagal")}</strong>}</span>
-            </button>
-          )}
-          <button className={passwordOpen ? "on" : ""} title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
-            <Icon name="key" /><span>{t("Ubah kata sandi")}</span>
-          </button>
-          <button className={mfaOpen ? "on" : ""} title={t("Verifikasi dua faktor")} onClick={() => { document.body.classList.remove("open"); showMfa(true); }}>
-            <Icon name="lock" /><span>{t("Verifikasi dua faktor")}</span>
-          </button>
-        </nav>
-        <div className="profile">
-          <span className="av">{me.name.slice(0, 2).toUpperCase()}</span>
-          <div>
-            <b>{me.name}</b>
-            <small>{admin ? t("Administrator") : me.role === "reseller" ? t("Reseller") : t("Customer")}</small>
-          </div>
-        </div>
-      </aside>
       <div className="app-main">
         <header>
-          <button
-            className="icon"
-            aria-label={t("Menu")}
-            onClick={() =>
-              document.body.classList.toggle(
-                innerWidth <= 860 ? "open" : "slim",
-              )
-            }
-          >
-            <Icon name="menu" />
+          <button type="button" className="brand-button" title={t("Ringkasan")} onClick={() => nav("home")}>
+            <Logo />
           </button>
           <label className="search">
             <Icon name="search" />
@@ -756,19 +902,56 @@ function Dashboard({
               value={filter}
               onChange={(e) => {
                 search(e.target.value);
-                if (page !== "home") { resetViews(); jump("home"); }
+                if (page !== "home" || subpage) { resetViews(); jump("home"); }
               }}
             />
             <kbd>{t("Ctrl K")}</kbd>
           </label>
           <div className="header-actions">
+            <div className="header-user">
+              <span className="av">{me.name.slice(0, 2).toUpperCase()}</span>
+              <div>
+                <b>{me.name}</b>
+                <small>{admin ? t("Administrator") : me.role === "reseller" ? t("Reseller") : t("Customer")}</small>
+              </div>
+            </div>
             <span className="demo">{t("Lokal")}</span>
             <Preferences />
+            {me.mail && failures > 0 && (
+              <button type="button" className="secondary header-alert" title={t("Email internal")} onClick={() => showMail(true)}>
+                <Icon name="mail" /><span>{failures} {t("backup S3 gagal")}</span>
+              </button>
+            )}
             <button className="secondary logout-btn" onClick={() => request("logout", {})}>
               <Icon name="logout" /><span>{t("Keluar")}</span>
             </button>
           </div>
         </header>
+        <div className="history-bar" aria-label={t("Riwayat menu")}>
+          <div className="history-arrows">
+            <button type="button" className="history-arrow history-back" aria-label={t("Kembali")} title={t("Kembali")} onClick={() => window.history.back()}>
+              <Icon name="arrow" />
+            </button>
+            <button type="button" className="history-arrow" aria-label={t("Maju")} title={t("Maju")} onClick={() => window.history.forward()}>
+              <Icon name="arrow" />
+            </button>
+          </div>
+          <div className="history-chips">
+            {visibleHistory.map(({ hash, meta }) => (
+              <button
+                key={hash}
+                type="button"
+                className={"history-chip" + (hash === activeHash ? " on" : "")}
+                title={meta.label}
+                aria-current={hash === activeHash ? "page" : undefined}
+                onClick={() => openHistory(hash)}
+              >
+                <Icon name={meta.icon} />
+                <span>{meta.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         {subpage ? (
           <main className="workspace"><div className="workspace-inner">{subpage}</div></main>
         ) : (

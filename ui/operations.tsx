@@ -62,7 +62,7 @@ function isGzipArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Routing & scan"];
+export const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Routing & scan"];
 const tabIcons = ["file", "code", "backup", "box", "dns", "arrow", "clock", "shield", "monitor", "settings", "key", "search"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
