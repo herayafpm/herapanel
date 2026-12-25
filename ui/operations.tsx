@@ -44,6 +44,8 @@ type SftpKey = { fingerprint: string; type: string; comment: string };
 type SftpHostKey = { fingerprint: string; type: string; comment: string };
 type SftpAccount = { username: string; suffix: string; password: boolean; read_only: boolean; keys: SftpKey[] };
 type AppInfo = { app: string; managed: boolean; installed: boolean; version: string | null; release_version: string | null; update_available: boolean; missing: string[] };
+type AppFinding = { id: string; label: string; category: string; language: string | null; version: string | null; evidence: string[] };
+type AppScan = { findings: AppFinding[]; scanned: number; skipped: number; entries: number; truncated: boolean; time: number };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
   if (kind === "file_unzip") return t("Ekstrak arsip");
@@ -177,6 +179,7 @@ export function Operations({
     [sftpReadOnly, setSftpReadOnly] = useState(false),
     [sftpHostKey, setSftpHostKey] = useState<SftpHostKey | null>(null),
     [appInfo, setAppInfo] = useState<AppInfo | null>(null),
+    [appScan, setAppScan] = useState<AppScan | null>(null),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -463,9 +466,31 @@ export function Operations({
       throw Error(t("Respons aplikasi tidak valid."));
     return result;
   }
+  function parseAppScan(result: any): AppScan {
+    if (!result || !Array.isArray(result.findings) || result.findings.length > 10
+      || result.findings.some((item: any) => !item || typeof item.id !== "string" || !item.id
+        || typeof item.label !== "string" || !item.label || typeof item.category !== "string" || !item.category
+        || (item.language !== null && typeof item.language !== "string")
+        || (item.version !== null && (typeof item.version !== "string" || item.version.length > 64))
+        || !Array.isArray(item.evidence) || item.evidence.length > 8
+        || item.evidence.some((path: any) => typeof path !== "string" || !path || path.length > 512))
+      || !Number.isSafeInteger(result.scanned) || result.scanned < 0
+      || !Number.isSafeInteger(result.skipped) || result.skipped < 0
+      || !Number.isSafeInteger(result.entries) || result.entries < 0
+      || typeof result.truncated !== "boolean" || !Number.isSafeInteger(result.time))
+      throw Error(t("Respons scan aplikasi tidak valid."));
+    return result;
+  }
   async function loadApp() {
     const result = await run("app_info", {});
     setAppInfo(parseAppInfo(result));
+  }
+  function scanApp() {
+    action(async () => {
+      const result = await run("app_scan", {});
+      setAppScan(parseAppScan(result));
+      notify(t("Scan aplikasi selesai."));
+    });
   }
   function repairApp() {
     if (!window.confirm(t("Pulihkan berkas inti aplikasi dari rilis bertahap? Backup lokal dibuat lebih dulu; konfigurasi dan data situs dipertahankan."))) return;
@@ -1669,6 +1694,24 @@ export function Operations({
         )}
         {tab === 11 && (
           <>
+            <h3>{t("Scan jenis aplikasi")}</h3>
+            <p>{t("Scan hanya membaca nama dan metadata berkas di folder www; tidak menjalankan kode dan tidak mengubah berkas. Hasil deteksi bersifat informasi.")}</p>
+            <button type="button" onClick={scanApp} disabled={busy}>{t("Scan jenis aplikasi")}</button>
+            {appScan && (
+              <div>
+                <h4>{t("Jenis terdeteksi:")}</h4>
+                {appScan.findings.map((finding) => (
+                  <div className="fileline" key={finding.id}>
+                    <span>
+                      <b>{t(finding.label)}</b>
+                      {finding.version ? ` · ${t("Versi:")} ${finding.version}` : ""}
+                      {finding.evidence.length > 0 ? ` · ${t("Bukti:")} ${finding.evidence.join(", ")}` : ""}
+                    </span>
+                  </div>
+                ))}
+                <p><small>{t("Dipindai {scanned} entri; dilewati {skipped}.", { scanned: appScan.scanned, skipped: appScan.skipped })}{appScan.truncated ? " " + t("Hasil dipotong karena batas scan.") : ""}</small></p>
+              </div>
+            )}
             <h3>{t("Aplikasi situs")}</h3>
             <p>{t("Versi aplikasi terpasang dan rilis bertahap yang tersedia di server. Perbaikan berkas inti membuat snapshot lokal lebih dulu.")}</p>
             {appInfo === null && <p>{t("Memuat informasi aplikasi…")}</p>}

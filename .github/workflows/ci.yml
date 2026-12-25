@@ -54,6 +54,7 @@ jobs:
           python3 -B tests/sftpauth.py
           python3 -B tests/phpmyadmin.py
           python3 -B tests/appmanager.py
+          python3 -B tests/appscan.py
       - name: Uji domain email broker
         run: |
           python3 -B tests/mail-domains.py

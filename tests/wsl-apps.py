@@ -47,7 +47,15 @@ def main():
     try:
         api('POST', 'ops', dict(site=1, kind='app_info', payload={}), selaras, expected=403)
         api('POST', 'ops', dict(site=1, kind='app_repair', payload={}), selaras, expected=403)
+        api('POST', 'ops', dict(site=1, kind='app_scan', payload={}), selaras, expected=403)
         api('POST', 'ops', dict(site=1, kind='app_info', payload={'extra': 1}), admin, expected=400)
+        api('POST', 'ops', dict(site=1, kind='app_scan', payload={'extra': 1}), admin, expected=400)
+        scanned = op(admin, 1, 'app_scan', {})
+        assert any(item['id'] == 'wordpress' and item['version'] for item in scanned['findings']), scanned
+        assert scanned['entries'] > 0, scanned
+        assert scanned['truncated'] in (True, False), scanned
+        empty = op(admin, 3, 'app_scan', {})
+        assert [item['id'] for item in empty['findings']] == ['empty'] and empty['entries'] == 0, empty
         wordpress = op(aksara, 1, 'app_info', {})
         assert wordpress['app'] == 'WordPress' and wordpress['managed'] and wordpress['installed'], wordpress
         assert wordpress['version'] and wordpress['release_version'], wordpress
@@ -72,7 +80,6 @@ def main():
             print('apps cleanup error', error)
         for cookie in (admin, aksara, selaras):
             api('POST', 'logout', {}, cookie, 204)
-
 
 if __name__ == '__main__':
     main()

@@ -185,6 +185,12 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         if (body.kind === "app_info") {
           return route.fulfill({ json: { state: "done", result: appInfoData } });
         }
+        if (body.kind === "app_scan") {
+          return route.fulfill({ json: { state: "done", result: {
+            findings: [{ id: "wordpress", label: "WordPress", category: "framework", language: "php", version: "7.2", evidence: ["wp-includes/version.php", "wp-config.php"] }],
+            scanned: 12, skipped: 1, entries: 10, truncated: false, time: 1700000000,
+          } } });
+        }
         if (body.kind === "app_repair") {
           appInfoData = { ...appInfoData, version: "7.2", update_available: false, missing: [] };
           return route.fulfill({ json: { state: "done", result: { info: appInfoData, snapshot: "a".repeat(64), message: "Berkas inti aplikasi dipulihkan." } } });
@@ -813,6 +819,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.getByLabel("Versi PHP", { exact: true }).inputValue(), "8.4");
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Aplikasi", exact: true }).click();
     await page.getByRole("heading", { name: "Aplikasi situs", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Scan jenis aplikasi", exact: true }).click();
+    await page.getByText("Scan aplikasi selesai.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "app_scan").at(-1).payload, {});
+    await page.getByText("wp-includes/version.php, wp-config.php").waitFor();
     await page.locator("p").filter({ hasText: "Versi terpasang:" }).filter({ hasText: "7.1" }).waitFor();
     await page.getByText("Pembaruan tersedia").waitFor();
     await page.getByText("Berkas inti hilang:").filter({ hasText: "wp-settings.php" }).waitFor();
