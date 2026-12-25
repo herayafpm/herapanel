@@ -177,14 +177,22 @@ def delete(site, data):
     sock = site.get('dbsock', endpoint)
     schema = full_name(name, suffix)
     remaining = [item for item in suffixes if item != suffix]
-    write_state(name, remaining)
+    import dbusers
+    revoked = []
     try:
+        revoked = dbusers.revoke_schema(name, schema, sock)
+        write_state(name, remaining)
         sql(f"DROP DATABASE IF EXISTS `{schema}`;\n", sock)
     except Exception:
         try:
             write_state(name, suffixes)
         except Exception:
             pass
+        if revoked:
+            try:
+                dbusers.grant_schema(revoked, schema, sock)
+            except Exception:
+                pass
         raise
     return list_databases(site)
 

@@ -21,6 +21,7 @@ import agent
 import database
 import dbextra
 import dbmove
+import dbusers
 import siteops
 import siterestore
 
@@ -103,6 +104,9 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
                         f"INSERT INTO `{extra}`.items VALUES (1, 'extra-original');", shared)
         dbextra.grant('hp_panel_1', extra, shared)
         dbextra.write_state('hp_panel_1', ['shop'])
+        move_site = {'linux_user': 'hp_panel_1', 'database': 'hp_panel_1', 'dbsock': shared}
+        dbusers.save(move_site, {'suffix': 'app', 'password': 'Sandi-Move-123!', 'privilege': 'write',
+                                 'extras': [{'suffix': 'shop', 'privilege': 'read'}]})
 
         stopped = []
         assert dbmove.move(db, 2, agent.query, agent.descriptor, lambda site: stopped.append(site['linux_user']),
@@ -115,6 +119,9 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_3`.lab_check', shared) == ['3\toriginal']
         assert siterestore.sql(f'SELECT id,marker FROM `{extra}`.items', dedicated) == ['1\textra-original']
         assert dbextra.present(shared, extra)
+        expected_users = [dict(name='hp_panel_1_app', suffix='app', privilege='write',
+                               extras=[{'suffix': 'shop', 'privilege': 'read'}])]
+        assert dbusers.list_users(dict(move_site, dbsock=dedicated)) == expected_users
 
         siterestore.sql("UPDATE `hp_panel_1`.lab_check SET marker='dedicated-only'", dedicated)
         siterestore.sql(f"UPDATE `{extra}`.items SET marker='extra-dedicated'", dedicated)
@@ -178,6 +185,7 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_1`.lab_check', shared) == ['1\tdedicated-only']
         assert siterestore.sql(f'SELECT id,marker FROM `{extra}`.items', shared) == ['1\textra-dedicated']
         assert siterestore.sql('SELECT id,marker FROM `hp_panel_3`.lab_check', shared) == ['3\toriginal']
+        assert dbusers.list_users(dict(move_site, dbsock=shared)) == expected_users
         # A failed verification must leave the current instance and other accounts intact.
         original_fingerprint = dbmove.fingerprint
         def mismatched(sock, name):

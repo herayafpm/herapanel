@@ -3,11 +3,13 @@ import re
 import subprocess
 
 from database import endpoint
+import dbextra
 
 NAME = re.compile(r'hp_panel_[1-9][0-9]{0,11}')
 SUFFIX = re.compile(r'[a-z][a-z0-9_]{0,15}')
 HASH = re.compile(r'\*[0-9A-F]{40}')
 MAX_USERS = 5
+WRITE_RIGHT = re.compile(r'\b(?:ALL PRIVILEGES|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|INDEX|REFERENCES)\b')
 
 
 def require(ok, message):
@@ -67,24 +69,70 @@ def matching(database, sock, with_hash=False):
     return sorted(found)
 
 
-def privilege(user, sock):
-    grants = ' '.join(query(f"SHOW GRANTS FOR '{user}'@'localhost'", sock))
-    return 'write' if re.search(r'\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b', grants) else 'read'
+def rights_for(privilege):
+    return 'SELECT' if privilege == 'read' else 'SELECT, INSERT, UPDATE, DELETE'
+
+
+def grants(user, sock):
+    """Parse SHOW GRANTS for this account into schema -> read/write, ignoring USAGE/global rows."""
+    found = {}
+    for row in query(f"SHOW GRANTS FOR '{user}'@'localhost'", sock):
+        match = re.match(r'^GRANT (.+?) ON (?:`([^`]+)`|\*)\.\* TO ', row)
+        if not match or not match.group(2):
+            continue
+        rights, schema = match.group(1).upper(), match.group(2)
+        if WRITE_RIGHT.search(rights):
+            found[schema] = 'write'
+        elif 'SELECT' in rights:
+            found[schema] = 'read'
+    return found
+
+
+def privilege(database, user, sock):
+    return grants(user, sock).get(database, 'read')
+
+
+def validate_extra_grants(name, value):
+    require(isinstance(value, list) and len(value) <= dbextra.MAX_DATABASES,
+            'Hak akses database tambahan tidak valid.')
+    available = set(dbextra.load(name))
+    out, seen = [], set()
+    for item in value:
+        require(isinstance(item, dict) and set(item) == {'suffix', 'privilege'},
+                'Hak akses database tambahan tidak valid.')
+        suffix = item['suffix']
+        require(isinstance(suffix, str) and dbextra.SUFFIX.fullmatch(suffix) is not None,
+                'Hak akses database tambahan tidak valid.')
+        require(suffix in available, 'Database tambahan tidak ditemukan.')
+        require(item['privilege'] in ('read', 'write'), 'Hak akses database tambahan tidak valid.')
+        require(suffix not in seen, 'Database tambahan untuk pengguna duplikat.')
+        seen.add(suffix)
+        out.append(dict(suffix=suffix, privilege=item['privilege']))
+    return sorted(out, key=lambda item: item['suffix'])
 
 
 def list_users(site):
     name = database_name(site)
     sock = site.get('dbsock', endpoint)
-    return [dict(name=user, suffix=suffix, privilege=privilege(user, sock))
-            for suffix, _, user in matching(name, sock)]
+    extras = dbextra.load(name)
+    users = []
+    for suffix, _, user in matching(name, sock):
+        found = grants(user, sock)
+        users.append(dict(
+            name=user, suffix=suffix, privilege=found.get(name, 'read'),
+            extras=[dict(suffix=extra, privilege=found[dbextra.full_name(name, extra)])
+                    for extra in extras if dbextra.full_name(name, extra) in found]))
+    return users
 
 
 def save(site, data):
     name = database_name(site)
-    require(isinstance(data, dict) and set(data) == {'suffix', 'password', 'privilege'},
+    require(isinstance(data, dict) and {'suffix', 'password', 'privilege'} <= set(data)
+            <= {'suffix', 'password', 'privilege', 'extras'},
             'Permintaan pengguna database tidak valid.')
     suffix = validate_suffix(data['suffix'])
     require(data['privilege'] in ('read', 'write'), 'Hak akses pengguna database tidak valid.')
+    extra_grants = validate_extra_grants(name, data.get('extras', []))
     sock = site.get('dbsock', endpoint)
     existing = matching(name, sock)
     found = any(item[0] == suffix for item in existing)
@@ -97,8 +145,10 @@ def save(site, data):
     elif password is not None:
         statements.append(f"ALTER USER '{user}'@'localhost' IDENTIFIED BY '{password}';\n")
     statements.append(f"REVOKE ALL PRIVILEGES, GRANT OPTION FROM '{user}'@'localhost';\n")
-    grants = 'SELECT' if data['privilege'] == 'read' else 'SELECT, INSERT, UPDATE, DELETE'
-    statements.append(f"GRANT {grants} ON `{name}`.* TO '{user}'@'localhost';\n")
+    statements.append(f"GRANT {rights_for(data['privilege'])} ON `{name}`.* TO '{user}'@'localhost';\n")
+    for item in extra_grants:
+        schema = dbextra.full_name(name, item['suffix'])
+        statements.append(f"GRANT {rights_for(item['privilege'])} ON `{schema}`.* TO '{user}'@'localhost';\n")
     query(''.join(statements), sock)
     return list_users(site)
 
@@ -121,11 +171,23 @@ def drop_all(database, sock):
     return len(users)
 
 
+def extra_schema_suffix(database, schema):
+    prefix = database + '_'
+    if not isinstance(schema, str) or not schema.startswith(prefix):
+        return None
+    suffix = schema[len(prefix):]
+    return suffix if dbextra.SUFFIX.fullmatch(suffix) is not None else None
+
+
 def export_users(database, sock):
     require(isinstance(database, str) and NAME.fullmatch(database) is not None, 'Identitas situs tidak valid.')
     out = []
-    for suffix, password, user in matching(database, sock, with_hash=True):
-        out.append(dict(name=user, suffix=suffix, password=password, privilege=privilege(user, sock)))
+    for user_suffix, password, user in matching(database, sock, with_hash=True):
+        found = grants(user, sock)
+        extras = [dict(suffix=extra, privilege=found[database + '_' + extra])
+                  for extra in sorted(filter(None, (extra_schema_suffix(database, schema) for schema in found)))]
+        out.append(dict(name=user, suffix=user_suffix, password=password,
+                        privilege=found.get(database, 'read'), extras=extras))
     return out
 
 
@@ -144,7 +206,50 @@ def copy_users(database, source, target):
                 'Hash pengguna database tidak didukung untuk pemindahan.')
         user = item['name']
         statements.append(f"CREATE USER '{user}'@'localhost' IDENTIFIED BY PASSWORD '{item['password']}';\n")
-        grants = 'SELECT' if item['privilege'] == 'read' else 'SELECT, INSERT, UPDATE, DELETE'
-        statements.append(f"GRANT {grants} ON `{database}`.* TO '{user}'@'localhost';\n")
+        statements.append(f"GRANT {rights_for(item['privilege'])} ON `{database}`.* TO '{user}'@'localhost';\n")
+        for extra in item['extras']:
+            suffix = dbextra.validate_suffix(extra['suffix'])
+            require(extra['privilege'] in ('read', 'write'), 'Hak akses database tambahan tidak valid.')
+            statements.append(f"GRANT {rights_for(extra['privilege'])} ON `{database}_{suffix}`.* "
+                              f"TO '{user}'@'localhost';\n")
     query(''.join(statements), target)
     return len(users)
+
+
+def revoke_schema(database, schema, sock):
+    """Remove every additional user's grant on one additional database, returning what was removed."""
+    require(isinstance(database, str) and NAME.fullmatch(database) is not None, 'Identitas situs tidak valid.')
+    require(extra_schema_suffix(database, schema) is not None, 'Nama database tambahan tidak valid.')
+    entries = []
+    for _, _, user in matching(database, sock):
+        found = grants(user, sock)
+        if schema in found:
+            entries.append((user, found[schema]))
+    if not entries:
+        return []
+    try:
+        query(''.join(f"REVOKE ALL PRIVILEGES ON `{schema}`.* FROM '{user}'@'localhost';\n"
+                      for user, _ in entries), sock)
+    except Exception:
+        try:
+            grant_schema(entries, schema, sock)
+        except Exception:
+            pass
+        raise
+    return entries
+
+
+def grant_schema(entries, schema, sock):
+    """Re-apply grants previously returned by revoke_schema, for rollback after a failed database delete."""
+    match = re.fullmatch(r'(hp_panel_[1-9][0-9]{0,11})_[a-z][a-z0-9_]{0,11}', schema or '')
+    require(match is not None and isinstance(entries, list), 'Nama database tambahan tidak valid.')
+    database = match.group(1)
+    statements = []
+    for item in entries:
+        require(isinstance(item, (list, tuple)) and len(item) == 2, 'Hak akses pengguna database tidak valid.')
+        user, mode = item
+        require(isinstance(user, str) and re.fullmatch(re.escape(database) + r'_[a-z][a-z0-9_]{0,15}', user) is not None
+                and mode in ('read', 'write'), 'Hak akses pengguna database tidak valid.')
+        statements.append(f"GRANT {rights_for(mode)} ON `{schema}`.* TO '{user}'@'localhost';\n")
+    if statements:
+        query(''.join(statements), sock)

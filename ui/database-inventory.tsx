@@ -13,7 +13,7 @@ export type DatabaseSite = {
 };
 type DatabaseObject = { name: string; kind: "table" | "view" | "other"; bytes: number };
 type DatabaseInspection = { present: boolean; tables: number; bytes: number; time: number; items?: DatabaseObject[]; truncated?: boolean };
-type DatabaseUser = { name: string; suffix: string; privilege: "read" | "write" };
+type DatabaseUser = { name: string; suffix: string; privilege: "read" | "write"; extras: { suffix: string; privilege: "read" | "write" }[] };
 type DatabaseExtra = { name: string; suffix: string };
 
 /** Inventory from the already role-filtered site list; this is not a live MariaDB inspection. */
@@ -40,6 +40,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
   const [userSuffix, setUserSuffix] = useState("");
   const [userPassword, setUserPassword] = useState("");
   const [userPrivilege, setUserPrivilege] = useState<"read" | "write">("write");
+  const [userExtraPrivileges, setUserExtraPrivileges] = useState<Record<string, "none" | "read" | "write">>({});
   const [extras, setExtras] = useState<DatabaseExtra[] | null>(null);
   const [extraSuffix, setExtraSuffix] = useState("");
   const [extraBusy, setExtraBusy] = useState(false);
@@ -95,7 +96,11 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     if (!result || !Array.isArray(result.users) || result.users.length > 5 || result.users.some((user: any) =>
       !user || typeof user.name !== "string" || !/^hp_panel_[1-9][0-9]{0,11}_[a-z][a-z0-9_]{0,15}$/.test(user.name)
       || typeof user.suffix !== "string" || !/^[a-z][a-z0-9_]{0,15}$/.test(user.suffix)
-      || !["read", "write"].includes(user.privilege))) throw Error(t("Respons pengguna database tidak valid."));
+      || !["read", "write"].includes(user.privilege)
+      || !Array.isArray(user.extras) || user.extras.length > 5
+      || user.extras.some((grant: any) => !grant || typeof grant.suffix !== "string"
+        || !/^[a-z][a-z0-9_]{0,11}$/.test(grant.suffix) || !["read", "write"].includes(grant.privilege))
+      || new Set(user.extras.map((grant: { suffix: string }) => grant.suffix)).size !== user.extras.length)) throw Error(t("Respons pengguna database tidak valid."));
     return result.users;
   }
 
@@ -118,7 +123,11 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     setUserError("");
     setUserStatus("");
     try {
-      const result = await operation(siteId, "db_user_save", { suffix: userSuffix.trim(), password: userPassword, privilege: userPrivilege });
+      const extraPayload = Object.keys(userExtraPrivileges).sort()
+        .filter((suffix) => userExtraPrivileges[suffix] !== "none"
+          && (extras === null || extras.some((item) => item.suffix === suffix)))
+        .map((suffix) => ({ suffix, privilege: userExtraPrivileges[suffix] }));
+      const result = await operation(siteId, "db_user_save", { suffix: userSuffix.trim(), password: userPassword, privilege: userPrivilege, extras: extraPayload });
       if (!result) return;
       setUsers(parseUsers(result));
       if (editingUser) setUserStatus(t("Pengguna database diperbarui."));
@@ -127,6 +136,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
       setUserSuffix("");
       setUserPassword("");
       setUserPrivilege("write");
+      setUserExtraPrivileges({});
     } catch (exception) {
       if (active.current) setUserError((exception as Error).message);
     } finally {
@@ -148,6 +158,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         setEditingUser("");
         setUserSuffix("");
         setUserPassword("");
+        setUserExtraPrivileges({});
       }
     } catch (exception) {
       if (active.current) setUserError((exception as Error).message);
@@ -206,7 +217,13 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
       const result = await operation(siteId, "db_extra_delete", { suffix: extra.suffix });
       if (!result) return;
       setExtras(parseExtras(result, siteId));
+      setUserExtraPrivileges((previous) => {
+        const next = { ...previous };
+        delete next[extra.suffix];
+        return next;
+      });
       setExtraStatus(t("Database tambahan dihapus."));
+      void loadUsers(siteId);
     } catch (exception) {
       if (active.current) setExtraError((exception as Error).message);
     } finally {
@@ -219,6 +236,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     setUserSuffix("");
     setUserPassword("");
     setUserPrivilege("write");
+    setUserExtraPrivileges({});
     setUserError("");
     setUserStatus("");
   }
@@ -228,6 +246,10 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     setUserSuffix(user.suffix);
     setUserPassword("");
     setUserPrivilege(user.privilege);
+    setUserExtraPrivileges({
+      ...Object.fromEntries((extras ?? []).map((item) => [item.suffix, "none" as const])),
+      ...Object.fromEntries(user.extras.map((grant) => [grant.suffix, grant.privilege])),
+    });
     setUserError("");
     setUserStatus("");
   }
@@ -244,7 +266,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         <div><h1 id="database-users-title">{t("Pengguna database")}</h1><p>{site?.domain || `#${usersSite}`} · <code>{`hp_panel_${usersSite}`}</code></p></div>
         <button type="button" className="secondary" onClick={() => { resetUserForm(); setUsersSite(null); }}>{t("Kembali ke database")}</button>
       </div>
-      <p className="database-note">{t("Kelola pengguna MariaDB tambahan untuk database situs ini. Pengguna hanya dapat mengakses database situs ini; maksimal 5 pengguna. Kata sandi tidak disimpan atau ditampilkan oleh panel.")}</p>
+      <p className="database-note">{t("Kelola pengguna MariaDB tambahan untuk database utama dan database tambahan situs yang dipilih. Maksimal 5 pengguna. Kata sandi tidak disimpan atau ditampilkan oleh panel.")}</p>
       {userError && <p className="database-error" role="alert">{t(userError)}</p>}
       {userStatus && <p role="status">{userStatus}</p>}
       <fieldset disabled={userBusy}>
@@ -252,7 +274,8 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         {users === null && !userError && <p className="database-empty">{t("Memuat pengguna…")}</p>}
         {users && !users.length && <p className="database-empty">{t("Belum ada pengguna database tambahan.")}</p>}
         {users && users.length > 0 && <div className="database-list">{users.map((user) => <div className="database-object" key={user.name}>
-          <div><bdi>{user.name}</bdi><small>{user.privilege === "read" ? t("Hanya baca") : t("Baca dan tulis")}</small></div>
+          <div><bdi>{user.name}</bdi><small>{user.privilege === "read" ? t("Hanya baca") : t("Baca dan tulis")}</small>
+            {user.extras.length > 0 && <small>{t("Database tambahan")}: {user.extras.map((grant) => `${grant.suffix} (${grant.privilege === "read" ? t("Hanya baca") : t("Baca dan tulis")})`).join(", ")}</small>}</div>
           <button type="button" aria-label={t("Edit ") + user.name} onClick={() => editUser(user)}>{t("Edit")}</button>
           <button type="button" className="danger" aria-label={t("Hapus ") + user.name} onClick={() => { void removeUser(usersSite, user); }}>{t("Hapus")}</button>
         </div>)}</div>}
@@ -264,6 +287,17 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
           <label>{editingUser ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={!editingUser} minLength={12} maxLength={128} value={userPassword} onChange={(event) => setUserPassword(event.target.value)} /></label>
           <p>{t("Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.")}</p>
           <label>{t("Hak akses")}<select aria-label={t("Hak akses")} value={userPrivilege} onChange={(event) => setUserPrivilege(event.target.value as "read" | "write")}><option value="read">{t("Hanya baca")}</option><option value="write">{t("Baca dan tulis")}</option></select></label>
+          {extras && extras.length > 0 && <div>
+            <p><b>{t("Hak akses database tambahan")}</b></p>
+            {extras.map((extra) => <label key={extra.suffix}>{t("Database tambahan")}: {extra.name}
+              <select aria-label={extra.name} value={userExtraPrivileges[extra.suffix] ?? "none"} onChange={(event) => { setUserExtraPrivileges((previous) => ({ ...previous, [extra.suffix]: event.target.value as "none" | "read" | "write" })); setUserError(""); setUserStatus(""); }}>
+                <option value="none">{t("Tidak diberi akses")}</option>
+                <option value="read">{t("Hanya baca")}</option>
+                <option value="write">{t("Baca dan tulis")}</option>
+              </select>
+            </label>)}
+          </div>}
+          {extras && extras.length === 0 && <p>{t("Tambahkan database tambahan di bawah lebih dulu untuk memberi akses.")}</p>}
           <div className="row">
             {editingUser && <button type="button" onClick={resetUserForm}>{t("Batal")}</button>}
             <button className="primary" disabled={!userSuffix.trim() || (!editingUser && !userPassword)}>{editingUser ? t("Simpan perubahan") : t("Tambah pengguna")}</button>
@@ -272,7 +306,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
       </fieldset>
       <fieldset disabled={extraBusy}>
         <h2>{t("Database tambahan")}</h2>
-        <p>{t("Buat hingga 5 database MariaDB tambahan untuk situs ini. Database dapat diakses oleh akun Linux situs melalui soket MariaDB lokal; pengguna database tambahan belum otomatis mendapat akses ke database ini.")}</p>
+        <p>{t("Buat hingga 5 database MariaDB tambahan untuk situs ini. Database dapat diakses oleh akun Linux situs melalui soket MariaDB lokal; pengguna database tambahan dapat diberi hak akses terpisah ke tiap database tambahan saat membuat atau mengedit pengguna.")}</p>
         {extraError && <p className="database-error" role="alert">{t(extraError)}</p>}
         {extraStatus && <p role="status">{extraStatus}</p>}
         {extras === null && !extraError && <p className="database-empty">{t("Memuat database tambahan…")}</p>}
@@ -342,7 +376,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
           <strong>{site.blocked || site.paused ? t("Ditangguhkan") : site.deletePhase ? t("Dalam penghapusan") : site.state === "ready" ? t("Siap") : site.state === "failed" ? t("Gagal") : site.state ? t("Diproses") : t("Belum diterapkan")}</strong>
           {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" disabled={checking !== null} aria-label={t("Periksa database ") + (site.domain || `#${site.id}`)} onClick={() => void inspect(site)}>{checking === site.id ? t("Memeriksa…") : t("Periksa database")}</button>}
           {(admin || site.ownerId === actorId) && inspections[site.id]?.present && inspections[site.id]?.items && <button type="button" onClick={() => { setObjectQuery(""); setDetailSite(site.id); }} aria-label={t("Lihat tabel ") + (site.domain || `#${site.id}`)}>{t("Lihat tabel")}</button>}
-          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" aria-label={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); setExtras(null); setExtraSuffix(""); setExtraError(""); setExtraStatus(""); void loadUsers(site.id); void loadExtras(site.id); }}>{t("Pengguna database")}</button>}
+          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" aria-label={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserExtraPrivileges({}); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); setExtras(null); setExtraSuffix(""); setExtraError(""); setExtraStatus(""); void loadUsers(site.id); void loadExtras(site.id); }}>{t("Pengguna database")}</button>}
           {admin && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" disabled={checking !== null} onClick={() => backup(site)}>{t("Backup situs")}</button>}
         </div>
       </article>)}

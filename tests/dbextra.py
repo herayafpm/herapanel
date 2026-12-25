@@ -44,8 +44,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dbextra.load(name) == [] and dbextra.names(name) == []
     assert dbextra.list_databases(site) == []
     calls = []
+    import dbusers
     original_sql = dbextra.sql
+    original_dbusers_query = dbusers.query
     dbextra.sql = lambda statement, sock: calls.append((statement, sock)) or []
+    dbusers.query = lambda statement, sock: []
     try:
         created = dbextra.create(site, {'suffix': 'shop'})
         assert created == [{'suffix': 'shop', 'name': 'hp_panel_7_shop'}], created
@@ -80,6 +83,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rejected(dbextra.grant, 'hp_panel_7', 'hp_panel_8_two', '/tmp/test.sock')
     finally:
         dbextra.sql = original_sql
+        dbusers.query = original_dbusers_query
     dbextra.write_state(name, ['app'])
     path = dbextra.path_for(name)
     path.chmod(0o644)

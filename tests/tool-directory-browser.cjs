@@ -145,9 +145,10 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
           if (body.kind === "db_user_save") {
             const suffix = request.payload.suffix;
+            const extras = Array.isArray(request.payload.extras) ? request.payload.extras : [];
             const existing = databaseUsers.find((user) => user.suffix === suffix);
-            if (existing) existing.privilege = request.payload.privilege;
-            else databaseUsers.push({ name: `hp_panel_${body.site}_${suffix}`, suffix, privilege: request.payload.privilege });
+            if (existing) { existing.privilege = request.payload.privilege; existing.extras = extras; }
+            else databaseUsers.push({ name: `hp_panel_${body.site}_${suffix}`, suffix, privilege: request.payload.privilege, extras });
             databaseUsers.sort((left, right) => left.suffix.localeCompare(right.suffix));
           } else if (body.kind === "db_user_delete") {
             databaseUsers = databaseUsers.filter((user) => user.suffix !== request.payload.suffix);
@@ -162,6 +163,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
             extraDatabases.sort((left, right) => left.suffix.localeCompare(right.suffix));
           } else if (body.kind === "db_extra_delete") {
             extraDatabases = extraDatabases.filter((item) => item.suffix !== request.payload.suffix);
+            for (const user of databaseUsers) user.extras = user.extras.filter((grant) => grant.suffix !== request.payload.suffix);
           }
           return route.fulfill({ json: { state: "done", result: { databases: extraDatabases } } });
         }
@@ -346,31 +348,39 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "Kelola pengguna database one.example" }).click();
     await page.getByRole("heading", { name: "Pengguna database", exact: true }).waitFor();
     await page.getByText("Belum ada pengguna database tambahan.").waitFor();
+    await page.getByText("Belum ada database tambahan.").waitFor();
+    await page.getByText("Tambahkan database tambahan di bawah lebih dulu untuk memberi akses.").waitFor();
+    await page.getByLabel("Akhiran database tambahan", { exact: true }).fill("archive");
+    await page.getByRole("button", { name: "Tambah database", exact: true }).click();
+    await page.getByText("Database tambahan dibuat.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_extra_create").at(-1).payload, { suffix: "archive" });
+    await page.getByText("hp_panel_1_archive", { exact: true }).waitFor();
     await page.getByLabel("Akhiran nama pengguna").fill("app");
     await page.getByLabel("Kata sandi", { exact: true }).fill("Sandi-Db-123!");
     await page.getByLabel("Hak akses", { exact: true }).selectOption("write");
+    await page.getByLabel("hp_panel_1_archive", { exact: true }).selectOption("read");
     await page.getByRole("button", { name: "Tambah pengguna", exact: true }).click();
     await page.getByText("Pengguna database ditambahkan.").waitFor();
     await page.getByText("hp_panel_1_app", { exact: true }).waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, { suffix: "app", password: "Sandi-Db-123!", privilege: "write" });
+    await page.getByText("Database tambahan: archive (Hanya baca)").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, {
+      suffix: "app", password: "Sandi-Db-123!", privilege: "write", extras: [{ suffix: "archive", privilege: "read" }],
+    });
     await page.getByRole("button", { name: "Edit hp_panel_1_app" }).click();
     await page.getByLabel("Hak akses", { exact: true }).selectOption("read");
+    await page.getByLabel("hp_panel_1_archive", { exact: true }).selectOption("write");
     await page.getByRole("button", { name: "Simpan perubahan", exact: true }).click();
     await page.getByText("Pengguna database diperbarui.").waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, { suffix: "app", password: "", privilege: "read" });
-    await page.locator(".database-object").filter({ hasText: "hp_panel_1_app" }).getByText("Hanya baca", { exact: true }).waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_save").at(-1).payload, {
+      suffix: "app", password: "", privilege: "read", extras: [{ suffix: "archive", privilege: "write" }],
+    });
+    await page.locator(".database-object").filter({ hasText: "hp_panel_1_app" }).getByText("Database tambahan: archive (Baca dan tulis)").waitFor();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Hapus hp_panel_1_app" }).click();
     await page.getByText("Pengguna database dihapus.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_user_delete").at(-1).payload, { suffix: "app" });
     await page.getByText("Belum ada pengguna database tambahan.").waitFor();
     await page.getByRole("heading", { name: "Database tambahan", exact: true }).waitFor();
-    await page.getByText("Belum ada database tambahan.").waitFor();
-    await page.getByLabel("Akhiran database tambahan", { exact: true }).fill("archive");
-    await page.getByRole("button", { name: "Tambah database", exact: true }).click();
-    await page.getByText("Database tambahan dibuat.").waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "db_extra_create").at(-1).payload, { suffix: "archive" });
-    await page.getByText("hp_panel_1_archive", { exact: true }).waitFor();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Hapus hp_panel_1_archive" }).click();
     await page.getByText("Database tambahan dihapus.").waitFor();

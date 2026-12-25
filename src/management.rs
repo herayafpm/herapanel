@@ -1196,10 +1196,16 @@ pub async fn operations(
         }
         if matches!(input.kind.as_str(), "app_info" | "app_repair") && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
         if input.kind == "db_user_save" {
-            let valid = input.payload.as_object().is_some_and(|p| p.len() == 3
+            let valid = input.payload.as_object().is_some_and(|p| (3..=4).contains(&p.len())
+                && p.keys().all(|key| matches!(key.as_str(), "suffix" | "password" | "privilege" | "extras"))
                 && p.get("suffix").and_then(Value::as_str).is_some_and(|suffix| (1..=16).contains(&suffix.len()))
                 && p.get("password").and_then(Value::as_str).is_some_and(|password| password.len() <= 128)
-                && matches!(p.get("privilege").and_then(Value::as_str), Some("read" | "write")));
+                && matches!(p.get("privilege").and_then(Value::as_str), Some("read" | "write"))
+                && p.get("extras").is_none_or(|extras| extras.as_array().is_some_and(|items| items.len() <= 5
+                    && items.iter().all(|item| item.as_object().is_some_and(|extra| extra.len() == 2
+                        && extra.keys().all(|key| matches!(key.as_str(), "suffix" | "privilege"))
+                        && extra.get("suffix").and_then(Value::as_str).is_some_and(|suffix| (1..=12).contains(&suffix.len()))
+                        && matches!(extra.get("privilege").and_then(Value::as_str), Some("read" | "write")))))));
             if !valid { return Err(INVALID); }
         }
         if input.kind == "db_user_delete" {
