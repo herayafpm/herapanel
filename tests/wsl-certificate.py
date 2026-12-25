@@ -48,13 +48,26 @@ def op(cookie, site, kind, payload):
     raise AssertionError('operation timeout')
 
 
-def generate(directory, prefix, domain):
+def generate(directory, prefix, domain, aliases=()):
     key = directory / (prefix + '.key')
     cert = directory / (prefix + '.crt')
+    san = ','.join('DNS:' + item for item in (domain, *aliases))
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(key),
                     '-out', str(cert), '-days', '2', '-subj', '/CN=' + domain,
-                    '-addext', 'subjectAltName=DNS:' + domain], check=True, capture_output=True)
+                    '-addext', 'subjectAltName=' + san], check=True, capture_output=True)
     return cert.read_text(), key.read_text()
+
+
+def peer_matches(host):
+    context = ssl._create_unverified_context()
+    with socket.create_connection(('127.0.0.1', 18443), timeout=10) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as client:
+            pem = ssl.DER_cert_to_PEM_cert(client.getpeercert(binary_form=True))
+            checked = subprocess.run(['openssl', 'x509', '-noout', '-checkhost', host], input=pem, text=True,
+                                     capture_output=True, check=True)
+            matched = 'does match certificate' in (checked.stdout + checked.stderr)
+            client.sendall(f'GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode())
+            return matched, client.recv(4096)
 
 
 def https_peer():
@@ -103,8 +116,24 @@ def main():
         assert fullchain.read_text() == certificate
         peer, _ = https_peer()
         assert matches_domain(peer), peer
-        print('PASS manual certificate upload: owner scoping, key/domain checks, atomic install and HTTPS reload', flush=True)
+        # Adding an alias requires a certificate covering that alias too.
+        alias = 'www.selaras.example'
+        assert op(owner, 3, 'aliases', {'aliases': [alias]})['aliases'] == [alias]
+        missing_alias = op(owner, 3, 'cert_upload', {'certificate': certificate, 'private_key': key})
+        assert 'error' in missing_alias and 'domain' in missing_alias['error'], missing_alias
+        assert fullchain.read_text() == certificate
+        alias_cert, alias_key = generate(temp, 'alias', DOMAIN, [alias])
+        assert op(owner, 3, 'cert_upload', {'certificate': alias_cert, 'private_key': alias_key})['message'] == 'Sertifikat manual terpasang.'
+        assert fullchain.read_text() == alias_cert
+        for host in (DOMAIN, alias):
+            matched, response = peer_matches(host)
+            assert matched and b' 200 ' in response, (host, matched, response[:120])
+        print('PASS manual certificate upload: owner scoping, key/domain/alias/SAN checks, atomic install and HTTPS reload', flush=True)
     finally:
+        try:
+            op(admin, 3, 'aliases', {'aliases': []})
+        except Exception as error:
+            print('certificate alias cleanup error', error)
         if all(value is not None for value in backup.values()):
             folder = temp / 'restore'
             folder.mkdir(exist_ok=True)

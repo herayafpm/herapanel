@@ -20,7 +20,13 @@ def openssl(*args, input=None):
         raise ValueError('OpenSSL tidak tersedia untuk memeriksa sertifikat.') from None
 
 
-def validate(data, domain, directory):
+def validate(data, domain, directory, aliases=None):
+    require(isinstance(domain, str) and domain, 'Domain situs tidak valid.')
+    hosts = [domain]
+    if aliases is not None:
+        require(isinstance(aliases, list) and len(aliases) <= 10
+                and all(isinstance(item, str) and item for item in aliases), 'Alias domain tidak valid.')
+        hosts.extend(aliases)
     require(isinstance(data, dict) and set(data) == {'certificate', 'private_key'},
             'Permintaan sertifikat tidak valid.')
     certificate, private_key = data['certificate'], data['private_key']
@@ -42,10 +48,12 @@ def validate(data, domain, directory):
         private = openssl('pkey', '-in', str(key), '-pubout')
         require(private.returncode == 0 and private.stdout, 'Kunci privat tidak valid.')
         require(leaf.stdout.strip() == private.stdout.strip(), 'Kunci privat tidak cocok dengan sertifikat.')
-        host = openssl('x509', '-in', str(cert), '-noout', '-checkhost', domain)
-        output = (host.stdout + host.stderr).decode('utf-8', 'replace')
-        require(host.returncode == 0 and 'does match certificate' in output
-                and 'does NOT match certificate' not in output, 'Sertifikat tidak cocok dengan domain situs.')
+        for hostname in hosts:
+            host = openssl('x509', '-in', str(cert), '-noout', '-checkhost', hostname)
+            output = (host.stdout + host.stderr).decode('utf-8', 'replace')
+            require(host.returncode == 0 and 'does match certificate' in output
+                    and 'does NOT match certificate' not in output,
+                    'Sertifikat tidak cocok dengan domain situs atau alias.')
         expiry = openssl('x509', '-in', str(cert), '-noout', '-checkend', '0')
         require(expiry.returncode == 0, 'Sertifikat sudah kedaluwarsa.')
         return certificate.encode('utf-8'), private_key.encode('utf-8')

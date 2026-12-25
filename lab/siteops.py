@@ -453,7 +453,11 @@ def perform(db,job,query,descriptor,reload,restore_full):
 
 
 def save_certificate(site, data, reload):
-    certificate, private_key = certupload.validate(data, site['domain'], ROOT)
+    try:
+        site_aliases = aliases.load(site['linux_user'], site['domain'])
+    except (OSError, ValueError):
+        site_aliases = []
+    certificate, private_key = certupload.validate(data, site['domain'], ROOT, site_aliases)
     target = public_site.certificate(site)
     backup = {}
     for name in ('fullchain.pem', 'privkey.pem'):
