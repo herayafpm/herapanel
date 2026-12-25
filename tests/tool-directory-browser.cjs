@@ -46,6 +46,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   const mailData = { backups: [], domains: ["aksara.mail.test"], antispam: { enabled: false, required_score: 5, whitelist: [], blacklist: [], rewrite_subject: false }, mailboxes: [{ address: "alice@aksara.mail.test", quota: 100, usedKiB: 10 }], aliases: [], schedules: [], offsite: [], assignments: [], customers: [] };
   let databaseUsers = [];
   let extraDatabases = [];
+  let backupSchedule = { hours: 0, next: 0, keep: 0 };
   let appInfoData = { app: "WordPress", managed: true, installed: true, version: "7.1", release_version: "7.2", update_available: true, missing: ["wp-settings.php"] };
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
@@ -124,6 +125,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "protect") protect = { paths: body.payload.paths, users: body.payload.users.map((user) => user.name) };
           if (body.kind === "ip_block") blockedIps = body.payload.ips;
           if (body.kind === "php_config") phpInfo = body.payload;
+          if (body.kind === "schedule") backupSchedule = { ...backupSchedule, ...body.payload };
           return route.fulfill({ json: { job: 1 } });
         }
         if (body.kind === "logs") {
@@ -178,6 +180,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           domainAliases = request.payload.aliases;
           return route.fulfill({ json: { state: "done", result: { aliases: domainAliases } } });
         }
+        if (body.kind === "schedule") return route.fulfill({ json: { state: "done", result: { message: "Jadwal backup tersimpan." } } });
+        if (body.kind === "prune_snapshots") return route.fulfill({ json: { state: "done", result: { removed: 2, message: "Snapshot lama dihapus." } } });
         if (body.kind === "app_info") {
           return route.fulfill({ json: { state: "done", result: appInfoData } });
         }
@@ -240,7 +244,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
-          public: { dns: false, tls: "none" }, schedule: { hours: 0, next: 0 }, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
+          public: { dns: false, tls: "none" }, schedule: backupSchedule, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
           ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo, aliases: domainAliases } : {}),
           ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
@@ -656,6 +660,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.evaluate(() => sessionStorage.getItem("hera.file-draft.1")), null);
     await page.getByText("Menampilkan 1–20 dari 21").waitFor();
     await page.waitForFunction(() => !document.querySelector('.ops fieldset:disabled'));
+    await page.getByLabel("Retensi backup", { exact: true }).selectOption("3");
+    await page.getByText("Jadwal backup tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "schedule").at(-1).payload, { keep: 3 });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Hapus snapshot lama sekarang", exact: true }).click();
+    await page.getByText("Snapshot lama dihapus.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "prune_snapshots").at(-1).payload, {});
     await capture("backup");
     await page.getByRole("button", { name: "Snapshot lebih lama" }).click();
     await page.getByText(/bbbbbbbbbbbb/).waitFor();

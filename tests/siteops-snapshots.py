@@ -31,4 +31,33 @@ with tempfile.TemporaryDirectory() as temp:
         except ValueError:
             continue
         raise AssertionError(f'accepted invalid offset {invalid!r}')
+
+    # Retention forgets only snapshots older than keep, prunes them and removes copy markers.
+    siteops.ROOT = Path(temp)
+    assert siteops.schedule_info(name) == {'hours': 0, 'next': 0, 'keep': 0}
+    siteops.save_schedule(name, {'hours': 24, 'next': 1, 'keep': 3})
+    assert siteops.schedule_info(name) == {'hours': 24, 'next': 1, 'keep': 3}
+    calls = []
+    def fake_restic(repo_name, *args, **kwargs):
+        calls.append(args)
+        if args[:2] == ('snapshots', '--json'):
+            return json.dumps(rows).encode()
+        return b''
+    siteops.restic = fake_restic
+    for index in (0, 2, 4, 24):
+        (siteops.BACKUPS / name / ('copied-' + rows[index]['id'])).touch()
+    removed = siteops.prune_local(name, 2, protect=rows[-1]['id'])
+    assert removed == [row['id'] for row in rows[:-2]], removed
+    assert calls[-1][:2] == ('forget', '--prune') and list(calls[-1][2:]) == removed
+    assert not (siteops.BACKUPS / name / ('copied-' + rows[0]['id'])).exists()
+    assert (siteops.BACKUPS / name / ('copied-' + rows[-1]['id'])).exists()
+    calls.clear()
+    assert siteops.prune_local(name, 0) == [] and calls == []
+    assert siteops.prune_local(name, 50) == []
+    for invalid in (-1, 101, True, '2'):
+        try:
+            siteops.prune_local(name, invalid)
+        except ValueError:
+            continue
+        raise AssertionError(f'accepted invalid retention {invalid!r}')
 print('siteops snapshots OK')

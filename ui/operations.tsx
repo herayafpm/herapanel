@@ -16,7 +16,7 @@ type Info = {
   release: string;
   rollback: boolean;
   external: boolean;
-  schedule: { hours: number; next: number; status?: string };
+  schedule: { hours: number; next: number; keep: number; status?: string };
   snapshots: { id: string; time: string; copied: boolean }[];
   snapshot_total?: number;
   snapshot_offset?: number;
@@ -1202,6 +1202,35 @@ export function Operations({
                     stamp(info.schedule.next * 1000)}
                 {info.schedule.status && (
                   <small> · {info.schedule.status}</small>
+                )}
+              </p>
+            )}
+            {info && (
+              <p>
+                <label>
+                  {t("Retensi backup")}{" "}
+                  <select
+                    aria-label={t("Retensi backup")}
+                    value={info.schedule.keep}
+                    onChange={(e) => op("schedule", { keep: Number(e.target.value) })}
+                  >
+                    {[0, 1, 3, 5, 10, 20].map((k) => (
+                      <option value={k} key={k}>
+                        {k === 0 ? t("Semua") : `${k} ${t("snapshot")}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>{" "}
+                {info.schedule.keep > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(t("Hapus snapshot lokal lama di luar batas retensi? Tindakan ini tidak dapat dibatalkan.")))
+                        op("prune_snapshots");
+                    }}
+                  >
+                    {t("Hapus snapshot lama sekarang")}
+                  </button>
                 )}
               </p>
             )}

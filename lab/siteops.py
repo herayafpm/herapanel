@@ -69,6 +69,32 @@ def restic(name,*args,init=False,timeout=300):
                env=dict(os.environ,GOMAXPROCS='2',HOME='/root'))
 
 
+def prune_local(name, keep, protect=None):
+    """Forget oldest local snapshots beyond keep (0 = keep all), keeping protect when supplied."""
+    require(isinstance(name, str) and re.fullmatch(r'hp_panel_[1-9][0-9]{0,11}', name) is not None,
+            'Identitas situs tidak valid.')
+    require(type(keep) is int and 0 <= keep <= 100, 'Retensi backup tidak valid.')
+    require(protect is None or (isinstance(protect, str) and re.fullmatch('[a-f0-9]{64}', protect) is not None),
+            'Snapshot tidak valid.')
+    folder = BACKUPS / name
+    if not keep or not (folder / 'repo' / 'config').exists():
+        return []
+    snapshots = json.loads(restic(name, 'snapshots', '--json', '--tag', name))
+    require(isinstance(snapshots, list) and all(isinstance(s, dict) and isinstance(s.get('id'), str)
+                                                and re.fullmatch('[a-f0-9]{64}', s['id']) is not None
+                                                and isinstance(s.get('time'), str) for s in snapshots),
+            'Daftar snapshot tidak valid.')
+    snapshots.sort(key=lambda s: (datetime.fromisoformat(s['time'].replace('Z', '+00:00')).timestamp(), s['id']))
+    stale = snapshots[:-keep] if len(snapshots) > keep else []
+    ids = [s['id'] for s in stale if s['id'] != protect]
+    if not ids:
+        return []
+    restic(name, 'forget', '--prune', *ids, timeout=1800)
+    for snap in ids:
+        (folder / ('copied-' + snap)).unlink(missing_ok=True)
+    return ids
+
+
 def external(name,snap):
     require(re.fullmatch('[a-f0-9]{64}',snap),'Snapshot tidak valid.')
     folder=BACKUPS/name
@@ -146,13 +172,21 @@ def backup(site, *, copy_external=True, timeout=300):
         result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*',
                       '--tag',name,site['volume'],tmp,init=True,timeout=timeout)
         snap=json.loads(result.splitlines()[-1])['snapshot_id']
+    message = None
     if copy_external and (CONFIG/(name+'.repository')).exists():
         try:
             external(name,snap)
         except Exception:
             traceback.print_exc()
-            return dict(snapshot=snap,message='Backup lokal berhasil. Salinan eksternal gagal, coba lagi.')
-    return {'snapshot':snap}
+            message = 'Backup lokal berhasil. Salinan eksternal gagal, coba lagi.'
+    try:
+        keep = schedule_info(name).get('keep', 0)
+        require(type(keep) is int and 0 <= keep <= 100, 'Retensi backup tidak valid.')
+        prune_local(name, keep, protect=snap)
+    except Exception:
+        traceback.print_exc()
+        message = (message + ' ' if message else '') + 'Retensi snapshot gagal, coba lagi.'
+    return {'snapshot':snap, **({'message':message} if message else {})}
 
 
 def volume_image(site):
@@ -351,12 +385,24 @@ def perform(db,job,query,descriptor,reload,restore_full):
     if kind in ('list','read','write','mkdir','file_search','disk_usage','file_copy','file_move','file_chmod','file_zip','file_unzip','file_trash','trash_list','trash_restore','trash_delete','upload_start','upload_chunk','upload_finish','upload_cancel'):
         return local(name,kind,job['payload'].encode())
     if kind=='schedule':
-        hours=data.get('hours')
-        require(type(hours)==int and hours in (0,1,6,12,24,168),'Interval tidak valid.')
+        require(isinstance(data,dict) and set(data) and set(data) <= {'hours','keep'}, 'Jadwal backup tidak valid.')
         settings=schedule_info(name)
-        settings.update(hours=hours,next=int(time.time())+hours*3600 if hours else 0)
+        if 'hours' in data:
+            hours=data['hours']
+            require(type(hours)==int and hours in (0,1,6,12,24,168),'Interval tidak valid.')
+            settings.update(hours=hours,next=int(time.time())+hours*3600 if hours else 0)
+        if 'keep' in data:
+            keep=data['keep']
+            require(type(keep)==int and (keep==0 or 1<=keep<=100),'Retensi backup tidak valid.')
+            settings['keep']=keep
         save_schedule(name,settings)
         return {'message':'Jadwal backup tersimpan.'}
+    if kind=='prune_snapshots':
+        require(data == {}, 'Permintaan retensi backup tidak valid.')
+        keep=schedule_info(name).get('keep',0)
+        require(type(keep)==int and keep>0, 'Retensi backup belum diatur.')
+        removed=prune_local(name, keep)
+        return {'removed':len(removed), 'message':'Snapshot lama dihapus.' if removed else 'Tidak ada snapshot lama yang perlu dihapus.'}
     if kind=='backup':
         return backup(site)
     if kind=='copy':
@@ -576,7 +622,12 @@ def save_redirects(site, data, reload):
 
 def schedule_info(name):
     path=ROOT/(name+'.schedule')
-    return json.loads(path.read_text()) if path.exists() else {'hours':0,'next':0}
+    settings={'hours':0,'next':0,'keep':0}
+    if path.exists():
+        loaded=json.loads(path.read_text())
+        require(isinstance(loaded,dict),'Jadwal backup tidak valid.')
+        settings.update(loaded)
+    return settings
 
 
 def save_schedule(name, settings):
