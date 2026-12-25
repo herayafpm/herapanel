@@ -331,7 +331,6 @@ function Dashboard({
     account: me.accounts.filter((a) => a.id !== me.id),
     plan: me.plans,
   };
-  const menu: Page[] = customer ? ["home", ...kinds] : ["home", "panel", ...kinds];
   const homeTitle = customer
     ? t("Alat hosting")
     : admin
@@ -468,6 +467,7 @@ function Dashboard({
   const siteItems: ToolItem[] = [
     { name: t("Situs web"), icon: "globe", run: () => nav("site") },
     { name: t("Tambah situs"), icon: "plus", run: () => add("site") },
+    ...(me.linux ? [{ name: t("Routing & scan"), icon: "search", run: () => openSiteTool(11) }] : []),
     ...(admin && me.linux ? [{ name: t("DNS & HTTPS"), icon: "dns", run: () => openSiteTool(4) }, { name: t("Pengalihan"), icon: "arrow", run: () => openSiteTool(5) },
       { name: t("Cron"), icon: "clock", run: () => openSiteTool(6) }, { name: t("Keamanan situs"), icon: "shield", run: () => openSiteTool(7) }] : []),
   ];
@@ -480,6 +480,9 @@ function Dashboard({
   const serviceItems: ToolItem[] = [
     ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => showDatabaseInventory(true) },
       { name: t("Bandwidth situs"), icon: "monitor", run: () => showBandwidth(true) }] : []),
+    ...(admin && me.linux ? [{ name: t("PHP"), icon: "settings", run: () => openSiteTool(9) },
+      { name: t("SFTP"), icon: "key", run: () => openSiteTool(10) },
+      { name: t("Log"), icon: "monitor", run: () => openSiteTool(8) }] : []),
     { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
     ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
     ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
@@ -671,18 +674,15 @@ function Dashboard({
         <div className="brand-row"><Logo /></div>
         <nav aria-label={t("Menu utama")}>
           <div className="heading">{t("Menu utama")}</div>
-          {menu.map((k) => (
-            <button
-              key={k}
-              className={k === page ? "on" : ""}
-              title={t(labels[k])}
-              onClick={() => nav(k)}
-            >
-              <Icon name={icons[k]} />
-              <span>{t(labels[k])}</span>
+          <button className={page === "home" ? "on" : ""} title={t("Ringkasan")} onClick={() => nav("home")}>
+            <Icon name="home" /><span>{t("Ringkasan")}</span>
+          </button>
+          <div className="heading">{t("Menu tambahan")}</div>
+          {!customer && (
+            <button className={page === "panel" ? "on" : ""} title={t("Panel pelanggan")} onClick={() => nav("panel")}>
+              <Icon name="panel" /><span>{t("Panel pelanggan")}</span>
             </button>
-          ))}
-          <div className="heading">{t("Server dan layanan")}</div>
+          )}
           <button title={t("Monitoring")} onClick={() => {
             document.body.classList.remove("open");
             showMonitoring(true);
@@ -708,7 +708,6 @@ function Dashboard({
               <span>{t("Email internal")}{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} {t("backup S3 gagal")}</strong>}</span>
             </button>
           )}
-          <div className="heading">{t("Preferensi akun")}</div>
           <button title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
             <Icon name="key" /><span>{t("Ubah kata sandi")}</span>
           </button>

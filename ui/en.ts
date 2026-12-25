@@ -1448,6 +1448,8 @@ export const en: Record<string, string> = {
   "Ganti ke mode gelap": "Switch to dark mode",
   "Ganti ke mode terang": "Switch to light mode",
   "Panel pelanggan": "Customer panel",
+  "Menu tambahan": "Additional menu",
+  "PHP": "PHP",
   "Situs pelanggan": "Customer sites",
   "Akun pelanggan": "Customer account",
   "Belum ada akun pelanggan.": "No customer accounts yet.",
