@@ -1,4 +1,5 @@
 import { t, stamp } from "./i18n";
+import { Icon } from "./icons";
 import { GitHook } from "./webhook";
 import { GitHubConnect } from "./github";
 import { Staging } from "./staging";
@@ -62,6 +63,7 @@ function isGzipArchive(name: string) {
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
 const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Routing & scan"];
+const tabIcons = ["file", "code", "backup", "box", "dns", "arrow", "clock", "shield", "monitor", "settings", "key", "search"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -704,7 +706,8 @@ export function Operations({
               action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : reload);
             }}
           >
-            {t(name)}
+            <Icon name={tabIcons[i]} />
+            <span>{t(name)}</span>
           </button>
         ))}
       </nav>

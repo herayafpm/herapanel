@@ -304,6 +304,20 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
     await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    await page.locator("aside").getByRole("button", { name: "Panel pelanggan", exact: true }).click();
+    await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
+    await page.getByLabel("Akun pelanggan").waitFor();
+    assert.deepEqual(await page.locator(".panel-quota b").allTextContents(), ["Basic", "2 / 5", "10 GB"]);
+    assert.equal(await page.locator(".tool-group").count(), 3);
+    assert.equal(await page.locator("#panel-sites article").count(), 1);
+    await page.locator("#panel-sites").getByText("one.example").waitFor();
+    await page.getByRole("button", { name: "Tambah situs", exact: true }).click();
+    await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
+    assert.equal(await page.getByLabel("Pemilik").inputValue(), "2");
+    await page.locator(".editor-page").getByRole("button", { name: "Batal" }).click();
+    await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
+    await page.locator("aside").getByRole("button", { name: "Ringkasan" }).click();
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     if (process.env.HERA_SCREENSHOT) await page.screenshot({ path: process.env.HERA_SCREENSHOT, fullPage: true });
     const capture = async (name, fullPage = false) => {
       if (process.env.HERA_SCREENSHOT_DIR) {
@@ -314,6 +328,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await capture("dashboard", true);
     await page.getByRole("button", { name: "Bandwidth situs", exact: true }).click();
     await page.getByRole("heading", { name: "Bandwidth situs", exact: true }).waitFor();
+    assert.equal(await page.locator("aside").isVisible(), true, "subpages keep the unified shell");
+    await page.locator("header .search").waitFor();
     await page.getByText(/30 permintaan/).waitFor();
     await page.getByText(/3\.00 MiB/).first().waitFor();
     await page.getByRole("img", { name: "Grafik bandwidth bulanan" }).first().waitFor();
@@ -1071,6 +1087,26 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(await page.getByRole("button", { name: "Git", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Module Manager", exact: true }).count(), 0);
     await page.getByText("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.").waitFor();
+    session = null;
+    await page.reload();
+    await page.getByRole("heading", { name: "Masuk ke panel" }).waitFor();
+    await page.getByLabel("Nama pengguna").waitFor();
+    await page.getByLabel("Kata sandi", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Tampilkan kata sandi", exact: true }).click();
+    assert.equal(await page.locator('input[name="password"]').getAttribute("type"), "text");
+    await page.getByRole("button", { name: "Sembunyikan kata sandi", exact: true }).click();
+    assert.equal(await page.locator('input[name="password"]').getAttribute("type"), "password");
+    await page.getByRole("button", { name: "Ganti ke mode gelap", exact: true }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), true);
+    await page.getByRole("button", { name: "Ganti ke mode terang", exact: true }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), false);
+    await page.getByRole("button", { name: "English", exact: true }).click();
+    await page.getByRole("heading", { name: "Sign in to the panel" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "English", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "Bahasa Indonesia", exact: true }).click();
+    await page.getByRole("heading", { name: "Masuk ke panel" }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "login page overflows on mobile");
     assert.deepEqual(errors, []);
     console.log("tool directory browser OK");
   } finally {

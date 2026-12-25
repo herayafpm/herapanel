@@ -19,6 +19,7 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 - Mengelola file situs, pengalihan URL, cron per situs, perlindungan folder, blokir IP, log situs, bandwidth situs, pengguna database, phpMyAdmin lokal, sertifikat manual, akun SFTP, versi/konfigurasi PHP, rilis Git, backup, volume, dan DNS melalui halaman alat terpisah pada instalasi Linux yang sesuai.
 - Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
 - Meninjau monitoring, rencana modul dan gerbang RAM, versi PHP 8.3/8.4 yang dapat dinonaktifkan, serta email internal ketika layanan terkait tersedia; pengguna dapat mengatur filter folder/buang dan balasan otomatis mailbox dari panel.
+- Admin dan reseller membuka **Panel pelanggan** untuk memilih akun pelanggan, menambah situs sebagai admin, dan mengelola alat situs dengan kerangka tampilan yang sama seperti ringkasan admin; halaman login dan seluruh halaman alat memakai ikon dan layout terpadu.
 
 ### Untuk kontributor
 
