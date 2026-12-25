@@ -8,6 +8,12 @@ didukung dan ditolak perencana; itu memerlukan rencana migrasi tersendiri (lihat
 
 - Model situs yang sama (`web.panel_model`) dipakai Nginx dan OpenLiteSpeed: titik masuk aplikasi, sertifikat, penjaga
   restore, login staging. Keduanya tidak bisa berbeda soal itu.
+- Vhost OpenLiteSpeed memakai `context /` dengan `location <direktori entry>/` dan `allowBrowse 1`, context perlindungan
+  folder dengan `location <file entry>` dan realm/auth, serta `scriptHandler { add fcgi:hera-<id> php }` yang mengarah
+  ke soket FastCGI PHP-FPM situs. Bentuk `type fcgi`/`handler` pada context lama tidak dipakai lagi karena OLS tidak
+  memetakan skrip PHP pada context direktori dengan benar untuk permintaan terautentikasi. `extprocessor` memakai
+  `persistConn 0`: koneksi persisten dari beberapa worker OLS dapat menahan seluruh `pm.max_children` PHP-FPM situs
+  sehingga permintaan berikutnya menggantung.
 - PHP berjalan lewat **FastCGI ke PHP-FPM situs yang sudah ada** (soket per situs, layanan systemd atau Podman per
   situs), persis seperti Nginx. Isolasi situs tidak berubah. LSAPI/LSPHP tidak dipakai, sehingga tidak ada
   identitas bersama atau suEXEC yang perlu dibuktikan.
@@ -39,8 +45,11 @@ Pilot terisolasi `tests/wsl-openlitespeed.py` dengan image OpenLiteSpeed asli di
 (32101 dan 32102): proses PHP berjalan dengan identitas terpisah, soket `lsphp`, batas cgroup, penolakan konfigurasi
 salah dan pemulihan setelah restart. `tests/wsl-ols-config.py` menjalankan `openlitespeed -t` dengan biner nyata di
 Docker untuk konfigurasi hasil `lab/ols.py`; `tests/wsl-ols-runtime.py` menjalankan OpenLiteSpeed nyata di container
-terisolasi dan memverifikasi pengalihan persis/prefiks, perlindungan folder HTTP Basic, blokir IP, alias host, log
-akses per situs dan rollback. Kedua uji belum menjalankan unit systemd produksi atau PHP-FPM situs nyata lewat OLS.
+terisolasi dan memverifikasi pengalihan persis/prefiks, perlindungan folder HTTP Basic (401 tanpa kredensial, 503 tanpa
+PHP-FPM saat kredensial benar), blokir IP, alias host, log akses per situs dan rollback. `tests/wsl-ols-php.py`
+menjalankan OpenLiteSpeed Docker dengan soket PHP-FPM situs nyata dari lab dan membuktikan aplikasi JSON situs 200,
+Host alias, Basic Auth 401/200 untuk `/members` beserta subjalurnya, dan penolakan rute lain 403. Ketiga uji belum
+menjalankan unit systemd produksi, aset statis WordPress atau login staging.
 
 **Belum teruji, harus dilihat pertama kali di lab:**
 
@@ -48,9 +57,9 @@ akses per situs dan rollback. Kedua uji belum menjalankan unit systemd produksi 
   pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian memakai image Docker, bukan
   layanan systemd di host.
 - Konfigurasi hasil `lab/ols.py` sudah dimuat biner nyata di container Docker (`mime`, listener, vhost, rewrite,
-  realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; perilaku runtime penuh dengan PHP-FPM situs
-  HeraPanel, `SCRIPT_FILENAME` `/app/index.php`/`/data/www/public/index.php`, `$_SERVER`/header, aset statis WordPress
-  dan login staging tetap belum diuji end-to-end.
+  realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; permintaan PHP nyata lewat `SCRIPT_FILENAME`
+  `/app/index.php`/`/data/www/public/index.php` teruji pada situs uji. Aset statis WordPress, login staging, `$_SERVER`/
+  header aplikasi selain uji JSON, dan isolasi Container systemd lewat OLS tetap belum diuji end-to-end.
 - Unit systemd (kapabilitas yang dibuang, `ProtectSystem=strict`) belum dicoba dengan proses OpenLiteSpeed nyata.
 - Perlindungan folder, blokir IP, pengalihan, dan log akses/error per situs dirender pada vhost OpenLiteSpeed dan
   diuji runtime HTTP di container Docker; rotasi logrotate jangka panjang untuk OLS dan uji layanan produksi belum
