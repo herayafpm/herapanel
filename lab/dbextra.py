@@ -119,6 +119,24 @@ def sql(statement, sock):
         raise ValueError('Database tambahan tidak dapat diperbarui. Periksa layanan MariaDB.') from None
 
 
+def encoding(schema, sock):
+    require(isinstance(schema, str) and re.fullmatch(r'[a-z0-9_]{1,64}', schema) is not None,
+            'Nama database tambahan tidak valid.')
+    rows = sql(f"SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME "
+               f"FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{schema}';", sock)
+    require(len(rows) == 1 and len(rows[0].split('\t')) == 2, 'Database tambahan tidak ditemukan.')
+    charset, collation = rows[0].split('\t')
+    for value in (charset, collation):
+        require(re.fullmatch(r'[A-Za-z0-9_]{1,64}', value) is not None, 'Konfigurasi database tambahan tidak valid.')
+    return charset, collation
+
+
+def drop_schema(schema, sock):
+    require(isinstance(schema, str) and re.fullmatch(r'[a-z0-9_]{1,64}', schema) is not None,
+            'Nama database tambahan tidak valid.')
+    sql(f"DROP DATABASE IF EXISTS `{schema}`;\n", sock)
+
+
 def names(name):
     return [full_name(name, suffix) for suffix in load(name)]
 

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import traceback
 
+import dbextra
 import siteid
 from database import endpoint
 from downloads import volume_lock
@@ -61,7 +62,7 @@ def ident(name):
     return '`' + name.replace('`', '``') + '`'
 
 
-def tables(schema, sock=endpoint):
+def tables(schema, sock=endpoint, marker=True):
     require(re.fullmatch('[a-z0-9_]+', schema), 'Nama database tidak valid.')
     rows = sql(f"""SELECT HEX(TABLE_NAME), TABLE_TYPE, COALESCE(ENGINE, '')
         FROM information_schema.TABLES WHERE TABLE_SCHEMA='{schema}'""", sock)
@@ -78,7 +79,8 @@ def tables(schema, sock=endpoint):
         WHERE (TABLE_SCHEMA='{schema}' OR REFERENCED_TABLE_SCHEMA='{schema}')
           AND REFERENCED_TABLE_SCHEMA<>TABLE_SCHEMA""", sock)
     require(not unsupported, 'Database berisi objek atau relasi lintas skema di luar profil restore.')
-    require('lab_check' in result, 'Tabel penanda database situs tidak ditemukan.')
+    if marker:
+        require('lab_check' in result, 'Tabel penanda database situs tidak ditemukan.')
     return result
 
 
@@ -111,6 +113,123 @@ def stage_sql(work, state, dump):
         settings.unlink(missing_ok=True)
         sql(f'DROP USER IF EXISTS {account}', sock)
     return tables(stage, sock)
+
+
+def extra_name(prefix, token, tag):
+    value = f'hera_{prefix}_{token}_{tag}'
+    require(re.fullmatch(r'[a-z0-9_]{1,64}', value) is not None, 'Nama database sementara tidak valid.')
+    return value
+
+
+def schema_exists(schema, sock):
+    require(re.fullmatch(r'[a-z0-9_]{1,64}', schema) is not None, 'Nama database tidak valid.')
+    return bool(sql(f"SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{schema}'", sock))
+
+
+def extra_tables(schema, sock):
+    return tables(schema, sock, marker=False) if schema_exists(schema, sock) else []
+
+
+def move_tables(pairs, sock):
+    if not pairs:
+        return
+    sql('RENAME TABLE ' + ', '.join(
+        f'`{source}`.{ident(table)} TO `{target}`.{ident(table)}' for source, target, table in pairs), sock)
+
+
+def stage_extra(work, state, item, dump):
+    sock = state['sock']
+    account = 'u' + state['token']
+    password = secrets.token_hex(24)
+    sql(f"""CREATE DATABASE `{item['stage']}` CHARACTER SET {item['charset']} COLLATE {item['collation']};
+        CREATE USER '{account}'@'localhost' IDENTIFIED BY '{password}';
+        GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES
+        ON `{item['stage']}`.* TO '{account}'@'localhost';""", sock)
+    settings = work / 'extra-client.ini'
+    store(settings, f'[client]\nuser={account}\npassword={password}\nsocket={sock}\n')
+    try:
+        with dump.open('rb') as source:
+            subprocess.run(['mariadb', '--defaults-file=' + str(settings), '--binary-mode',
+                            '--local-infile=0', item['stage']], stdin=source, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True, timeout=900)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Dump database tambahan gagal diimpor ke database sementara.') from None
+    finally:
+        settings.unlink(missing_ok=True)
+        sql(f"DROP USER IF EXISTS '{account}'@'localhost';", sock)
+    return extra_tables(item['stage'], sock)
+
+
+def swap_extras(state):
+    sock, name = state['sock'], state['name']
+    incoming = state.get('extras_incoming', [])
+    outgoing = state.get('extras_outgoing', [])
+    outgoing_map = {item['schema']: item for item in outgoing}
+    incoming_map = {item['schema']: item for item in incoming}
+    for item in outgoing:
+        old, live = item['old'], item['schema']
+        sql(f"CREATE DATABASE `{old}` CHARACTER SET {item['charset']} COLLATE {item['collation']};", sock)
+        if schema_exists(live, sock):
+            move_tables([(live, old, table) for table in extra_tables(live, sock)], sock)
+        item['moved_out'] = True
+    for item in incoming:
+        live, stage = item['schema'], item['stage']
+        if schema_exists(live, sock):
+            require(not extra_tables(live, sock), 'Database tambahan masih berisi tabel saat pemulihan.')
+            sql(f"DROP DATABASE `{live}`;", sock)
+        sql(f"CREATE DATABASE `{live}` CHARACTER SET {item['charset']} COLLATE {item['collation']};", sock)
+        move_tables([(stage, live, table) for table in extra_tables(stage, sock)], sock)
+        item['moved_in'] = True
+        dbextra.grant(name, live, sock)
+    for item in outgoing:
+        if item['schema'] in incoming_map:
+            continue
+        live = item['schema']
+        if schema_exists(live, sock):
+            require(not extra_tables(live, sock), 'Database tambahan masih berisi tabel saat pemulihan.')
+            sql(f"DROP DATABASE `{live}`;", sock)
+        try:
+            sql(f"REVOKE ALL PRIVILEGES ON `{live}`.* FROM '{name}'@'localhost';", sock)
+        except ValueError:
+            pass
+    dbextra.write_state(name, [dbextra.suffix_of(name, item['schema']) for item in incoming])
+    state['extras_swapped'] = True
+
+
+def reverse_extras(state):
+    sock, name = state['sock'], state['name']
+    incoming = state.get('extras_incoming', [])
+    outgoing = state.get('extras_outgoing', [])
+    outgoing_map = {item['schema']: item for item in outgoing}
+    for item in incoming:
+        live = item['schema']
+        if item.get('moved_in'):
+            if schema_exists(live, sock):
+                sql(f"DROP DATABASE `{live}`;", sock)
+            item['moved_in'] = False
+        elif live not in outgoing_map and schema_exists(live, sock):
+            sql(f"DROP DATABASE `{live}`;", sock)
+    for item in outgoing:
+        if not item.get('moved_out'):
+            continue
+        live, old = item['schema'], item['old']
+        if schema_exists(live, sock):
+            require(not extra_tables(live, sock), 'Database tambahan tidak dapat dikembalikan.')
+            sql(f"DROP DATABASE `{live}`;", sock)
+        sql(f"CREATE DATABASE `{live}` CHARACTER SET {item['charset']} COLLATE {item['collation']};", sock)
+        if schema_exists(old, sock):
+            move_tables([(old, live, table) for table in extra_tables(old, sock)], sock)
+            sql(f"DROP DATABASE `{old}`;", sock)
+        item['moved_out'] = False
+        dbextra.grant(name, live, sock)
+    for item in incoming:
+        if item['schema'] not in outgoing_map:
+            try:
+                sql(f"REVOKE ALL PRIVILEGES ON `{item['schema']}`.* FROM '{name}'@'localhost';", sock)
+            except ValueError:
+                pass
+    dbextra.write_state(name, state.get('extras_state_before', []))
+    state['extras_swapped'] = False
 
 
 def swap(state, *, reverse=False):
@@ -179,7 +298,13 @@ def unlock_account(name, sock=endpoint):
 
 def cleanup(work, state):
     stage, old = state['stage'], state['old']
-    sql(f"DROP USER IF EXISTS '{stage}'@'localhost'; DROP DATABASE IF EXISTS `{stage}`; DROP DATABASE IF EXISTS `{old}`;", sock_of(state))
+    sock = sock_of(state)
+    sql(f"DROP USER IF EXISTS '{stage}'@'localhost'; DROP DATABASE IF EXISTS `{stage}`; DROP DATABASE IF EXISTS `{old}`;", sock)
+    for item in [*state.get('extras_incoming', []), *state.get('extras_outgoing', [])]:
+        for key in ('stage', 'old'):
+            schema = item.get(key)
+            if isinstance(schema, str) and re.fullmatch(r'[a-z0-9_]{1,64}', schema):
+                sql(f"DROP DATABASE IF EXISTS `{schema}`;", sock)
     mount = mounted_stage(work)
     if mount.is_mount():
         cmd('umount', mount)
@@ -202,6 +327,9 @@ def rollback(work, state, site, row, routes, stop, setup, probe):
         marker = state['marker']
         if sql(f"SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='{name}' AND TABLE_NAME='{marker}'", sock):
             swap(state, reverse=True)
+        extras = [*state.get('extras_incoming', []), *state.get('extras_outgoing', [])]
+        if extras and (state.get('extras_swapped') or any(item.get('moved_in') or item.get('moved_out') for item in extras)):
+            reverse_extras(state)
         unit = mount_unit(site)
         cmd('systemctl', 'stop', unit)
         image = ROOT / (name + '.ext4')
@@ -259,12 +387,37 @@ def restore(site, current, job, data, auth, routes, stop, setup, probe):
                     (metadata/'site.json', metadata/'database.sql')), 'Metadata atau dump snapshot tidak lengkap.')
         saved = json.loads((metadata/'site.json').read_text())
         version = saved.pop('release', '')
+        extras_saved = saved.pop('extras', [])
         require(siteid.same(saved, site) and isinstance(version, str) and
                 (not version or re.fullmatch('[a-f0-9]{40}-[a-f0-9]{10}', version)),
                 'Identitas situs atau versi snapshot tidak cocok.')
+        require(isinstance(extras_saved, list) and len(extras_saved) <= dbextra.MAX_DATABASES,
+                'Metadata database tambahan tidak valid.')
+        incoming = []
+        for index, item in enumerate(extras_saved):
+            require(isinstance(item, dict) and set(item) == {'schema', 'charset', 'collation'},
+                    'Metadata database tambahan tidak valid.')
+            schema = item['schema']
+            dbextra.suffix_of(name, schema)
+            require(all(isinstance(other['schema'], str) and other['schema'] != schema for other in incoming),
+                    'Metadata database tambahan duplikat.')
+            charset, collation = item['charset'], item['collation']
+            require(all(isinstance(value, str) and re.fullmatch('[A-Za-z0-9_]{1,64}', value)
+                        for value in (charset, collation)), 'Metadata database tambahan tidak valid.')
+            filename = 'extra-' + schema + '.sql'
+            extra_dump = metadata / filename
+            require(extra_dump.is_file() and not extra_dump.is_symlink(), 'Dump database tambahan tidak lengkap.')
+            incoming.append(dict(schema=schema, charset=charset, collation=collation,
+                                 stage=extra_name('xs', token, str(index)), old=extra_name('xo', token, str(index)),
+                                 dump=filename, moved_in=False))
         state['release'] = version
+        state['extras_incoming'] = incoming
+        state['extras_outgoing'] = []
+        record(work, state, 'staging')
         stage_volume(work, site, state, target / volume.lstrip('/'), image.stat().st_size)
         state['incoming'] = stage_sql(work, state, metadata/'database.sql')
+        for item in incoming:
+            stage_extra(work, state, item, metadata / item['dump'])
         shutil.rmtree(target)
         sql(f"CREATE TABLE `{state['stage']}`.`{state['marker']}` (id INT) ENGINE=InnoDB", state['sock'])
         try:
@@ -296,6 +449,15 @@ def activate(work, state, site, current, auth, routes, stop, setup, probe, image
         stop(site)
         lock_account(name, state['sock'])
         state['outgoing'] = tables(name, state['sock'])
+        state['extras_state_before'] = dbextra.load(name)
+        incoming_map = {item['schema']: item for item in state.get('extras_incoming', [])}
+        extras_outgoing = []
+        for index, schema in enumerate(dbextra.names(name)):
+            charset, collation = dbextra.encoding(schema, state['sock'])
+            old = incoming_map[schema]['old'] if schema in incoming_map else extra_name('xo', state['token'], f'o{index}')
+            extras_outgoing.append(dict(schema=schema, charset=charset, collation=collation,
+                                        old=old, moved_out=False))
+        state['extras_outgoing'] = extras_outgoing
         state['before'] = backup(site, copy_external=False, timeout=1800)['snapshot']
         os.link(image, work / 'original.ext4')
         row = auth()
@@ -306,6 +468,9 @@ def activate(work, state, site, current, auth, routes, stop, setup, probe, image
         sync_dir(ROOT)
         cmd('systemctl', 'start', unit)
         swap(state)
+        if state.get('extras_incoming') or state.get('extras_outgoing'):
+            swap_extras(state)
+            record(work, state, 'cutover')
         pointer(name, '.release', state['release'] or None)
         pointer(name, '.previous', None)
         unlock_account(name, state['sock'])

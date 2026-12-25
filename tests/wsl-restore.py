@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
+import dbextra
 import downloads
 import sitefiles
 import siteops
@@ -17,7 +18,7 @@ import siterestore as restore
 
 
 def exercise(root):
-    name = 'hera_fixture'
+    name = 'hp_panel_1'
     site = dict(linux_user=name, site='fixture.example', domain='fixture.example', database=name,
                 app='PHP', backend='systemd', socket=str(root/'php.sock'), volume=str(root/'volume'),
                 dbsock=str(root/'test.sock'))
@@ -36,7 +37,7 @@ def exercise(root):
                     break
                 time.sleep(.1)
             restore.endpoint = siteops.endpoint = str(endpoint)
-            restore.ROOT = downloads.ROOT = siteops.ROOT = root
+            restore.ROOT = downloads.ROOT = siteops.ROOT = dbextra.ROOT = root
             siteops.BACKUPS = root / 'backups'
             restore.pwd = SimpleNamespace(getpwnam=lambda _: SimpleNamespace(pw_uid=65534, pw_gid=65534))
             command = restore.cmd
@@ -65,7 +66,12 @@ def exercise(root):
                 CREATE TABLE neighbor.data (id INT PRIMARY KEY) ENGINE=InnoDB;
                 INSERT INTO neighbor.data VALUES (88);
                 INSERT INTO {name}.lab_check VALUES (1);
-                INSERT INTO {name}.child VALUES (1);""")
+                INSERT INTO {name}.child VALUES (1);
+                CREATE DATABASE `{name}_extra` CHARACTER SET utf8mb4;
+                CREATE TABLE `{name}_extra`.items (id INT PRIMARY KEY, marker VARCHAR(32)) ENGINE=InnoDB;
+                INSERT INTO `{name}_extra`.items VALUES (1, 'backup-extra');
+                GRANT ALL PRIVILEGES ON `{name}_extra`.* TO '{name}'@'localhost';""")
+            dbextra.write_state(name, ['extra'])
             binary = secrets.token_bytes(3 * 1024**2 + 17)
             (volume/'large.bin').write_bytes(binary)
             (volume/'hidden-link').symlink_to('large.bin')
@@ -91,7 +97,14 @@ def exercise(root):
                 (volume/'new.txt').touch()
                 sql(f"""DELETE FROM {name}.child; DELETE FROM {name}.lab_check;
                     INSERT INTO {name}.lab_check VALUES (2);
-                    CREATE TABLE {name}.current_only (id INT) ENGINE=InnoDB;""")
+                    CREATE TABLE {name}.current_only (id INT) ENGINE=InnoDB;
+                    UPDATE `{name}_extra`.items SET marker='current-extra';
+                    CREATE DATABASE `{name}_later` CHARACTER SET utf8mb4;
+                    CREATE TABLE `{name}_later`.more (id INT PRIMARY KEY) ENGINE=InnoDB;
+                    INSERT INTO `{name}_later`.more VALUES (7);
+                    GRANT ALL PRIVILEGES ON `{name}_later`.* TO '{name}'@'localhost';""")
+                dbextra.write_state(name, ['extra', 'later'])
+
             def check(expected):
                 assert siteops.active(name) == (backed_up if expected == 1 else latest)
                 assert (root/(name+'.previous')).exists() == (expected == 2)
@@ -101,6 +114,12 @@ def exercise(root):
                 assert sql('SELECT id FROM neighbor.data') == ['88']
                 assert set(restore.tables(name, str(endpoint))) == {'lab_check', 'child'} | (
                     {'current_only'} if expected == 2 else set())
+                assert sql(f'SELECT marker FROM `{name}_extra`.items') == ['backup-extra' if expected == 1 else 'current-extra']
+                later = sql(f"SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{name}_later'")
+                assert bool(later) == (expected == 2)
+                if expected == 2:
+                    assert sql(f'SELECT id FROM `{name}_later`.more') == ['7']
+                assert dbextra.load(name) == (['extra'] if expected == 1 else ['extra', 'later'])
             update()
             def fail(*_):
                 if (volume/'new.txt').exists():
@@ -131,7 +150,9 @@ def exercise(root):
             assert run(noop)['before']
             check(1)
             assert sql(f'SELECT id FROM {name}.child') == ['1']
-            print('PASS restore, rollback after failed probe, and recovery after interrupted cutover')
+            leftovers = sql(f"SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'hera\\_x%' OR SCHEMA_NAME LIKE 'hera\\_stage%' OR SCHEMA_NAME LIKE 'hera\\_old%'")
+            assert not leftovers, leftovers
+            print('PASS restore, extras, rollback after failed probe, and recovery after interrupted cutover')
 
             script = ("import sys; sys.path.insert(0, sys.argv[1]); import sitefiles;"
                       "sitefiles.download(sys.argv[2])")

@@ -127,13 +127,22 @@ def inspect_database(site):
 
 def backup(site, *, copy_external=True, timeout=300):
     name=site['linux_user']
+    sock=site.get('dbsock',endpoint)
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         dump=Path(tmp)/'database.sql'
         with dump.open('wb') as out:
-            subprocess.run(['mariadb-dump','--no-defaults','--socket='+site.get('dbsock',endpoint),
+            subprocess.run(['mariadb-dump','--no-defaults','--socket='+sock,
                             '--single-transaction','--quick','--skip-lock-tables',name],
                            stdout=out,check=True,timeout=timeout)
-        (Path(tmp)/'site.json').write_text(json.dumps(dict(siteid.identity(site),release=active(name))))
+        extras=[]
+        for schema in dbextra.names(name):
+            charset,collation=dbextra.encoding(schema,sock)
+            extras.append(dict(schema=schema,charset=charset,collation=collation))
+            with (Path(tmp)/('extra-'+schema+'.sql')).open('wb') as out:
+                subprocess.run(['mariadb-dump','--no-defaults','--socket='+sock,
+                                '--single-transaction','--quick','--skip-lock-tables',schema],
+                               stdout=out,check=True,timeout=timeout)
+        (Path(tmp)/'site.json').write_text(json.dumps(dict(siteid.identity(site),release=active(name),extras=extras)))
         result=restic(name,'backup','--json','--one-file-system','--exclude','.hera-upload-*',
                       '--tag',name,site['volume'],tmp,init=True,timeout=timeout)
         snap=json.loads(result.splitlines()[-1])['snapshot_id']
