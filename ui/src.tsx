@@ -193,7 +193,7 @@ function App() {
             <p>{t("Masukkan kode 6 digit dari aplikasi autentikator atau salah satu kode pemulihan.")}</p>
             <div className="auth-field">
               <label htmlFor="mfa-code">{t("Kode verifikasi")}</label>
-              <span className="input-shell"><Icon name="key" /><input id="mfa-code" required name="code" autoComplete="one-time-code" autoFocus /></span>
+              <span className="input-shell"><Icon name="key" /><input id="mfa-code" required name="code" placeholder={t("Masukkan kode 6 digit")} autoComplete="one-time-code" autoFocus /></span>
             </div>
             {msg && <div role="alert">{t(msg)}</div>}
             <button className="primary" disabled={busy}>
@@ -212,12 +212,12 @@ function App() {
             {notice && <p role="status">{notice}</p>}
             <div className="auth-field">
               <label htmlFor="login-name">{t("Nama pengguna")}</label>
-              <span className="input-shell"><Icon name="user" /><input id="login-name" required name="name" autoComplete="username" /></span>
+              <span className="input-shell"><Icon name="user" /><input id="login-name" required name="name" placeholder={t("Masukkan nama pengguna")} autoComplete="username" /></span>
             </div>
             <div className="auth-field">
               <label htmlFor="login-password">{t("Kata sandi")}</label>
               <span className="input-shell"><Icon name="lock" />
-                <input id="login-password" required type={showPassword ? "text" : "password"} name="password" autoComplete="current-password" />
+                <input id="login-password" required type={showPassword ? "text" : "password"} name="password" placeholder={t("Masukkan kata sandi")} autoComplete="current-password" />
                 <button type="button" className="reveal" aria-label={showPassword ? t("Sembunyikan kata sandi") : t("Tampilkan kata sandi")} onClick={() => setShowPassword(!showPassword)}>
                   <Icon name={showPassword ? "eyeoff" : "eye"} />
                 </button>
@@ -1055,10 +1055,10 @@ function Editor({
         </h2>
         {edit.deploy ? (<>
           <p>{x?.domain} · {x?.mode}</p>
-          <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" defaultValue={x?.cpu ?? 50} required /></label>
-          <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" defaultValue={x?.ram ?? 512} required /></label>
-          <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
-          <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
+          <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" placeholder="50" defaultValue={x?.cpu ?? 50} required /></label>
+          <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" placeholder="512" defaultValue={x?.ram ?? 512} required /></label>
+          <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" placeholder="1" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
+          <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" placeholder="128" defaultValue={x?.tasks ?? 128} required /></label>
           <p>{t("Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain dan mode dikunci setelah penerapan.")}</p>
         </>) : remove && kind === "site" ? (<>
           <p>
@@ -1070,8 +1070,8 @@ function Editor({
                 : t("Situs dihentikan sekarang. Data, database dan volume dihapus permanen setelah 7 hari. Dalam masa itu penghapusan bisa dibatalkan. Backup akhir dibuat lebih dulu.")}{" "}
             {t("Domain email dan zona DNS tidak ikut dihapus. Backup lama tetap tersimpan.")}
           </p>
-          <label>{t("Ketik")} <b>{x?.domain}</b> {t("untuk melanjutkan")}<input name="confirm" autoComplete="off" required /></label>
-          <label>{t("Kata sandi Anda")}<input type="password" name="password" autoComplete="current-password" required /></label>
+          <label>{t("Ketik")} <b>{x?.domain}</b> {t("untuk melanjutkan")}<input name="confirm" placeholder={t("Ketik ulang domain")} autoComplete="off" required /></label>
+          <label>{t("Kata sandi Anda")}<input type="password" name="password" placeholder={t("Masukkan kata sandi saat ini")} autoComplete="current-password" required /></label>
         </>) : remove ? (
           <p>
             {t("Hapus")} <b>{x?.name || x?.domain}</b> {t("dari panel lokal? Tindakan ini tidak dapat dibatalkan.")}
@@ -1131,6 +1131,7 @@ function Editor({
               {t("Nama paket")}
               <input
                 name="name"
+                placeholder={t("Nama paket, misalnya Basic")}
                 required
                 maxLength={48}
                 defaultValue={x?.name}
@@ -1143,6 +1144,7 @@ function Editor({
                 type="number"
                 min="1"
                 max="100000"
+                placeholder="5"
                 defaultValue={x?.slots ?? 5}
                 required
               />
@@ -1154,6 +1156,7 @@ function Editor({
                 type="number"
                 min="1"
                 max="1000000"
+                placeholder="20"
                 defaultValue={x?.disk ?? 20}
                 required
               />
@@ -1166,6 +1169,7 @@ function Editor({
               {t("Nama pengguna")}
               <input
                 name="name"
+                placeholder={t("Nama akun, misalnya toko")}
                 required
                 pattern="[a-z0-9_]{3,24}"
                 defaultValue={x?.name}
@@ -1196,6 +1200,7 @@ function Editor({
               <input
                 name="password"
                 type="password"
+                placeholder={t("Minimal 12 karakter")}
                 autoComplete="new-password"
                 required={!x}
                 minLength={12}

@@ -283,9 +283,9 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         <form onSubmit={(event) => { event.preventDefault(); void submitUser(usersSite); }}>
           <h2>{editingUser ? t("Edit pengguna database") : t("Tambah pengguna database")}</h2>
           <p>{t("Nama lengkap:")} <code>{prefix}{userSuffix || "…"}</code></p>
-          <label>{t("Akhiran nama pengguna")}<input value={userSuffix} readOnly={!!editingUser} required pattern="[a-z][a-z0-9_]{0,15}" maxLength={16} onChange={(event) => { setUserSuffix(event.target.value); setUserError(""); setUserStatus(""); }} /></label>
+          <label>{t("Akhiran nama pengguna")}<input value={userSuffix} placeholder={t("contoh: toko")} readOnly={!!editingUser} required pattern="[a-z][a-z0-9_]{0,15}" maxLength={16} onChange={(event) => { setUserSuffix(event.target.value); setUserError(""); setUserStatus(""); }} /></label>
           <p>{t("1–16 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
-          <label>{editingUser ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={!editingUser} minLength={12} maxLength={128} value={userPassword} onChange={(event) => setUserPassword(event.target.value)} /></label>
+          <label>{editingUser ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" placeholder={t("Minimal 12 karakter")} autoComplete="new-password" required={!editingUser} minLength={12} maxLength={128} value={userPassword} onChange={(event) => setUserPassword(event.target.value)} /></label>
           <p>{t("Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.")}</p>
           <label>{t("Hak akses")}<select aria-label={t("Hak akses")} value={userPrivilege} onChange={(event) => setUserPrivilege(event.target.value as "read" | "write")}><option value="read">{t("Hanya baca")}</option><option value="write">{t("Baca dan tulis")}</option></select></label>
           {extras && extras.length > 0 && <div>
@@ -319,7 +319,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         <form onSubmit={(event) => { event.preventDefault(); void submitExtra(usersSite); }}>
           <h2>{t("Tambah database tambahan")}</h2>
           <p>{t("Nama lengkap:")} <code>{`hp_panel_${usersSite}_`}{extraSuffix || "…"}</code></p>
-          <label>{t("Akhiran database tambahan")}<input value={extraSuffix} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setExtraSuffix(event.target.value); setExtraError(""); setExtraStatus(""); }} /></label>
+          <label>{t("Akhiran database tambahan")}<input value={extraSuffix} placeholder={t("contoh: arsip")} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setExtraSuffix(event.target.value); setExtraError(""); setExtraStatus(""); }} /></label>
           <p>{t("1–12 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
           <button className="primary" disabled={extraBusy || !extraSuffix.trim()}>{t("Tambah database")}</button>
         </form>

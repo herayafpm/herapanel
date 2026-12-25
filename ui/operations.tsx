@@ -803,7 +803,7 @@ export function Operations({
                 <h3>{t("Folder baru")}</h3>
                 <p>{t("Folder akan dibuat di lokasi saat ini:")} /{path}</p>
                 <label>{t("Nama folder")}
-                  <input autoFocus value={folderName} onChange={(event) => setFolderName(event.target.value)} maxLength={180} required />
+                  <input autoFocus value={folderName} placeholder={t("Nama folder, misalnya assets")} onChange={(event) => setFolderName(event.target.value)} maxLength={180} required />
                 </label>
                 <div className="row"><button type="button" onClick={() => { setCreatingFolder(false); setFolderName(""); }}>{t("Batal")}</button>
                   <button type="submit" className="primary" disabled={!folderName.trim() || /[\\/]/.test(folderName) || folderName === "." || folderName === ".."}>{t("Buat folder")}</button></div>
@@ -843,7 +843,7 @@ export function Operations({
                   <h3>{t("Cari di subfolder")}</h3>
                   <p>{t("Cari nama berkas dan folder mulai dari:")} /{path}</p>
                   <p>{t("Pencarian melewati nama terlindungi, tautan dan perangkat lain. Hasil dibatasi hingga 200 item, 10.000 entri, 16 tingkat atau 5 detik.")}</p>
-                  <label>{t("Nama yang dicari")}<input autoFocus value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setSearchResult(null); }} maxLength={180} required /></label>
+                  <label>{t("Nama yang dicari")}<input autoFocus value={searchQuery} placeholder={t("Cari nama berkas atau folder")} onChange={(event) => { setSearchQuery(event.target.value); setSearchResult(null); }} maxLength={180} required /></label>
                   <label className="search-hidden"><span><input type="checkbox" checked={searchHidden} onChange={(event) => { setSearchHidden(event.target.checked); setSearchResult(null); }} /> {t("Sertakan nama tersembunyi")}</span></label>
                   <div className="row"><button type="button" onClick={() => { setSearchingFiles(false); setSearchResult(null); fail(""); }}>{t("Kembali ke berkas")}</button>
                     <button type="submit" className="primary" disabled={!searchQuery.trim() || /[\\/]/.test(searchQuery)}>{t("Cari")}</button></div>
@@ -1118,6 +1118,7 @@ export function Operations({
               <>
                 <input
                   value={branch}
+                  placeholder={t("Nama cabang, misalnya main")}
                   onChange={(e) => {
                     setBranch(e.target.value);
                     review("");
@@ -1297,6 +1298,7 @@ export function Operations({
                   <input
                     name="password"
                     type="password"
+                    placeholder={t("Masukkan kata sandi admin")}
                     autoComplete="current-password"
                     maxLength={128}
                     autoFocus
@@ -1364,6 +1366,7 @@ export function Operations({
                   min={size + 1}
                   max={10}
                   value={target}
+                  placeholder={String(size + 1)}
                   onChange={(e) => grow(+e.target.value)}
                 />
                 <button
@@ -1436,15 +1439,15 @@ export function Operations({
                 <button type="button" onClick={() => saveAliases(aliases.filter((item) => item !== alias))}>{t("Hapus")}</button>
               </div>
             ))}
-            <label>{t("Subdomain")}<input value={aliasInput} maxLength={253} onChange={(event) => setAliasInput(event.target.value)} /></label>
+            <label>{t("Subdomain")}<input value={aliasInput} placeholder={t("www atau blog")} maxLength={253} onChange={(event) => setAliasInput(event.target.value)} /></label>
             <button type="button" disabled={busy || !aliasInput.trim()} onClick={addAlias}>{t("Tambah subdomain")}</button>
             <h3>{t("Pasang sertifikat manual")}</h3>
             <p>{t("Tempel rantai sertifikat PEM dan kunci privat yang cocok untuk domain situs dan semua alias. Sertifikat harus mencakup setiap domain/alias dan belum kedaluwarsa. Menyimpan mengganti sertifikat aktif situs ini; kunci privat dikirim ke agen melalui antrean lokal, dihapus saat pekerjaan diambil, dan tidak dicatat di audit.")}</p>
             <label>{t("Sertifikat (PEM)")}
-              <textarea rows={4} spellCheck={false} value={certPem} onChange={(event) => setCertPem(event.target.value)} />
+              <textarea rows={4} spellCheck={false} value={certPem} placeholder={t("-----BEGIN CERTIFICATE-----")} onChange={(event) => setCertPem(event.target.value)} />
             </label>
             <label>{t("Kunci privat (PEM)")}
-              <textarea rows={4} spellCheck={false} value={keyPem} onChange={(event) => setKeyPem(event.target.value)} />
+              <textarea rows={4} spellCheck={false} value={keyPem} placeholder={t("-----BEGIN PRIVATE KEY-----")} onChange={(event) => setKeyPem(event.target.value)} />
             </label>
             <button type="button" disabled={!certPem.trim() || !keyPem.trim()} onClick={saveCertificate}>{t("Pasang sertifikat")}</button>
             <p>
@@ -1553,7 +1556,7 @@ export function Operations({
                 <input value={protectUser} maxLength={32} placeholder={t("anggota")} onChange={(event) => setProtectUser(event.target.value)} />
               </label>
               <label>{t("Kata sandi")}
-                <input type="password" autoComplete="new-password" maxLength={128} value={protectPassword} onChange={(event) => setProtectPassword(event.target.value)} />
+                <input type="password" autoComplete="new-password" placeholder={t("Minimal 12 karakter")} maxLength={128} value={protectPassword} onChange={(event) => setProtectPassword(event.target.value)} />
               </label>
               <button type="submit" disabled={!protectUser.trim() || !protectPassword || protectUsers.some((user) => user.name === protectUser.trim())}>{t("Tambah pengguna")}</button>
             </form>
@@ -1613,16 +1616,16 @@ export function Operations({
                 </select>
               </label>
               <label>{t("memory_limit (MiB)")}
-                <input type="number" min={32} max={1024} value={phpMemory} onChange={(event) => setPhpMemory(Number(event.target.value))} />
+                <input type="number" min={32} max={1024} value={phpMemory} placeholder="64" onChange={(event) => setPhpMemory(Number(event.target.value))} />
               </label>
               <label>{t("upload_max_filesize (MiB)")}
-                <input type="number" min={1} max={512} value={phpUpload} onChange={(event) => setPhpUpload(Number(event.target.value))} />
+                <input type="number" min={1} max={512} value={phpUpload} placeholder="8" onChange={(event) => setPhpUpload(Number(event.target.value))} />
               </label>
               <label>{t("post_max_size (MiB)")}
-                <input type="number" min={1} max={512} value={phpPost} onChange={(event) => setPhpPost(Number(event.target.value))} />
+                <input type="number" min={1} max={512} value={phpPost} placeholder="8" onChange={(event) => setPhpPost(Number(event.target.value))} />
               </label>
               <label>{t("max_execution_time (detik)")}
-                <input type="number" min={10} max={300} value={phpMax} onChange={(event) => setPhpMax(Number(event.target.value))} />
+                <input type="number" min={10} max={300} value={phpMax} placeholder="30" onChange={(event) => setPhpMax(Number(event.target.value))} />
               </label>
             </div>
             <p>{t("post_max_size harus sama atau lebih besar dari upload_max_filesize.")}</p>
@@ -1649,7 +1652,7 @@ export function Operations({
             <form onSubmit={(event) => { event.preventDefault(); saveSftp(); }}>
               <h4>{sftpEditing ? t("Edit akun SFTP") : t("Tambah akun SFTP")}</h4>
               <p>{t("Nama pengguna:")} <code>{"hs_" + site.id + "_" + (sftpSuffix || "…")}</code></p>
-              <label>{t("Akhiran akun SFTP")}<input value={sftpSuffix} readOnly={!!sftpEditing} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setSftpSuffix(event.target.value); fail(""); notify(""); }} /></label>
+              <label>{t("Akhiran akun SFTP")}<input value={sftpSuffix} placeholder={t("contoh: app")} readOnly={!!sftpEditing} required pattern="[a-z][a-z0-9_]{0,11}" maxLength={12} onChange={(event) => { setSftpSuffix(event.target.value); fail(""); notify(""); }} /></label>
               <p>{t("1–12 huruf kecil, angka atau garis bawah; diawali huruf.")}</p>
               <label>
                 <input type="checkbox" checked={sftpEditing ? sftpPasswordDisabled : sftpKeyOnly} disabled={!!sftpEditing && !editingSftp?.keys.length} onChange={(event) => {
@@ -1666,12 +1669,12 @@ export function Operations({
                 <input type="checkbox" checked={sftpReadOnly} onChange={(event) => setSftpReadOnly(event.target.checked)} /> {t("Akun hanya baca (tanpa unggah, ubah, hapus, atau ganti nama)")}
               </label>
               {sftpPasswordVisible && <>
-                <label>{sftpEditing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={sftpPasswordRequired} minLength={12} maxLength={128} value={sftpPassword} onChange={(event) => setSftpPassword(event.target.value)} /></label>
+                <label>{sftpEditing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" placeholder={t("Minimal 12 karakter")} required={sftpPasswordRequired} minLength={12} maxLength={128} value={sftpPassword} onChange={(event) => setSftpPassword(event.target.value)} /></label>
                 <p>{t("Minimal 12 karakter. Kosongkan saat mengedit untuk mempertahankan kata sandi.")}</p>
               </>}
               {!sftpEditing && sftpKeyOnly && (
                 <>
-                  <label>{t("Kunci publik SSH")}<textarea rows={3} maxLength={4096} required value={sftpKey} onChange={(event) => setSftpKey(event.target.value)} /></label>
+                  <label>{t("Kunci publik SSH")}<textarea rows={3} maxLength={4096} placeholder={t("ssh-ed25519 AAAA...")} required value={sftpKey} onChange={(event) => setSftpKey(event.target.value)} /></label>
                   <p>{t("Tempel satu kunci publik OpenSSH untuk akun baru tanpa sandi.")}</p>
                 </>
               )}
@@ -1686,7 +1689,7 @@ export function Operations({
                       <button type="button" className="danger" aria-label={t("Hapus kunci SSH") + " " + key.fingerprint} onClick={() => deleteSftpKey(key.fingerprint)}>{t("Hapus")}</button>
                     </div>
                   ))}
-                  <label>{t("Kunci publik SSH")}<textarea rows={3} maxLength={4096} value={sftpKey} onChange={(event) => setSftpKey(event.target.value)} /></label>
+                  <label>{t("Kunci publik SSH")}<textarea rows={3} maxLength={4096} placeholder={t("ssh-ed25519 AAAA...")} value={sftpKey} onChange={(event) => setSftpKey(event.target.value)} /></label>
                   <button type="button" onClick={addSftpKey} disabled={busy || !sftpKey.trim()}>{t("Tambah kunci SSH")}</button>
                 </>
               )}
@@ -1701,7 +1704,7 @@ export function Operations({
           <>
             <h3>{t("Routing PHP")}</h3>
             <p>{t("Fallback dipakai bila berkas atau folder yang diminta tidak ditemukan di folder www. Berkas yang ada tetap dilayani langsung: skrip PHP dijalankan dan berkas statis dikirim apa adanya. Isi 404 untuk menonaktifkan fallback, atau jalur relatif .php seperti public/index.php.")}</p>
-            <label>{t("Fallback routing")}<input value={fallback} maxLength={200} onChange={(event) => setFallback(event.target.value)} /></label>
+            <label>{t("Fallback routing")}<input value={fallback} placeholder={t("index.php atau 404")} maxLength={200} onChange={(event) => setFallback(event.target.value)} /></label>
             <button type="button" className="primary" onClick={saveRouting} disabled={busy}>{t("Simpan fallback")}</button>
             <h3>{t("Scan jenis aplikasi")}</h3>
             <p>{t("Scan hanya membaca nama dan metadata berkas di folder www; tidak menjalankan kode dan tidak mengubah berkas. Hasil deteksi bersifat informasi.")}</p>

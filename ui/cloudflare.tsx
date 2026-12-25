@@ -89,7 +89,17 @@ export function CloudflareDns({
   const input = (key: keyof Form, label: string, props: object = {}) => (
     <label>
       {label}{" "}
-      <input value={String(form[key] ?? "")} onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />
+      <input
+        value={String(form[key] ?? "")}
+        placeholder={
+          key === "name" ? t("contoh.id") :
+          key === "content" ? t("203.0.113.10 atau nilai tujuan") :
+          key === "priority" ? "10" :
+          key === "ttl" ? "3600" : t("Masukkan nilai")
+        }
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+        {...props}
+      />
     </label>
   );
 
@@ -102,12 +112,12 @@ export function CloudflareDns({
         <>
           <p>{t("Hubungkan zona Cloudflare. Token API cukup dengan izin DNS:Edit untuk zona ini. Token disimpan di server (root, 0600) dan tidak ditampilkan lagi.")}</p>
           <p>
-            <label>{t("ID zona")} <input value={setup.zone_id} maxLength={32} onChange={(e) => setSetup({ ...setup, zone_id: e.target.value.trim() })} /></label>{" "}
-            <label>{t("IPv4 publik server")} <input value={setup.ipv4} onChange={(e) => setSetup({ ...setup, ipv4: e.target.value.trim() })} /></label>
+            <label>{t("ID zona")} <input value={setup.zone_id} placeholder={t("ID zona Cloudflare")} maxLength={32} onChange={(e) => setSetup({ ...setup, zone_id: e.target.value.trim() })} /></label>{" "}
+            <label>{t("IPv4 publik server")} <input value={setup.ipv4} placeholder="203.0.113.10" onChange={(e) => setSetup({ ...setup, ipv4: e.target.value.trim() })} /></label>
           </p>
           <p>
-            <label>{t("Email ACME")} <input type="email" value={setup.email} onChange={(e) => setSetup({ ...setup, email: e.target.value.trim() })} /></label>{" "}
-            <label>{t("Token API")} <input type="password" autoComplete="off" value={setup.token} onChange={(e) => setSetup({ ...setup, token: e.target.value.trim() })} /></label>
+            <label>{t("Email ACME")} <input type="email" value={setup.email} placeholder={t("admin@contoh.id")} onChange={(e) => setSetup({ ...setup, email: e.target.value.trim() })} /></label>{" "}
+            <label>{t("Token API")} <input type="password" autoComplete="off" value={setup.token} placeholder={t("Token API Cloudflare")} onChange={(e) => setSetup({ ...setup, token: e.target.value.trim() })} /></label>
           </p>
           <p>
             <label>

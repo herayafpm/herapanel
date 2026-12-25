@@ -77,7 +77,7 @@ export function GitHook({ site, branch }: { site: number; branch: string }) {
       </label>
       <label>
         {t("Cabang")}{" "}
-        <input value={name} onChange={(e) => setName(e.target.value)} />
+        <input value={name} placeholder={"main"} onChange={(e) => setName(e.target.value)} />
       </label>
       <label>
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />

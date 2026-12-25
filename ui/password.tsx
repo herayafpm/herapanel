@@ -38,9 +38,9 @@ export function PasswordSettings({ close, complete, expired }: { close: () => vo
     <form onSubmit={submit}>
       <h1 id="password-title"><span className="title-icon"><Icon name="key" /></span><span>{t("Ubah kata sandi")}</span></h1>
       <p>{t("Masukkan sandi saat ini. Setelah berhasil, semua sesi akun ini berakhir dan Anda perlu masuk kembali.")}</p>
-      <label>{t("Kata sandi saat ini")}<input type="password" name="current_password" autoComplete="current-password" maxLength={128} required /></label>
-      <label>{t("Kata sandi baru")}<input type="password" name="new_password" autoComplete="new-password" maxLength={128} required /></label>
-      <label>{t("Konfirmasi kata sandi baru")}<input type="password" name="confirmation" autoComplete="new-password" maxLength={128} required /></label>
+      <label>{t("Kata sandi saat ini")}<input type="password" name="current_password" placeholder={t("Masukkan kata sandi saat ini")} autoComplete="current-password" maxLength={128} required /></label>
+      <label>{t("Kata sandi baru")}<input type="password" name="new_password" placeholder={t("Minimal 12 karakter")} autoComplete="new-password" maxLength={128} required /></label>
+      <label>{t("Konfirmasi kata sandi baru")}<input type="password" name="confirmation" placeholder={t("Ulangi kata sandi baru")} autoComplete="new-password" maxLength={128} required /></label>
       <p>{t("Sandi baru harus berukuran 12–128 byte UTF-8.")}</p>
       {error && <p role="alert">{error}</p>}
       <div className="row end"><button type="button" className="secondary" disabled={busy} onClick={close}>{t("Batal")}</button>

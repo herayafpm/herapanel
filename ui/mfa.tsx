@@ -128,11 +128,11 @@ export function MfaSettings({
           <p>{t("Untuk menonaktifkan, masukkan kata sandi saat ini dan kode verifikasi atau kode pemulihan yang belum dipakai.")}</p>
           <label>
             {t("Kata sandi saat ini")}
-            <input type="password" name="password" autoComplete="current-password" maxLength={128} required />
+            <input type="password" name="password" placeholder={t("Masukkan kata sandi saat ini")} autoComplete="current-password" maxLength={128} required />
           </label>
           <label>
             {t("Kode verifikasi atau kode pemulihan")}
-            <input name="code" autoComplete="one-time-code" maxLength={64} required />
+            <input name="code" placeholder={t("6 digit atau kode pemulihan")} autoComplete="one-time-code" maxLength={64} required />
           </label>
           {error && <p role="alert">{t(error)}</p>}
           <div className="row end">
@@ -153,7 +153,7 @@ export function MfaSettings({
           <p>{t("Masukkan kata sandi saat ini untuk mulai mendaftar. Kode 6 digit dari aplikasi autentikator tetap diperlukan saat masuk.")}</p>
           <label>
             {t("Kata sandi saat ini")}
-            <input type="password" name="password" autoComplete="current-password" maxLength={128} required />
+            <input type="password" name="password" placeholder={t("Masukkan kata sandi saat ini")} autoComplete="current-password" maxLength={128} required />
           </label>
           {error && <p role="alert">{t(error)}</p>}
           <div className="row end">
@@ -169,7 +169,7 @@ export function MfaSettings({
           <p>{t("Kunci ini hanya berlaku selama 10 menit. Jangan bagikan kepada siapa pun.")}</p>
           <label>
             {t("Kode verifikasi")}
-            <input name="code" autoComplete="one-time-code" maxLength={64} required />
+            <input name="code" placeholder={t("Masukkan kode 6 digit")} autoComplete="one-time-code" maxLength={64} required />
           </label>
           {error && <p role="alert">{t(error)}</p>}
           <div className="row end">

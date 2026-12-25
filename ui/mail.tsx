@@ -94,9 +94,9 @@ function AuditHistory({audit,address,reload}:{audit:NoticeAudit[];address:string
               <option value="">{t("Semua akun")}</option>
               {[...new Set(audit.map(item => item.actor))].map(id => <option key={id} value={id}>#{id}</option>)}
             </select></label>
-            <label>{t("Dari tanggal")}<input type="date" {...field("from")}/></label>
-            <label>{t("Sampai tanggal")}<input type="date" {...field("to")}/></label>
-            <label>{t("Penerima atau ID insiden")}<input type="search" {...field("query")}/></label>
+            <label>{t("Dari tanggal")}<input type="date" placeholder="2026-01-31" {...field("from")}/></label>
+            <label>{t("Sampai tanggal")}<input type="date" placeholder="2026-01-31" {...field("to")}/></label>
+            <label>{t("Penerima atau ID insiden")}<input type="search" placeholder={t("Cari penerima atau ID insiden")} {...field("query")}/></label>
             <button type="button" onClick={() => {setFilters(emptyFilters); setPage(1);}}>{t("Reset filter")}</button>
             <button type="button" disabled={exporting || !filtered.length} onClick={download}>{t("Ekspor CSV")}</button>
           </div>
@@ -401,10 +401,10 @@ function CleanupHistory({domain,request,version}: {
     <button type="button" disabled={exporting || saving} onClick={() => reload(n => n+1)}>{t("Perbarui riwayat pembersihan")}</button>
     {rows && !error && <form aria-label={t("Retensi pembersihan ") + domain} onChange={resetPreview} onSubmit={saveLimit}>
       <label>{t("Catatan pembersihan per mailbox")}
-        <input key={limit} name="limit" type="number" required min={1} max={100} defaultValue={limit} disabled={saving || exporting}/>
+        <input key={limit} name="limit" type="number" placeholder="100" required min={1} max={100} defaultValue={limit} disabled={saving || exporting}/>
       </label>
       <label>{t("Umur riwayat pembersihan (hari)")}
-        <input key={days} name="days" type="number" required min={0} max={365} defaultValue={days} disabled={saving || exporting}/>
+        <input key={days} name="days" type="number" placeholder="30" required min={0} max={365} defaultValue={days} disabled={saving || exporting}/>
       </label>
       <p>{t("Isi 0 untuk menonaktifkan batas umur. Timer memeriksa riwayat setiap menit saat layanan berjalan. Satu hari dihitung 24 jam.")}</p>
       <button disabled={saving || exporting}>{t("Simpan retensi pembersihan")}</button>
@@ -529,9 +529,9 @@ function CleanupHistory({domain,request,version}: {
             <option value="system">{t("Sistem")}</option>
             {[...new Set(rows.map(r=>r.actor))].map(id => id !== null && <option key={id} value={id}>{t("Akun #")}{id}</option>)}
           </select></label>
-          <label>{t("Cari mailbox")}<input type="search" {...field("mailbox")}/></label>
-          <label>{t("Dari tanggal")}<input type="date" {...field("from")}/></label>
-          <label>{t("Sampai tanggal")}<input type="date" {...field("to")}/></label>
+          <label>{t("Cari mailbox")}<input type="search" placeholder={t("Cari mailbox")} {...field("mailbox")}/></label>
+          <label>{t("Dari tanggal")}<input type="date" placeholder="2026-01-31" {...field("from")}/></label>
+          <label>{t("Sampai tanggal")}<input type="date" placeholder="2026-01-31" {...field("to")}/></label>
           <button type="button" disabled={exporting || saving} onClick={() => {setPage(1);setFilters(emptyCleanup);}}>{t("Reset filter pembersihan")}</button>
           <button type="button" disabled={exporting || saving || !filtered.length} onClick={download}>{t("Ekspor CSV pembersihan")}</button>
         </div>
@@ -599,10 +599,10 @@ function AuditCleanup({domain,auditRetention,auditDays,request,save,cleaned}: {
       save({action:"audit_retention",domain,limit,days,confirm:reduce});
     }}>
       <label>{domain} {t("· Aktivitas per mailbox")}
-        <input disabled={busy} type="number" required min={1} max={100} name="limit" defaultValue={auditRetention}/>
+        <input disabled={busy} type="number" placeholder="100" required min={1} max={100} name="limit" defaultValue={auditRetention}/>
       </label>
       <label>{t("Umur maksimum (hari)")}
-        <input disabled={busy} type="number" required min={0} max={365} name="days" defaultValue={auditDays}/>
+        <input disabled={busy} type="number" placeholder="30" required min={0} max={365} name="days" defaultValue={auditDays}/>
       </label>
       <button disabled={busy}>{t("Simpan retensi audit")}</button>
       <button disabled={busy} type="button" onClick={e => run(e.currentTarget.form!,false)}>{t("Pratinjau pembersihan")}</button>
@@ -751,23 +751,23 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
             </select>
           </label>
           <label>{t("Daftar putih spam mailbox")}
-            <textarea rows={2} value={spamWhitelist} onChange={(event) => { setSpamWhitelist(event.target.value); clean(); }} />
+            <textarea rows={2} value={spamWhitelist} placeholder={t("Satu alamat atau pola per baris")} onChange={(event) => { setSpamWhitelist(event.target.value); clean(); }} />
           </label>
           <label>{t("Daftar hitam spam mailbox")}
-            <textarea rows={2} value={spamBlacklist} onChange={(event) => { setSpamBlacklist(event.target.value); clean(); }} />
+            <textarea rows={2} value={spamBlacklist} placeholder={t("Satu alamat atau pola per baris")} onChange={(event) => { setSpamBlacklist(event.target.value); clean(); }} />
           </label>
           <p>{t("Satu alamat atau pola *@domain per baris. Daftar putih mengabaikan header X-Spam-Flag; daftar hitam selalu memakai tindakan spam. Maksimal 50 alamat per daftar.")}</p>
           <h4>{t("Balasan otomatis")}</h4>
           <p>{t("Sieve mengirim balasan paling cepat sesuai interval hari yang dipilih untuk setiap pengirim. Balasan otomatis berhenti setelah aturan filter yang cocok dengan tindakan berhenti.")}</p>
           <label><input type="checkbox" checked={vacation.enabled} onChange={(event) => { setVacation({ ...vacation, enabled: event.target.checked }); clean(); }} /> {t("Aktifkan balasan otomatis")}</label>
           <label>{t("Subjek balasan")}
-            <input value={vacation.subject} maxLength={120} onChange={(event) => { setVacation({ ...vacation, subject: event.target.value }); clean(); }} />
+            <input value={vacation.subject} placeholder={t("Subjek balasan, misalnya sedang cuti")} maxLength={120} onChange={(event) => { setVacation({ ...vacation, subject: event.target.value }); clean(); }} />
           </label>
           <label>{t("Pesan balasan")}
-            <textarea rows={3} value={vacation.message} maxLength={1000} onChange={(event) => { setVacation({ ...vacation, message: event.target.value }); clean(); }} />
+            <textarea rows={3} value={vacation.message} placeholder={t("Tulis pesan balasan otomatis")} maxLength={1000} onChange={(event) => { setVacation({ ...vacation, message: event.target.value }); clean(); }} />
           </label>
           <label>{t("Ulangi setelah (hari)")}
-            <input type="number" min={1} max={30} value={vacation.days} onChange={(event) => { setVacation({ ...vacation, days: Number(event.target.value) }); clean(); }} />
+            <input type="number" min={1} max={30} value={vacation.days} placeholder="7" onChange={(event) => { setVacation({ ...vacation, days: Number(event.target.value) }); clean(); }} />
           </label>
           <div className="row">
             <button type="button" className="primary" disabled={busy} onClick={() => { void save(); }}>{t("Simpan filter")}</button>
@@ -790,10 +790,10 @@ function AntispamSettings({ antispam, perform, busy }: { antispam: Antispam; per
     <h3>{t("Antispam")}</h3>
     <p>{t("SpamAssassin lokal memeriksa pesan masuk dan menambahkan header X-Spam. Pengaturan berlaku untuk semua domain email internal di server ini.")}</p>
     <label><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> {t("Aktifkan antispam")}</label>
-    <label>{t("Skor spam minimum")}<input type="number" min={1} max={20} value={score} onChange={(event) => setScore(Number(event.target.value))} /></label>
+    <label>{t("Skor spam minimum")}<input type="number" min={1} max={20} value={score} placeholder="5" onChange={(event) => setScore(Number(event.target.value))} /></label>
     <label><input type="checkbox" checked={rewrite} onChange={(event) => setRewrite(event.target.checked)} /> {t("Tandai subjek spam")}</label>
-    <label>{t("Daftar putih antispam")}<textarea rows={3} value={whitelist} onChange={(event) => setWhitelist(event.target.value)} /></label>
-    <label>{t("Daftar hitam antispam")}<textarea rows={3} value={blacklist} onChange={(event) => setBlacklist(event.target.value)} /></label>
+    <label>{t("Daftar putih antispam")}<textarea rows={3} value={whitelist} placeholder={t("Satu alamat atau pola per baris")} onChange={(event) => setWhitelist(event.target.value)} /></label>
+    <label>{t("Daftar hitam antispam")}<textarea rows={3} value={blacklist} placeholder={t("Satu alamat atau pola per baris")} onChange={(event) => setBlacklist(event.target.value)} /></label>
     <p>{t("Satu alamat atau pola *@domain per baris. Daftar putih mengurangi skor; daftar hitam menandai pengirim sebagai spam.")}</p>
     <button type="button" disabled={busy || !Number.isInteger(score) || score < 1 || score > 20} onClick={() => void perform({ action: "antispam_save", enabled, required_score: score, rewrite_subject: rewrite, whitelist: lines(whitelist), blacklist: lines(blacklist) })}>{t("Simpan antispam")}</button>
   </section>;
@@ -998,9 +998,9 @@ export function MailSettings({
                 void perform({action:email ? "notice_retry_policy" : "retry_policy",domain,limit:Number(fields.get("limit")),initial:Number(fields.get("initial")),maximum:Number(fields.get("maximum"))});
               }}>
                 <h3>{domain}</h3>
-                <label>{t("Batas retry otomatis")}<input required type="number" name="limit" min={0} max={30} defaultValue={retry.limit}/></label>
-                <label>{t("Jeda awal (menit)")}<input required type="number" name="initial" min={1} max={1440} defaultValue={retry.initial}/></label>
-                <label>{t("Jeda maksimum (menit)")}<input required type="number" name="maximum" min={1} max={1440} defaultValue={retry.maximum}/></label>
+                <label>{t("Batas retry otomatis")}<input required type="number" name="limit" min={0} max={30} placeholder="3" defaultValue={retry.limit}/></label>
+                <label>{t("Jeda awal (menit)")}<input required type="number" name="initial" min={1} max={1440} placeholder="1" defaultValue={retry.initial}/></label>
+                <label>{t("Jeda maksimum (menit)")}<input required type="number" name="maximum" min={1} max={1440} placeholder="60" defaultValue={retry.maximum}/></label>
                 <button>{email ? t("Simpan retry email") : t("Simpan retry")}</button>
               </form>)}
           </details>;
@@ -1020,10 +1020,10 @@ export function MailSettings({
             }}>
               <label><input type="checkbox" name="enabled" defaultChecked={d.enabled} style={{width:"auto"}}/> {t("Aktifkan S3")}</label>
               <label>{t("Endpoint HTTPS")}<input name="endpoint" defaultValue={d.endpoint} placeholder={t("https://s3.example.com")}/></label>
-              <label>{t("Bucket")}<input name="bucket" defaultValue={d.bucket}/></label>
-              <label>{t("Region")}<input name="region" defaultValue={d.region || "us-east-1"}/></label>
-              <label>{t("Access key")}<input type="password" autoComplete="new-password" name="access"/></label>
-              <label>{t("Secret key")}<input type="password" autoComplete="new-password" name="secret"/></label>
+              <label>{t("Bucket")}<input name="bucket" defaultValue={d.bucket} placeholder={t("nama-bucket")}/></label>
+              <label>{t("Region")}<input name="region" defaultValue={d.region || "us-east-1"} placeholder={"us-east-1"}/></label>
+              <label>{t("Access key")}<input type="password" autoComplete="new-password" name="access" placeholder={t("Access key S3")}/></label>
+              <label>{t("Secret key")}<input type="password" autoComplete="new-password" name="secret" placeholder={t("Secret key S3")}/></label>
               <button>{t("Simpan S3")}</button>{" "}
               <button value="test">{t("Uji koneksi S3")}</button>
             </form>
@@ -1048,8 +1048,8 @@ export function MailSettings({
                     {data.mailboxes.filter(m => m.address.endsWith("@"+s.domain)).map(m => <option key={m.address}>{m.address}</option>)}
                   </select>
                 </label>
-                <label>{t("Setiap hari (UTC)")}<input type="time" name="time" required defaultValue={s.time}/></label>
-                <label>{t("Snapshot otomatis per mailbox (1–90)")}<input type="number" name="keep" min="1" max="90" required defaultValue={s.keep}/></label>
+                <label>{t("Setiap hari (UTC)")}<input type="time" name="time" required defaultValue={s.time} placeholder="08:00"/></label>
+                <label>{t("Snapshot otomatis per mailbox (1–90)")}<input type="number" name="keep" min="1" max="90" required defaultValue={s.keep} placeholder="20"/></label>
                 <button className="primary">{t("Simpan jadwal")}</button>
                 <p>{s.last ? t("Proses terakhir ") + stamp(s.last.time) + " · " + (s.last.total-s.last.failed) + t(" berhasil, ") + s.last.failed + t(" gagal") : t("Belum ada proses otomatis.")}</p>
               </form>
@@ -1060,17 +1060,17 @@ export function MailSettings({
               <h3>{form === "mailbox" ? (mailbox ? t("Edit mailbox") : t("Tambah mailbox")) : (alias ? t("Edit alias") : t("Tambah alias"))}</h3>
               <label>
                 {t("Alamat email")}
-                <input name="address" type="email" required maxLength={80}
+                <input name="address" type="email" required maxLength={80} placeholder={t("nama@contoh.id")}
                   readOnly={Boolean(form === "mailbox" ? mailbox : alias)}
                   defaultValue={form === "mailbox" ? mailbox?.address : alias?.address} />
               </label>
               {form === "mailbox" ? (
                 <>
                   <label>{t("Kuota (MiB)")}
-                    <input name="quota" type="number" min={1} max={1024} required defaultValue={mailbox?.quota ?? 100} />
+                    <input name="quota" type="number" min={1} max={1024} required defaultValue={mailbox?.quota ?? 100} placeholder="100" />
                   </label>
                   <label>{mailbox ? t("Kata sandi baru (opsional)") : t("Kata sandi")}
-                    <input name="password" type="password" autoComplete="new-password" required={!mailbox} minLength={12} maxLength={128} />
+                    <input name="password" type="password" autoComplete="new-password" placeholder={t("Minimal 12 karakter")} required={!mailbox} minLength={12} maxLength={128} />
                   </label>
                 </>
               ) : (

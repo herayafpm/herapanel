@@ -123,7 +123,7 @@ export function DedicatedDb({ account, name, close }: { account: number; name: s
             <p>
               <label>
                 {t("RAM instance (MiB)")}{" "}
-                <input type="number" min={128} max={2048} value={ram} onChange={(e) => setRam(e.target.value)} />
+                <input type="number" min={128} max={2048} value={ram} placeholder="512" onChange={(e) => setRam(e.target.value)} />
               </label>{" "}
               <button
                 onClick={() => setReview({ action: "dedicate", ram: Number(ram) })}
