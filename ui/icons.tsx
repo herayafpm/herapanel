@@ -68,18 +68,22 @@ export function Icon({ name }: { name: string }) {
     </svg>
   );
 }
-export function Logo() {
+export function Logo({ compact = false }: { compact?: boolean } = {}) {
+  const id = React.useId().replace(/:/g, "");
   return (
-    <div className="logo">
-      <svg aria-hidden="true" viewBox="0 0 38 38" width="34" height="34">
-        <rect width="38" height="38" rx="10" fill="#315bdb" />
-        <path
-          d="M9 10l6-3v10l8-4v-3l6-3v21l-6 3V20l-8 4v4l-6 3z"
-          fill="white"
-        />
-        <path d="M15 17l8-4v7l-8 4z" fill="#9cf2df" />
+    <div className={compact ? ["logo", "logo-mark"].join(" ") : "logo"}>
+      <svg aria-hidden="true" viewBox="0 0 40 40" width="36" height="36">
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#3f6df2" />
+            <stop offset="1" stopColor="#1f3fae" />
+          </linearGradient>
+        </defs>
+        <rect x="1" y="1" width="38" height="38" rx="11" fill={"url(#" + id + ")"} />
+        <path d="M13 11v18 M27 11v18 M13 20h14" stroke="#fff" strokeWidth="4.2" strokeLinecap="round" fill="none" />
+        <path d="M13 20h14" stroke="#9cf2df" strokeWidth="4.2" strokeLinecap="round" fill="none" />
       </svg>
-      <span>HeraPanel</span>
+      {!compact && <span>HeraPanel</span>}
     </div>
   );
 }

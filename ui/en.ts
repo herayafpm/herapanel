@@ -1450,6 +1450,7 @@ export const en: Record<string, string> = {
   "Panel pelanggan": "Customer panel",
   "Menu tambahan": "Additional menu",
   "PHP": "PHP",
+  "Menyiapkan panel dan data akun.": "Preparing the panel and account data.",
   "Situs pelanggan": "Customer sites",
   "Akun pelanggan": "Customer account",
   "Belum ada akun pelanggan.": "No customer accounts yet.",

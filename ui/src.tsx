@@ -164,7 +164,17 @@ function App() {
       wait(false);
     }
   }
-  if (!ready) return <div className="splash"><Logo /><span>{t("Memuat…")}</span></div>;
+  if (!ready) return (
+    <div className="splash" role="status" aria-live="polite">
+      <div className="splash-inner">
+        <div className="splash-mark"><Logo compact /></div>
+        <div className="splash-wordmark">HeraPanel</div>
+        <div className="splash-bar" aria-hidden="true"><i /></div>
+        <span className="splash-text">{t("Memuat…")}</span>
+        <small>{t("Menyiapkan panel dan data akun.")}</small>
+      </div>
+    </div>
+  );
   const intro = (
     <section className="auth-intro">
       <Logo />
