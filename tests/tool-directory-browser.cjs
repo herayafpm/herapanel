@@ -272,6 +272,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     });
     await page.goto("https://panel.test/");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    await page.getByText("6.0 / 8.0 MiB", { exact: true }).waitFor();
+    await page.getByText("2 / 2", { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, "#/home");
     assert.equal(await page.locator(".category-shortcuts a").count(), 5);
     assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["Situs dan domain", "File dan deployment", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);

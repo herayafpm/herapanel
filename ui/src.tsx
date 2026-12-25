@@ -262,6 +262,32 @@ function Dashboard({
   const [page, jump] = useState<Page>(startPage),
     [filter, search] = useState(""),
     [edit, open] = useState<Edit | null>(null);
+  const [usage, setUsage] = useState<{ usedMiB: number; totalMiB: number; measured: number; sites: number } | null>(null);
+  useEffect(() => {
+    if (page !== "home") return;
+    let active = true;
+    async function refreshUsage() {
+      try {
+        const reply = await api("monitor");
+        if (!active || !reply || !Array.isArray(reply.sites)) return;
+        let usedMiB = 0, totalMiB = 0, measured = 0;
+        for (const site of reply.sites) {
+          const metrics = site?.metrics;
+          const used = metrics?.volume_used_mib, total = metrics?.volume_total_mib;
+          if (used && total && !used.stale && !total.stale && Number.isFinite(used.v) && Number.isFinite(total.v)
+            && used.v >= 0 && total.v >= 0) {
+            usedMiB += used.v;
+            totalMiB += total.v;
+            measured += 1;
+          }
+        }
+        if (active) setUsage({ usedMiB, totalMiB, measured, sites: reply.sites.length });
+      } catch { /* Keep the last known usage summary during a connection or collector outage. */ }
+    }
+    void refreshUsage();
+    const timer = setInterval(refreshUsage, 30000);
+    return () => { active = false; clearInterval(timer); };
+  }, [me.id, page]);
   const [error, fail] = useState(""),
     [busy, wait] = useState(false),
     [done, notify] = useState("");
@@ -723,6 +749,10 @@ function Dashboard({
                     {own && <><div><dt>{t("Paket")}</dt><dd>{own.package}</dd></div>
                     <div><dt>{t("Alokasi disk")}</dt><dd>{own.disk} {t("GB")}</dd></div></>}
                     <div><dt>{t("Situs web")}</dt><dd>{customer && own ? `${own.used} / ${own.slots}` : lists.site.length}</dd></div>
+                    {usage && usage.sites > 0 && <>
+                      <div><dt>{t("Pemakaian volume aktual")}</dt><dd>{usage.measured ? t("{used} / {total} MiB", { used: usage.usedMiB.toFixed(1), total: usage.totalMiB.toFixed(1) }) : t("Belum tersedia")}</dd></div>
+                      <div><dt>{t("Situs terukur")}</dt><dd>{usage.measured} / {usage.sites}</dd></div>
+                    </>}
                     {!customer && <><div><dt>{t("Akun hosting")}</dt><dd>{lists.account.length}</dd></div>
                     <div><dt>{t("Paket hosting")}</dt><dd>{lists.plan.length}</dd></div></>}
                   </dl>
