@@ -33,7 +33,7 @@ Kejadian berulang digabung dalam satu peringatan per objek dan jenis. Tahap ini 
 
 `GET /api/monitor` (opsi `scope=server|site:<id>` dan `range=day|month`) memakai pemeriksaan peran yang sama dengan dashboard. Admin melihat server dan semua situs. Reseller dan pelanggan hanya melihat situs dalam cakupannya. Meminta `scope` di luar cakupan dijawab 403.
 
-Dashboard membedakan Sehat, Peringatan, Dihentikan, Belum siap, Belum tersedia dan Kedaluwarsa dengan teks dan simbol. Nilai lebih tua dari tiga interval (30 detik, atau 180 detik untuk HTTP) ditandai Kedaluwarsa dengan waktu sampel terakhir dan tidak dihitung dalam total. Heartbeat pengumpul yang lebih tua dari 30 detik menandai seluruh tampilan Kedaluwarsa. Database yang belum ada dilaporkan sebagai Belum tersedia.
+Dashboard membedakan Sehat, Peringatan, Dihentikan, Belum siap, Belum tersedia dan Kedaluwarsa dengan teks dan simbol. Nilai lebih tua dari tiga interval (30 detik, atau 180 detik untuk HTTP) ditandai Kedaluwarsa dengan waktu sampel terakhir dan tidak dihitung dalam total. Heartbeat pengumpul yang lebih tua dari 30 detik menandai seluruh tampilan Kedaluwarsa. Database yang belum ada dilaporkan sebagai Belum tersedia. Dashboard utama menampilkan ringkasan pemakaian volume aktual (total MiB terpakai/kapasitas dari metrik volume terbaru yang tidak kedaluwarsa) dan jumlah situs terukur; ringkasan diperbarui setiap 30 detik selama halaman utama terbuka dan bukan pengganti riwayat di menu Monitoring.
 
 ## Menjalankan
 

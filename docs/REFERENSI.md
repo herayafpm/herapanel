@@ -142,7 +142,7 @@ Menu **Module Manager** (admin, mode WSL) menampilkan modul terpasang, aktif dan
 
 ## Monitoring
 
-Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](../deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
+Menu **Monitoring** menampilkan kesehatan server dan situs, peringatan aktif, serta grafik 24 jam dan 30 hari dari pengumpul `lab/monitor.py`. Dashboard utama mengambil ringkasan `GET /api/monitor` dan menjumlahkan `volume_used_mib`/`volume_total_mib` terbaru yang tidak kedaluwarsa untuk situs dalam cakupan pengguna, menampilkan total dan jumlah situs terukur. Pengumpul berjalan sebagai layanan `hera-monitor` terpisah. Cakupan, batas dan hal yang belum ada ada di [deploy/MONITORING.md](../deploy/MONITORING.md). Uji tanpa layanan: `python3 -B tests/monitor.py` dan `node tests/monitoring-ui.mjs`.
 
 ## Setelah reboot WSL
 
