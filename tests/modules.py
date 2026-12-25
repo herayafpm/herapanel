@@ -70,7 +70,7 @@ web = modules.plan(catalog, fresh(), dict(profile='standard'))
 assert {'mariadb', 'git', 'phpmyadmin'} <= {s['module'] for s in web['steps']}
 assert 'mail' not in {s['module'] for s in web['steps']}
 assert 'container' not in {s['module'] for s in web['steps']}
-assert {'php8.3-fpm', 'php8.4-fpm', 'phpmyadmin', 'git'} <= set(web['packages']), web['packages']
+assert {'php8.3-fpm', 'php8.3-opcache', 'php8.4-fpm', 'php8.4-opcache', 'phpmyadmin', 'git'} <= set(web['packages']), web['packages']
 full = modules.plan(catalog, fresh(), dict(profile='full'))
 assert {'mail', 'roundcube', 'powerdns', 'reseller'} <= {s['module'] for s in full['steps']}
 raises(lambda: modules.plan(catalog, fresh(), dict(profile='ngawur')), 'Profil')

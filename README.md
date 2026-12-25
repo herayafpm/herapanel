@@ -28,8 +28,24 @@ Perubahan dokumentasi, perbaikan bug dan pengujian diterima. Mulai dari [CONTRIB
 
 1. Baca [panduan setiap fitur](docs/PANDUAN.md) untuk mengenal menu dan alur penggunaan.
 2. Untuk mencoba dashboard lokal, ikuti [Menjalankan panel lokal](#menjalankan-panel-lokal). Dashboard demo tidak otomatis memasang layanan hosting.
-3. Untuk lab Linux, baca [Dashboard WSL](docs/REFERENSI.md#tahap-2--dashboard-wsl), persyaratannya, dan [operasi situs](deploy/OPERASI.md) sebelum memasang agen.
+3. Untuk **VPS Ubuntu 24.04** baru, ikuti [Instalasi VPS Ubuntu 24.04](#vps-ubuntu-2404). Untuk lab Linux, baca [Dashboard WSL](docs/REFERENSI.md#tahap-2--dashboard-wsl), persyaratannya, dan [operasi situs](deploy/OPERASI.md) sebelum memasang agen.
 4. Untuk fitur GitHub, daftarkan aplikasi dan atur akses baca sesuai [panduan GitHub App](deploy/GITHUB-APP.md). Pengujian layanan GitHub sebenarnya masih diperlukan.
+
+### VPS Ubuntu 24.04
+
+Bangun binary Linux (`cargo build --locked`), lalu jalankan dari root repositori sebagai root:
+
+```sh
+sudo bash deploy/install-vps.sh target/debug/hera
+```
+
+Installer memasang paket profil **Standard** (panel, Nginx, PHP 8.3/8.4 dari PPA `ondrej/php`, isolasi Native, MariaDB bersama, Restic, Git/GitHub, phpMyAdmin, monitoring), membuat akun demo awal, dan mencatat kata sandi acak hanya untuk root di `/root/hera-panel-login`. Panel, situs, dan phpMyAdmin tetap mendengarkan di loopback. Dari komputer operator:
+
+```sh
+ssh -i <private-key> -L 8787:127.0.0.1:8787 -L 19444:127.0.0.1:19444 <user>@<IP_VPS>
+```
+
+lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan database panel. Installer ini diuji pada VPS Ubuntu 24.04.5 1 vCPU/4 GB: instalasi bersih, pemasangan ulang idempoten, deploy situs Native, pindah PHP 8.3→8.4, dan login phpMyAdmin. Pengukuran profil RAM 1–2 GB, reboot VPS, modul email/Container, dan audit independen belum diuji; jangan membuka panel ke internet sebelum audit selesai.
 
 | Fitur | Panduan |
 | --- | --- |

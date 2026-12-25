@@ -2,6 +2,14 @@
 
 Panduan ini memuat rincian lab dan referensi teknis HeraPanel. Mulai dari [README](../README.md) untuk gambaran proyek dan [panduan pengguna](PANDUAN.md) untuk fitur panel.
 
+## Instalasi VPS Ubuntu 24.04
+
+`deploy/install-vps.sh` adalah installer VPS generik untuk profil **Standard**. Jalankan sebagai root dari root repositori dengan binary Linux (`sudo bash deploy/install-vps.sh target/debug/hera`). Skrip memeriksa Ubuntu 24.04, memasang paket dasar termasuk Nginx, MariaDB, Restic, Certbot, Git, dan PHP 8.3/8.4; PHP 8.4 berasal dari PPA `ondrej/php` karena arsip Ubuntu 24.04 hanya menyediakan PHP 8.3. Skrip juga membuat pengguna sistem (`hera-panel`, `hera-data`, `hera-nginx`, `hera-git`), direktori `/var/lib/hera-lab`, `/srv/hera/sites`, `/etc/hera`, dan `/var/backups/hera`, menyiapkan `hera-db.service` pada soket `/run/hera-db/mariadb.sock`, memasang binary/unit systemd, menginisialisasi data demo bila database belum ada, lalu menjalankan `modules.py detect` dan `modules.py apply --profile standard`.
+
+Panel, frontend situs, dan phpMyAdmin hanya mendengarkan di loopback (`127.0.0.1:8787`, `18788`, `18443`, `19444`); akses operator memakai SSH tunnel. Direktori `/var/lib/hera-agent` memakai mode `0711` agar pengguna `hera-panel` dapat memeriksa penanda `phpmyadmin.ready`, sedangkan berkas status agen tetap dimiliki root. Pemasangan ulang mempertahankan database panel; paket dan profil yang sudah terpasang tidak dihapus. Kredensial demo acak hanya ditulis root ke `/root/hera-panel-login`.
+
+Status pengujian 25 Desember 2026: installer lulus di VPS Ubuntu 24.04.5 x86-64 (1 vCPU, RAM 4 GB, systemd, cgroup v2) untuk instalasi bersih, pemasangan ulang idempoten, kesembilan modul Standard sehat, deploy situs Native lewat API panel (`selaras.example`), HTTP 200, pindah versi PHP 8.3→8.4, dan login phpMyAdmin memakai pengguna database situs. Total RAM terpakai sekitar 562 MiB dari 3915 MiB dengan satu situs dan panel berjalan; ini bukan pengukuran beban atau RAM 1–2 GB. Belum diuji: RAM 1–2 GB, reboot VPS, pemasangan modul email/Container/PowerDNS dari Module Manager, TLS/ACME nyata, dan host restore terpisah.
+
 ## Tahap 2 • Dashboard WSL
 
 Buka [HeraPanel](http://127.0.0.1:8787) di Windows saat Ubuntu 24.04 WSL aktif. Hindari menjalankan server Windows di port yang sama. Akun demo WSL terpisah dari data Windows. Ambil hanya baris admin di terminal pribadi.

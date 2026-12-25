@@ -43,6 +43,8 @@ sudo python3 /opt/hera/lab/modules.py apply --profile standard
 sudo python3 /opt/hera/lab/modules.py detect
 ```
 
+Di VPS Ubuntu 24.04 baru, `deploy/install-vps.sh` memasang prasyarat (termasuk PPA `ondrej/php` untuk PHP 8.4) dan menjalankan profil `standard` sekaligus; lihat [referensi instalasi](../docs/REFERENSI.md#instalasi-vps-ubuntu-2404).
+
 `apply` memakai kunci (satu proses sekaligus), memasang satu modul per langkah, memeriksa kesehatannya sebelum mencatat,
 dan menyimpan status (`/var/lib/hera-agent/modules.json`, 0600) setelah tiap modul. Bila gagal ia berhenti di modul itu;
 jalankan lagi setelah memperbaikinya, rencana dihitung ulang dari yang tercatat.
@@ -63,7 +65,11 @@ Teruji di lab WSL: `detect`, `plan --profile standard`, serta `apply --remove ph
 PHP lewat `/api/php_versions` dan siklus situs nyata diuji `tests/wsl-php-versions.py`; konfigurasi PHP 8.3/8.4 diuji
 `tests/wsl-php-config.py`.
 
-**Belum teruji di lab:** pemasangan paket `apt-get` melalui Module Manager (misalnya Container/Podman, email, PowerDNS),
-`deploy/install-mail-wsl.py` lewat Module Manager, dan penerapan modul selain phpMyAdmin di lab. **Belum ada:** titik
+Teruji di VPS Ubuntu 24.04.5 1 vCPU/4 GB: `deploy/install-vps.sh` memasang profil `standard` dari VPS bersih,
+dijalankan ulang tanpa menimpa database, dan toggle `apply --remove phpmyadmin`/`apply --add phpmyadmin` menghentikan lalu
+memulihkan layanan. Smoke test VPS juga mendeply situs Native, berpindah PHP 8.3→8.4, dan login phpMyAdmin.
+
+**Belum teruji di lab/VPS:** pemasangan paket `apt-get` melalui Module Manager untuk Container/Podman, email, PowerDNS
+dan Roundcube, `deploy/install-mail-wsl.py` lewat Module Manager, serta modul selain phpMyAdmin. **Belum ada:** titik
 pulih yang diverifikasi sebelum perubahan berisiko, penggantian web server pada instalasi berjalan, penerapan langsung
-dari dashboard, pengukuran profil RAM 1–2 GB pada VM nyata, dan installer VPS generik (baru `deploy/install-wsl.sh`).
+dari dashboard, dan pengukuran profil RAM 1–2 GB pada VM nyata.
