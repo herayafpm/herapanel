@@ -66,7 +66,7 @@ minimal = modules.plan(catalog, fresh(), dict(profile='minimal'))
 required = {m for m, c in catalog['modules'].items() if c.get('required')}
 assert {s['module'] for s in minimal['steps']} == required, minimal['steps']
 web = modules.plan(catalog, fresh(), dict(profile='web'))
-assert {'mariadb', 'git', 'wordpress', 'laravel'} <= {s['module'] for s in web['steps']}
+assert {'mariadb', 'git'} <= {s['module'] for s in web['steps']}
 assert 'mail' not in {s['module'] for s in web['steps']}
 full = modules.plan(catalog, fresh(), dict(profile='full'))
 assert {'mail', 'roundcube', 'powerdns', 'reseller'} <= {s['module'] for s in full['steps']}
@@ -120,7 +120,7 @@ assert '--web-server openlitespeed' in modules.command_for(dict(profile='web', w
 
 # Installed state: nothing to do, enable versus install, and disabling rules.
 state = fresh()
-for mid in modules.closure(catalog, ['roundcube', 'wordpress', 'backup']):
+for mid in modules.closure(catalog, ['roundcube', 'backup']):
     modules.record(state, mid, True)
 idle = modules.plan(catalog, state, dict(add=['roundcube']))
 assert idle['steps'] == [] and idle['ok'] and idle['summary'] == 'Tidak ada perubahan.', idle

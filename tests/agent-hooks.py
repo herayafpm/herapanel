@@ -26,7 +26,7 @@ db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','adm
 INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',20,100);
 INSERT INTO subscriptions(uid,plan) VALUES(2,1);""")
 for n in range(1, 9):
-    db.execute("INSERT INTO sites(id,domain,owner,app,mode) VALUES(?,?,2,'PHP','Native')", (n, f's{n}.test'))
+    db.execute("INSERT INTO sites(id,domain,owner,mode) VALUES(?,?,2,'Native')", (n, f's{n}.test'))
     db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(?,100,256,1,32,'ready')", (n,))
     db.execute("INSERT INTO hooks(site,secret,repo,branch,enabled) VALUES(?,?,'acme/shop','main',1)", (n, 'secret-%d' % n))
 sys.stderr = io.StringIO()   # expected tracebacks from injected failures
@@ -188,7 +188,7 @@ importlib.reload(siteops)
 siteops.ROOT = tmp / 'root'
 branch_head = {'value': HEAD}
 siteops.git = lambda name, *a: (branch_head['value'] + '\n').encode() if 'rev-parse' in a else b''
-siteops.local = lambda name, kind, f, commit, app: {'release': commit + '-' + 'e' * 10}
+siteops.local = lambda name, kind, f, commit: {'release': commit + '-' + 'e' * 10}
 siteops.subprocess = type('S', (), {'run': staticmethod(lambda *a, **k: None), 'TimeoutExpired': subprocess.TimeoutExpired,
                                     'CalledProcessError': subprocess.CalledProcessError, 'PIPE': subprocess.PIPE})
 db.execute("UPDATE hooks SET enabled=1 WHERE site=8")

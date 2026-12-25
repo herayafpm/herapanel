@@ -1,10 +1,11 @@
-"""Run OpenLiteSpeed in Docker against the lab site's real PHP-FPM socket and application root."""
+"""Run OpenLiteSpeed in Docker against the lab site's real PHP-FPM socket and generic front controller."""
 from pathlib import Path
 import grp
 import json
+import os
+import pwd
 import secrets
 import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ import stagingauth
 IMAGE = 'litespeedtech/openlitespeed@sha256:76ee2596f0ff936092932e872ec6813b5419c3d5dcc073d7a23c8c68c407fd29'
 ROOT = Path('/var/lib/hera-lab/ols-php')
 SITE_ROOT = Path('/var/lib/hera-lab/php/hp_panel_3')
+VOLUME = Path('/srv/hera/sites/hp_panel_3')
 SOCKET = Path('/run/hera/hp_panel_3/php.sock')
 
 
@@ -29,7 +31,8 @@ def docker(*args, check=True):
 
 def main():
     group = grp.getgrnam('hera-nginx')
-    assert SOCKET.is_socket() and (SITE_ROOT / 'app' / 'index.php').is_file(), 'Site PHP-FPM runtime is not ready'
+    user = pwd.getpwnam('hp_panel_3')
+    assert SOCKET.is_socket() and (SITE_ROOT / 'app' / 'front.php').is_file(), 'Site PHP-FPM runtime is not ready'
     for old in docker('ps', '-aq', '--filter', 'name=hera-ols-php-', check=False).stdout.split():
         docker('rm', '-f', old, check=False)
     shutil.rmtree(ROOT, ignore_errors=True)
@@ -39,9 +42,26 @@ def main():
     htpasswd.write_text('tester:' + stagingauth.hash_password('Password123!') + '\n')
     htpasswd.chmod(0o644)
     ols.LOGS = ROOT / 'logs'
-    model = dict(name='hp_panel_3', domain='selaras.example', socket=str(SOCKET), entry='/app/index.php',
-                 cert=None, restore=None, staging=False, htpasswd=None, wordpress=False, redirects=[],
-                 protect=[{'path': '/members', 'htpasswd': str(htpasswd)}], blocked_ips=[],
+    suffix = secrets.token_hex(5)
+    php_name = f'ols-{suffix}.php'
+    txt_name = f'ols-{suffix}.txt'
+    members = VOLUME / 'www' / f'members-{suffix}'
+    create = os.geteuid() == 0
+    fixtures = [VOLUME / 'www' / php_name, VOLUME / 'www' / txt_name]
+    if create:
+        assert (VOLUME / 'www').is_dir(), 'Site www folder is not ready'
+        (VOLUME / 'www' / php_name).write_text("<?php echo json_encode(['site' => getenv('HERA_SITE'), 'php' => PHP_VERSION, 'sapi' => PHP_SAPI]);")
+        (VOLUME / 'www' / txt_name).write_text('static-' + suffix)
+        members.mkdir()
+        (members / 'index.php').write_text("<?php echo json_encode(['protected' => true, 'uri' => $_SERVER['REQUEST_URI'] ?? '']);")
+        for path in [*fixtures, members / 'index.php', members]:
+            os.chown(path, user.pw_uid, user.pw_gid)
+            path.chmod(0o644 if path.is_file() else 0o755)
+        fixtures.append(members)
+    model = dict(name='hp_panel_3', domain='selaras.example', socket=str(SOCKET),
+                 gateway='/app/front.php', docroot='/data/www', fallback='404',
+                 cert=None, restore=None, staging=False, htpasswd=None, redirects=[],
+                 protect=[{'path': f'/members-{suffix}', 'htpasswd': str(htpasswd)}], blocked_ips=[],
                  aliases=['www.selaras.example'])
     for relative, text in ols.render([model], ROOT).items():
         target = ROOT / relative
@@ -91,22 +111,30 @@ exec sleep 120"""
 
         try:
             status, head, body, rc, error = request('/')
-            assert rc == 0 and status == 200, (rc, status, head, error, body[:500])
+            assert rc == 0 and status == 200 and body, (rc, status, head, error, body[:500])
+            status, head, body, rc, error = request('/', host='www.selaras.example')
+            assert rc == 0 and status == 200 and body, (rc, status, error, body[:300])
+            status, head, body, rc, error = request('/' + php_name)
+            assert rc == 0 and status == 200, (rc, status, head, error, body[:300])
             data = json.loads(body)
             assert data.get('site') == 'selaras.example' and data.get('sapi') == 'fpm-fcgi' and data.get('php'), data
-            status, head, body, rc, error = request('/', host='www.selaras.example')
-            assert rc == 0 and status == 200 and json.loads(body)['site'] == 'selaras.example', (rc, status, error, body[:300])
-            for path in ('/members', '/members/child'):
+            status, head, body, rc, error = request('/' + txt_name)
+            assert rc == 0 and status == 200 and body == 'static-' + suffix, (rc, status, head, error, body[:300])
+            status, _, _, rc, error = request('/missing-' + suffix)
+            assert rc == 0 and status == 404, (rc, status, error)
+            protected = '/members-' + suffix
+            for path in (protected, protected + '/child'):
                 status, head, _, rc, error = request(path)
                 assert rc == 0 and status == 401 and 'Basic realm="Protected"' in head, (path, rc, status, head, error)
                 status, _, _, rc, error = request(path, 'tester:salah')
                 assert rc == 0 and status == 401, (path, rc, status, error)
-                status, head, body, rc, error = request(path, 'tester:Password123!')
-                assert rc == 0 and status == 200, (path, rc, status, head, error, body[:500])
-                assert json.loads(body)['site'] == 'selaras.example', body[:300]
-            status, _, _, rc, error = request('/resources/anything')
-            assert rc == 0 and status == 403, (rc, status, error)
-            print('PASS OpenLiteSpeed Docker to real PHP-FPM: JSON app, alias, directory auth forwarding and refusal')
+            status, head, body, rc, error = request(protected, 'tester:Password123!')
+            assert rc == 0 and status == 200, (rc, status, head, error, body[:500])
+            data = json.loads(body)
+            assert data == {'protected': True, 'uri': protected}, data
+            status, head, body, rc, error = request(protected + '/child', 'tester:Password123!')
+            assert rc == 0 and status == 404, (rc, status, head, error, body[:300])
+            print('PASS OpenLiteSpeed Docker to real PHP-FPM: generic gateway, static/PHP routing, fallback and directory auth')
         except BaseException:
             print('debug logs:', docker('exec', container, 'sh', '-c',
                                         f'tail -40 {ROOT}/logs/hp_panel_3.access.log; tail -40 {ROOT}/logs/hp_panel_3.error.log; tail -40 {ROOT}/log/error.log',
@@ -115,6 +143,15 @@ exec sleep 120"""
     finally:
         docker('rm', '-f', container, check=False)
         shutil.rmtree(ROOT, ignore_errors=True)
+        if create:
+            for path in reversed(fixtures):
+                try:
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 if __name__ == '__main__':

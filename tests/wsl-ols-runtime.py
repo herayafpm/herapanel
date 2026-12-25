@@ -27,8 +27,9 @@ def docker(*args, check=True):
 def render(blocked=False):
     htpasswd = ROOT / 'protect.htpasswd'
     model = dict(name='hp_panel_91', domain='shop.test', socket='/run/hera/hp_panel_91/php.sock',
-                 entry=str(ROOT / 'docroot' / 'index.php'), cert=None, restore=None, staging=False,
-                 htpasswd=None, wordpress=False,
+                 gateway=str(ROOT / 'docroot' / 'front.php'), docroot='/data/www', fallback='index.php',
+                 cert=None, restore=None, staging=False,
+                 htpasswd=None,
                  redirects=[{'from': '/promo', 'to': '/baru', 'status': 301},
                             {'from': '/lama/*', 'to': 'https://example.org/base', 'status': 302}],
                  protect=[{'path': '/members', 'htpasswd': str(htpasswd)}],
@@ -87,7 +88,7 @@ def main():
     shutil.rmtree(ROOT, ignore_errors=True)
     for path in (LOGS, ROOT / 'docroot'):
         path.mkdir(parents=True, exist_ok=True)
-    (ROOT / 'docroot' / 'index.php').write_text('<?php echo "ok";')
+    (ROOT / 'docroot' / 'front.php').write_text('<?php echo "ok";')
     htpasswd = ROOT / 'protect.htpasswd'
     htpasswd.write_text('tester:' + stagingauth.hash_password('Password123!') + '\n')
     htpasswd.chmod(0o644)
@@ -104,13 +105,13 @@ def main():
         assert code == 301 and headers.get('location') == 'http://shop.test/baru', (code, headers)
         code, headers = request(container, '/lama/a/b?x=1')
         assert code == 302 and headers.get('location') == 'https://example.org/base/a/b?x=1', (code, headers)
-        assert request(container, '/tidak-ada')[0] == 403
+        assert request(container, '/tidak-ada')[0] == 503
         for path in ('/members', '/members/anak'):
             code, headers = request(container, path)
             assert code == 401 and 'Basic realm="Protected"' in headers.get('www-authenticate', ''), (path, code, headers)
         assert request(container, '/members', 'tester:salah')[0] == 401
         assert request(container, '/members', 'tester:Password123!')[0] == 503
-        assert request(container, '/membership')[0] == 403
+        assert request(container, '/membership')[0] == 503
         # Flush buffered access logs by stopping the worker, then read with the panel parser.
         docker('stop', container)
         container = None

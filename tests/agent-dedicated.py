@@ -39,7 +39,7 @@ db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','adm
 INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',20,100);
 INSERT INTO subscriptions(uid,plan) VALUES(2,1),(3,1);""")
 for n, owner in ((1, 2), (2, 2), (3, 3)):
-    db.execute("INSERT INTO sites(id,domain,owner,app,mode) VALUES(?,?,?,'PHP','Native')", (n, f'site{n}.test', owner))
+    db.execute("INSERT INTO sites(id,domain,owner,mode) VALUES(?,?,?,'Native')", (n, f'site{n}.test', owner))
     db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(?,100,256,1,32,'ready')", (n,))
 
 

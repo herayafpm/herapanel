@@ -3,6 +3,7 @@ import os
 import pwd
 import re
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import dirprotect
 import ipblock
 import phpconfig
 import redirects
+import routing
 
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
@@ -43,6 +45,7 @@ opcache.jit_buffer_size=0
     for module in [m + '.so' for m in modules + ['opcache']]:
         subprocess.run(['install', '-m644', extensions + '/' + module, root / module], check=True)
     (root / 'app/check.php').write_bytes(Path(__file__).with_name('check.php').read_bytes())
+    (root / 'app/front.php').write_bytes(Path(__file__).with_name('front.php').read_bytes())
     libs = subprocess.check_output(['ldd', fpm, *(str(root / (m + '.so')) for m in modules + ['opcache'])], text=True)
     paths = [part for part in libs.split() if part.startswith('/') and not part.endswith(':')]
     for path in [fpm, '/usr/share/zoneinfo/UTC', *set(paths)]:
@@ -66,36 +69,43 @@ env[HERA_RUNTIME] = {site['backend']}
 {phpconfig.fpm_lines(settings)}php_admin_flag[display_errors] = off
 php_admin_flag[expose_php] = off
 """)
-    (root / 'app/index.php').write_text("""<?php
-umask(0077);
-header('Content-Type: application/json');
-$site = getenv('HERA_SITE');
-if (file_put_contents('/data/own', $site, LOCK_EX) === false ||
-    file_get_contents('/data/own') !== $site || is_writable('/app') ||
-    file_exists('/srv/hera') || file_exists('/mnt/c') || file_exists('/var/mail') ||
-    file_exists('/run/podman') || file_exists('/var/lib/hera-lab')) {
-    http_response_code(500);
-    exit;
-}
-try {
-    require '/app/check.php';
-} catch (Throwable $error) {
-    http_response_code(503);
-    exit;
-}
-$cache = function_exists('opcache_get_status') ? opcache_get_status(false) : false;
-$stats = $cache['opcache_statistics'] ?? [];
-echo json_encode(['opcache' => [
-    'enabled' => $cache['opcache_enabled'] ?? false,
-    'full' => $cache['cache_full'] ?? null,
-    'scripts' => $stats['num_cached_scripts'] ?? 0,
-    'hits' => $stats['hits'] ?? 0,
-    'misses' => $stats['misses'] ?? 0,
-    'used' => $cache['memory_usage']['used_memory'] ?? 0,
-], 'denied' => $denied, 'site' => $site, 'runtime' => getenv('HERA_RUNTIME'),
-                  'sapi' => PHP_SAPI, 'php' => PHP_VERSION]);
-""")
     return root
+
+
+def install_front(base, name):
+    """Install the shared generic front controller into an existing site runtime root."""
+    if not isinstance(name, str) or re.fullmatch(r'hp_panel_[1-9][0-9]{0,11}', name) is None:
+        raise ValueError('Identitas situs tidak valid.')
+    folder = Path(base) / 'php' / name / 'app'
+    if folder.is_symlink() or not folder.is_dir():
+        return False
+    target = folder / 'front.php'
+    data = Path(__file__).with_name('front.php').read_bytes()
+    if target.is_symlink():
+        target.unlink()
+    elif target.is_file():
+        try:
+            info = target.stat()
+            if target.read_bytes() == data and info.st_uid == 0 and info.st_mode & 0o022 == 0 \
+                    and info.st_mode & 0o044 == 0o044:
+                return True
+        except OSError:
+            pass
+    fd, temporary = tempfile.mkstemp(prefix='.front-', dir=folder)
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return True
 
 
 def refresh_php_config(base, site, settings):
@@ -153,16 +163,13 @@ def stagingauth_rules(site):
 
 def panel_model(site, private=None):
     """What a frontend needs to know about one panel site. Both Nginx and OpenLiteSpeed render from this, so the
-    two cannot disagree about entry points, certificates, restore guard or staging login."""
+    two cannot disagree about the generic PHP gateway, document root, fallback, certificates, restore guard
+    or staging login."""
     import siteops
     import public_site
     import stagingauth
-    entry = {'PHP':'/app/index.php', 'WordPress':'/data/www/index.php',
-             'Laravel':'/data/www/public/index.php'}[site['app']]
     version = siteops.active(site['linux_user'])
-    if version:
-        script = 'public/index.php' if site['app']=='Laravel' else 'index.php'
-        entry = f'/data/.hera-releases/{version}/{script}'
+    docroot = f'/data/.hera-releases/{version}' if version else '/data/www'
     cert = public_site.certificate(site)
     htpasswd = stagingauth.htpasswd(site['linux_user'])
     try:
@@ -186,12 +193,16 @@ def panel_model(site, private=None):
         host_aliases = aliases.load(site['linux_user'], site['domain'])
     except (OSError, ValueError):
         host_aliases = []
-    return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'], entry=entry,
+    try:
+        fallback = routing.load(site['linux_user'])
+    except (OSError, ValueError):
+        fallback = routing.NONE
+    return dict(name=site['linux_user'], domain=site['domain'], socket=site['socket'],
+                gateway='/app/front.php', docroot=docroot, fallback=fallback,
                 cert=cert if (cert/'fullchain.pem').exists() else None,
                 restore=private[1] if private and site['linux_user'] == private[0] else None,
                 staging=bool(site.get('staging')), htpasswd=htpasswd if htpasswd.exists() else None,
-                wordpress=site['app'] == 'WordPress', redirects=redirect_rules,
-                protect=protect, blocked_ips=blocked_ips, aliases=host_aliases)
+                redirects=redirect_rules, protect=protect, blocked_ips=blocked_ips, aliases=host_aliases)
 
 
 def frontend_for(base, units, sites, panel=False, private=None):
@@ -224,7 +235,8 @@ http {
     for site in sites:
         if panel:
             model = panel_model(site, private)
-            entry, cert = model['entry'], model['cert']
+            gateway, cert = model['gateway'], model['cert']
+            docroot, fallback = model['docroot'], model['fallback']
             server_names = ' '.join([site['domain']] + list(model.get('aliases', [])))
             https = ''
             if cert:
@@ -267,7 +279,9 @@ http {
                     locations += f'''        {location} {{
             {auth}
             include /etc/nginx/fastcgi_params;
-            fastcgi_param SCRIPT_FILENAME {entry};
+            fastcgi_param SCRIPT_FILENAME {gateway};
+            fastcgi_param HERA_DOCROOT {docroot};
+            fastcgi_param HERA_FALLBACK {fallback};
             fastcgi_pass unix:{site["socket"]};
         }}
 '''
@@ -287,20 +301,15 @@ http {
         access_log /var/log/hera-sites/{site['linux_user']}.access.log combined;
         error_log /var/log/hera-sites/{site['linux_user']}.error.log warn;
         {guard}
-{redirect_locations}        location = / {{
+{redirect_locations}        location / {{
             include /etc/nginx/fastcgi_params;
-            fastcgi_param SCRIPT_FILENAME {entry};
+            fastcgi_param SCRIPT_FILENAME {gateway};
+            fastcgi_param HERA_DOCROOT {docroot};
+            fastcgi_param HERA_FALLBACK {fallback};
 {hide}            fastcgi_pass unix:{site['socket']};
         }}
-        location / {{ return 404; }}
+    }}
 '''
-            if site['app']=='WordPress':
-                body += '''        location ~ ^/(wp-includes|wp-content/themes)/.+[.](css|js|png|svg|webp|woff2|jpg|gif)$ {
-            root /opt/hera/releases/wordpress;
-            disable_symlinks on;
-        }
-'''
-            body += '    }\n'
             continue
         entry = '/data/www/public/index.php' if site['site'] == 'laravel' else '/data/www/index.php'
         app = ''

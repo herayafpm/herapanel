@@ -1,13 +1,9 @@
 """OpenLiteSpeed frontend for the lab, rendered from the same site model as Nginx (web.panel_model).
 
-PHP is reached over FastCGI on the per-site PHP-FPM socket, exactly like Nginx, so site isolation does not change:
-the per-site systemd or Podman service stays the only thing that runs customer code. LSAPI and LSPHP are not used.
-
-A configuration is written as a whole new revision, checked, and only then switched in with one atomic symlink swap.
-If the check or the reload fails, the previous revision stays (or is put back). The rendered redirect, directory
-protection, IP deny, per-site log and FastCGI configuration has been syntax-checked with the real `openlitespeed -t`
-binary in Docker and exercised with a real OpenLiteSpeed runtime in Docker, including PHP-FPM site sockets; the
-production systemd/VPS service and WordPress/static/staging routing are still untested: see deploy/OPENLITESPEED.md."""
+Every request is rewritten to the generic PHP front controller (/app/front.php) reached over FastCGI on the
+per-site PHP-FPM socket. The document root and fallback are passed as request environment variables; static
+files, PHP scripts and fallback routing are handled identically by lab/front.php with the same isolation.
+The production systemd/VPS service and staging login are still untested: see deploy/OPENLITESPEED.md."""
 import ipaddress
 import os
 import re
@@ -43,43 +39,19 @@ def vhost(model, root, probe=False):
     name = safe(NAME, model['name'], 'site name')
     host = safe(DOMAIN, model['domain'], 'domain')
     socket = safe(PATH, model['socket'], 'socket path')
-    entry = Path(safe(PATH, model['entry'], 'entry path'))
+    gateway = Path(safe(PATH, model['gateway'], 'gateway path'))
+    docroot = safe(PATH, model['docroot'], 'document root')
+    fallback = model['fallback']
+    if not isinstance(fallback, str) or re.fullmatch(
+            r'(?:404|[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*(?:/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*)*\.php)',
+            fallback) is None:
+        raise ValueError('Unsafe fallback')
+    gateway_uri = '/' + gateway.name
     label = name + ('-probe' if probe else '')
-    rules = []
-    if model['restore']:
-        # A restore in progress answers only to the agent's private header.
-        rules += [f'RewriteCond %{{HTTP:X-Hera-Restore}} !^{safe(TOKEN, model["restore"], "restore token")}$',
-                  'RewriteRule .* - [F]']
-    locked = model['staging'] and not probe
-    if locked and not model['htpasswd']:
-        rules += ['RewriteRule .* - [F]']      # no credentials yet: closed, never open
-    else:
-        rules += ['RewriteRule ^/$ /index.php [L]']
-        if model['wordpress']:
-            rules += [f'RewriteCond %{{REQUEST_URI}} {ASSET}', 'RewriteRule .* - [L]']
-        for rule in model.get('redirects', []):
-            flag = 'R=301' if rule['status'] == 301 else 'R=302'
-            if rule['from'].endswith('/*'):
-                base = rule['from'][:-2]
-                destination = rule['to'].rstrip('/') + '/$1'
-                rules += [f'RewriteRule ^{re.escape(base)}/(.*)$ {destination} [{flag},L,QSA]']
-            else:
-                query = '' if '?' in rule['to'] else ',QSA'
-                rules += [f"RewriteRule ^{re.escape(rule['from'])}$ {rule['to']} [{flag},L{query}]"]
-        rules += ['RewriteRule .* - [F]']      # everything else, including a direct /index.php, is refused
-    auth = noindex = ''
-    realm = ''
-    if locked and model['htpasswd']:
-        realm = f'''realm hera-{name} {{
-  userDB {{
-    location {safe(PATH, str(model['htpasswd']), 'htpasswd path')}
-  }}
-}}
-'''
-        auth = f'  realm hera-{name}\n  authName Staging\n  required valid-user\n'
     protect = model.get('protect', [])
     protect_paths = []
     protect_auth = ''
+    realm = ''
     if protect:
         realm += f'''realm hera-protect-{name} {{
   userDB {{
@@ -91,11 +63,39 @@ def vhost(model, root, probe=False):
                          for item in protect]
         protect_auth = f'  realm hera-protect-{name}\n  authName Protected\n  required valid-user\n'
     protect_root = '/' in protect_paths
-    if protect_paths and not locked:
-        allowed = [f'RewriteRule ^{re.escape(path)}(?:/.*)?$ - [L]'
-                   for path in sorted((item for item in protect_paths if item != '/'), key=len, reverse=True)]
-        if allowed:
-            rules = rules[:-1] + allowed + rules[-1:]
+    rules = []
+    if model['restore']:
+        # A restore in progress answers only to the agent's private header.
+        rules += [f'RewriteCond %{{HTTP:X-Hera-Restore}} !^{safe(TOKEN, model["restore"], "restore token")}$',
+                  'RewriteRule .* - [F]']
+    rules += [f'RewriteRule ^ - [E=HERA_DOCROOT:{docroot}]',
+              f'RewriteRule ^ - [E=HERA_FALLBACK:{fallback}]']
+    locked = model['staging'] and not probe
+    if locked and not model['htpasswd']:
+        rules += ['RewriteRule .* - [F]']      # no credentials yet: closed, never open
+    else:
+        for rule in model.get('redirects', []):
+            flag = 'R=301' if rule['status'] == 301 else 'R=302'
+            if rule['from'].endswith('/*'):
+                base = rule['from'][:-2]
+                destination = rule['to'].rstrip('/') + '/$1'
+                rules += [f'RewriteRule ^{re.escape(base)}/(.*)$ {destination} [{flag},L,QSA]']
+            else:
+                query = '' if '?' in rule['to'] else ',QSA'
+                rules += [f"RewriteRule ^{re.escape(rule['from'])}$ {rule['to']} [{flag},L{query}]"]
+        for path in sorted((item for item in protect_paths if item != '/'), key=len, reverse=True):
+            rules += [f'RewriteRule ^{re.escape(path)}(?:/.*)?$ - [L]']
+        rules += [f'RewriteRule ^{re.escape(gateway_uri)}$ - [L]',
+                  f'RewriteRule .* {gateway_uri} [L,QSA]']
+    auth = noindex = ''
+    if locked and model['htpasswd']:
+        realm = f'''realm hera-{name} {{
+  userDB {{
+    location {safe(PATH, str(model['htpasswd']), 'htpasswd path')}
+  }}
+}}
+''' + realm
+        auth = f'  realm hera-{name}\n  authName Staging\n  required valid-user\n'
     access_control = ''
     if model.get('blocked_ips'):
         deny = ''.join(f'  deny {ipaddress.ip_network(value, strict=False)}\n'
@@ -113,29 +113,22 @@ def vhost(model, root, probe=False):
 }}
 '''
     contexts = f'''context / {{
-  location {entry.parent}/
+  location {gateway.parent}/
   allowBrowse 1
 {auth}{protect_auth if protect_root else ''}{noindex}}}
 scriptHandler {{
   add fcgi:hera-{label} php
 }}
 '''
-    if model['wordpress']:
-        for part in ('wp-includes', 'wp-content/themes'):
-            contexts += f'''context /{part}/ {{
-  location /opt/hera/releases/wordpress/{part}/
-  allowBrowse 1
-{auth}{protect_auth if protect_root else ''}{noindex}}}
-'''
     for path in protect_paths:
         if path == '/':
             continue
         contexts += f'''context {path} {{
-  location {entry}
+  location {gateway}
   allowBrowse 1
 {protect_auth}{noindex}}}
 '''
-    return f'''docRoot {entry.parent}/
+    return f'''docRoot {gateway.parent}/
 vhDomain {host}
 enableGzip 0
 enableBr 0

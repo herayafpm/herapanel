@@ -35,7 +35,7 @@ db.executescript((ROOT / 'src/schema.sql').read_text())
 db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'cust','customer','-');
 INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',20,100);
 INSERT INTO subscriptions(uid,plan) VALUES(2,1);
-INSERT INTO sites(id,domain,owner,app,mode) VALUES(1,'one.test',2,'PHP','Native'),(2,'two.test',2,'PHP','Container'),(3,'off.test',2,'PHP','Native');
+INSERT INTO sites(id,domain,owner,mode) VALUES(1,'one.test',2,'Native'),(2,'two.test',2,'Container'),(3,'off.test',2,'Native');
 INSERT INTO deployments(site,cpu,ram,disk,tasks,state,generation) VALUES(1,100,256,1,32,'ready',3),(2,100,256,1,32,'ready',1),(3,100,256,1,32,'stopped',1);
 INSERT INTO paused VALUES(3);
 INSERT INTO operations(id,site,actor,session,generation,kind,payload,state,result) VALUES(7,1,1,'s',3,'backup','{}','running','{}');""")
@@ -174,7 +174,7 @@ server = subprocess.Popen([binary, 'serve'], cwd=work, env=env, stdout=subproces
 try:
     server.stdout.readline()
     panel = reboot.Panel()
-    site = panel.create_site('reboot-test.example', 'PHP', 'Native')
+    site = panel.create_site('reboot-test.example', 'Native')
     check(reboot.deployment_state(reboot.System(), site) == 'queued', 'Deploy queued the install')
     admin_password = dict(line.split() for line in demo.splitlines())['admin']
     try:

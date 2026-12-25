@@ -1,9 +1,7 @@
-"""Integration test for application inventory and core repair on the lab's installed applications."""
+"""Integration test for the read-only, bounded application scanner in the lab."""
 from http.client import HTTPConnection
-import base64
 import json
 from pathlib import Path
-import secrets
 import time
 
 from hera_bind import HOST, PORT
@@ -41,45 +39,24 @@ def op(cookie, site, kind, payload):
 
 
 def main():
-    suffix = secrets.token_hex(4)
-    admin, aksara, selaras = login('admin'), login('aksara'), login('selaras')
-    marker = f'www/wp-content/hera-app-test-{suffix}.txt'
+    admin, selaras = login('admin'), login('selaras')
     try:
-        api('POST', 'ops', dict(site=1, kind='app_info', payload={}), selaras, expected=403)
-        api('POST', 'ops', dict(site=1, kind='app_repair', payload={}), selaras, expected=403)
         api('POST', 'ops', dict(site=1, kind='app_scan', payload={}), selaras, expected=403)
-        api('POST', 'ops', dict(site=1, kind='app_info', payload={'extra': 1}), admin, expected=400)
         api('POST', 'ops', dict(site=1, kind='app_scan', payload={'extra': 1}), admin, expected=400)
-        scanned = op(admin, 1, 'app_scan', {})
-        assert any(item['id'] == 'wordpress' and item['version'] for item in scanned['findings']), scanned
-        assert scanned['entries'] > 0, scanned
-        assert scanned['truncated'] in (True, False), scanned
-        empty = op(admin, 3, 'app_scan', {})
-        assert [item['id'] for item in empty['findings']] == ['empty'] and empty['entries'] == 0, empty
-        wordpress = op(aksara, 1, 'app_info', {})
-        assert wordpress['app'] == 'WordPress' and wordpress['managed'] and wordpress['installed'], wordpress
-        assert wordpress['version'] and wordpress['release_version'], wordpress
-        laravel = op(admin, 2, 'app_info', {})
-        assert laravel['app'] == 'Laravel' and laravel['managed'] and laravel['installed'], laravel
-        assert laravel['version'] and laravel['release_version'], laravel
-        php = op(admin, 3, 'app_info', {})
-        assert php['app'] == 'PHP' and php['managed'] is False and php['installed'] is False, php
-        created = op(admin, 1, 'write', {'path': marker, 'content': base64.b64encode(b'preserve-me').decode()})
-        assert 'version' in created
-        repaired = op(aksara, 1, 'app_repair', {})
-        assert repaired['snapshot'] and len(repaired['snapshot']) == 64, repaired
-        assert repaired['info']['installed'] and repaired['info']['missing'] == [], repaired
-        assert repaired['info']['version'] == wordpress['release_version'], repaired
-        assert repaired['info']['update_available'] is False, repaired
-        assert op(admin, 1, 'read', {'path': marker})['content'] == base64.b64encode(b'preserve-me').decode()
-        print('PASS application inventory and core repair preserves configuration/content')
+        wordpress = op(admin, 1, 'app_scan', {})
+        assert any(item['id'] == 'wordpress' and item['version'] for item in wordpress['findings']), wordpress
+        assert wordpress['entries'] > 0, wordpress
+        assert isinstance(wordpress['truncated'], bool), wordpress
+        laravel = op(admin, 2, 'app_scan', {})
+        assert any(item['id'] == 'laravel' and item['version'] for item in laravel['findings']), laravel
+        generic = op(admin, 3, 'app_scan', {})
+        assert any(item['id'] == 'php' for item in generic['findings']), generic
+        assert generic['entries'] > 0, generic
+        print('PASS application scanner: WordPress/Laravel/PHP evidence, bounds and access')
     finally:
-        try:
-            op(admin, 1, 'file_trash', {'path': marker})
-        except Exception as error:
-            print('apps cleanup error', error)
-        for cookie in (admin, aksara, selaras):
+        for cookie in (admin, selaras):
             api('POST', 'logout', {}, cookie, 204)
+
 
 if __name__ == '__main__':
     main()

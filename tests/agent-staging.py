@@ -26,7 +26,7 @@ db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','adm
 INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',20,100);
 INSERT INTO subscriptions(uid,plan) VALUES(2,1);""")
 for n, domain in ((1, 'shop.test'), (2, 'staging.shop.test'), (3, 'other.test')):
-    db.execute("INSERT INTO sites(id,domain,owner,app,mode) VALUES(?,?,2,'PHP','Native')", (n, domain))
+    db.execute("INSERT INTO sites(id,domain,owner,mode) VALUES(?,?,2,'Native')", (n, domain))
     db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(?,100,256,1,32,'ready')", (n,))
 db.execute("INSERT INTO stagings(site,production,password) VALUES(2,1,?)", ('ab' * 16,))
 sys.stderr = io.StringIO()
@@ -189,7 +189,7 @@ def fake_git(name, *args):
 
 
 siteops.git = fake_git
-siteops.local = lambda name, kind, f, commit, app: {'release': commit + '-' + 'e' * 10}
+siteops.local = lambda name, kind, f, commit: {'release': commit + '-' + 'e' * 10}
 siteops.subprocess = type('S', (), {'run': staticmethod(lambda *a, **k: None), 'TimeoutExpired': subprocess.TimeoutExpired,
                                     'CalledProcessError': subprocess.CalledProcessError, 'PIPE': subprocess.PIPE})
 reloads = []

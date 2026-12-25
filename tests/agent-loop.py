@@ -27,7 +27,7 @@ db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','adm
 INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'p',10,100);
 INSERT INTO subscriptions(uid,plan) VALUES(2,1);""")
 for n in range(1, 7):
-    db.execute("INSERT INTO sites(id,domain,owner,app,mode) VALUES(?,?,2,'PHP','Native')", (n, f's{n}.test'))
+    db.execute("INSERT INTO sites(id,domain,owner,mode) VALUES(?,?,2,'Native')", (n, f's{n}.test'))
     db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(?,100,256,1,32,?)",
                (n, 'queued' if n <= 4 else 'ready'))
 

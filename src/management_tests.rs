@@ -19,7 +19,7 @@ fn fixture() -> Db {
           (4,'one','customer',2,'-'),(5,'two','customer',3,'-');
         INSERT INTO plans VALUES (1,1,'agency',2,10),(2,2,'north',2,10),(3,3,'south',2,10);
         INSERT INTO subscriptions VALUES (2,1,0),(3,1,0),(4,2,0),(5,3,0);
-        INSERT INTO sites VALUES (1,'one.test',4,'PHP','Container'),(2,'two.test',5,'PHP','Container');
+        INSERT INTO sites VALUES (1,'one.test',4,'Container'),(2,'two.test',5,'Container');
     ").unwrap();
     for id in 1..=5 {
         let key = format!("{:x}", Sha256::digest(format!("{id:040}")));
@@ -44,7 +44,6 @@ fn deleted_site_ids_are_not_reused() {
             id: None,
             domain: "replacement.test".into(),
             owner: 5,
-            app: "PHP".into(),
             mode: "Container".into(),
         };
         let _ = manage(State(db.clone()), session(1), Json(change))
@@ -82,7 +81,7 @@ fn site_id_exhaustion_is_rejected() {
         .execute("INSERT INTO retired_site_ids(id) VALUES(999999999999)", [])
         .unwrap();
     assert_eq!(
-        insert_site(&guard.0, "another.test", 5, "PHP", "Container"),
+        insert_site(&guard.0, "another.test", 5, "Container"),
         Err((Code::CONFLICT, "ID situs habis; hubungi administrator."))
     );
 }
@@ -175,7 +174,6 @@ fn simultaneous_site_requests_cannot_both_take_last_slot() {
                     id: None,
                     domain: name.into(),
                     owner: 4,
-                    app: "PHP".into(),
                     mode: "Container".into(),
                 };
                 manage(State(db), session(2), Json(site))
@@ -443,7 +441,7 @@ fn deleting_a_site_waits_and_needs_confirmation() {
             guard.0.execute("UPDATE users SET digest=?", [digest]).unwrap();
             guard
                 .0
-                .execute_batch("INSERT INTO sites VALUES (3,'spare.test',4,'PHP','Container');
+                .execute_batch("INSERT INTO sites VALUES (3,'spare.test',4,'Container');
                     INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES (1,100,256,1,32,'ready'),(2,100,256,1,32,'ready');")
                 .unwrap();
         }

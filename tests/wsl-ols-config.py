@@ -12,7 +12,8 @@ temporary = tempfile.mkdtemp(prefix='hera-ols-syntax-')
 try:
     root = Path(temporary)
     model = dict(name='hp_panel_1', domain='shop.test', socket='/run/hera/hp_panel_1/php.sock',
-                 entry='/app/index.php', cert=None, restore=None, staging=False, htpasswd=None, wordpress=False,
+                 gateway='/app/front.php', docroot='/data/www', fallback='index.php',
+                 cert=None, restore=None, staging=False, htpasswd=None,
                  redirects=[{'from': '/promo', 'to': '/baru', 'status': 301},
                             {'from': '/lama/*', 'to': 'https://example.org/base', 'status': 302}],
                  protect=[{'path': '/', 'htpasswd': '/var/lib/hera-agent/hp_panel_1.protect.htpasswd'},

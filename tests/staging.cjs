@@ -41,7 +41,7 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18993", HERA_DATA: path.join
     await staging({ site: 1, action: "create", domain: "toko.aksara.example" }, 409);
     await staging({ site: 1, action: "nope" }, 400);
 
-    // Create: same owner, app and mode; own deployment; the password is shown once.
+    // Create: same owner and mode; own deployment; the password is shown once.
     const made = await staging({ site: 1, action: "create" });
     assert.match(made.password, /^[0-9a-f]{32}$/);
     assert.equal(made.staging.domain, "staging.aksara.example");
@@ -50,7 +50,6 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18993", HERA_DATA: path.join
     const prod = (await me()).sites.find((s) => s.id === 1);
     assert.equal(listed.stagingOf, 1);
     assert.equal(listed.owner, prod.owner);
-    assert.equal(listed.app, prod.app);
     assert.equal(listed.mode, prod.mode);
     assert.equal(listed.state, "queued", "the agent provisions it like any site");
     assert.equal(prod.stagingOf, null);

@@ -1,8 +1,8 @@
 {
   "profiles": {
-    "minimal": {"name": "Minimal", "install": [], "optional": ["mariadb", "git", "wordpress", "laravel"]},
-    "web": {"name": "Web Hosting", "install": ["mariadb", "git", "wordpress", "laravel"], "optional": ["mail", "roundcube", "powerdns", "reseller"]},
-    "full": {"name": "Full Hosting", "install": ["mariadb", "git", "wordpress", "laravel", "mail", "roundcube", "powerdns", "reseller"], "optional": []}
+    "minimal": {"name": "Minimal", "install": [], "optional": ["mariadb", "git"]},
+    "web": {"name": "Web Hosting", "install": ["mariadb", "git"], "optional": ["mail", "roundcube", "powerdns", "reseller"]},
+    "full": {"name": "Full Hosting", "install": ["mariadb", "git", "mail", "roundcube", "powerdns", "reseller"], "optional": []}
   },
   "modules": {
     "core": {"name": "HeraPanel Core", "group": "Inti", "required": true, "description": "Panel, agen, SQLite, Module Manager dan File Manager.",
@@ -39,14 +39,6 @@
       "requires": ["core"], "disk_mb": 40, "ports": [], "services": [], "check": [{"command": "git"}, {"user": "hera-git"}],
       "install": {"packages": ["git"], "scripts": [["sh", "-c", "getent passwd hera-git >/dev/null || useradd -r -U -M -d /var/lib/hera-git -s /usr/sbin/nologin hera-git"],
                                                     ["install", "-d", "-m700", "-o", "hera-git", "-g", "hera-git", "/var/lib/hera-git"]]}},
-    "wordpress": {"name": "WordPress Manager", "group": "Aplikasi", "description": "Pasang situs WordPress dari rilis terpasang.",
-      "requires": ["mariadb", "php"], "disk_mb": 120, "ports": [], "services": [],
-      "check": [{"file": "/opt/hera/releases/wordpress/wp-settings.php"}],
-      "manual": "Siapkan rilis di /opt/hera/releases/wordpress (lihat deploy/OPERASI.md), lalu jalankan modules.py detect."},
-    "laravel": {"name": "Laravel Manager", "group": "Aplikasi", "description": "Pasang situs Laravel dari rilis terpasang.",
-      "requires": ["mariadb", "php"], "disk_mb": 180, "ports": [], "services": [],
-      "check": [{"file": "/opt/hera/releases/laravel/vendor/autoload.php"}],
-      "manual": "Siapkan rilis di /opt/hera/releases/laravel (lihat deploy/OPERASI.md), lalu jalankan modules.py detect."},
     "mail": {"name": "Mail Server", "group": "Email", "description": "Postfix dan Dovecot di loopback (pilot).",
       "requires": ["core"], "disk_mb": 300, "ports": [], "services": ["hera-mail-postfix", "hera-mail-dovecot"],
       "check": [{"service": "hera-mail-postfix"}, {"service": "hera-mail-dovecot"}],

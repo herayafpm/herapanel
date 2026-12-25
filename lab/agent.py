@@ -1,6 +1,7 @@
 """WSL pilot agent. Install a root-owned copy, never run from a site volume."""
 import json
 import os
+import pwd
 import re
 import sqlite3
 import subprocess
@@ -16,7 +17,6 @@ import siteid
 import siteops
 import stagingauth
 import webhook
-import apps
 import database
 import dbmove
 import downloads
@@ -39,7 +39,7 @@ dbpath = os.path.join(os.environ.get('HERA_DATA', '/var/lib/hera-panel/data'), '
 state = Path('/var/lib/hera-agent')
 base = linux.base
 units = linux.units
-query = """SELECT d.*,s.domain,s.app,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped,
+query = """SELECT d.*,s.domain,s.mode,(p.site IS NOT NULL OR m.blocked OR dl.site IS NOT NULL) AS stopped,
 (stg.site IS NOT NULL) AS staging,
 s.owner AS owner,coalesce(dm.actual,'Shared') AS dbmode,dm.ram AS dbram,dm.leftover AS dbleft
 FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner
@@ -56,7 +56,7 @@ def descriptor(row):
     if len(domain)>253 or '.' not in domain or not all(
         re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in domain.split('.')):
         raise ValueError('Invalid domain')
-    if row['mode'] not in ('Native','Container') or row['app'] not in ('PHP','WordPress','Laravel'):
+    if row['mode'] not in ('Native','Container'):
         raise ValueError('Invalid runtime')
     for key, low, high in [('cpu',10,200),('ram',256,2048),('tasks',32,512),('disk',1,10)]:
         if type(row[key]) is not int or not low <= row[key] <= high:
@@ -64,7 +64,7 @@ def descriptor(row):
     name = f'hp_panel_{sid}'
     owner, mode = row['owner'], row['dbmode']
     leftover = database.sock_for(row['dbleft'], owner) if row['dbleft'] else None
-    return dict(linux_user=name, site=domain, domain=domain, database=name, app=row['app'], staging=bool(row['staging']),
+    return dict(linux_user=name, site=domain, domain=domain, database=name, staging=bool(row['staging']),
                 dbowner=owner, dbsock=database.sock_for(mode, owner), dbram=row['dbram'] if mode=='Dedicated' else None,
                 dbleft=leftover if row['dbleft']=='Shared' else None,
                 backend='systemd' if row['mode']=='Native' else 'podman-rootless',
@@ -151,8 +151,7 @@ def setup(site,row):
         database.ensure_dedicated(site['dbowner'],site['dbram'])
     if not marker.exists():
         database.grant_sites([name],site['dbsock'])
-        if site['app']!='PHP':
-            apps.install(name,site['app'],site['domain'],site['dbsock'])
+        default_layout(site)
         marker.write_text(json.dumps(siteid.identity(site)))
     if not marker_matches(marker,site):
         raise RuntimeError('Identity mismatch')
@@ -177,6 +176,99 @@ def setup(site,row):
     if (quota*100 != period*row['cpu'] or int((group_path/'memory.max').read_text())!=row['ram']*1048576
             or int((group_path/'pids.max').read_text())!=row['tasks']):
         raise RuntimeError('Kernel rejected limits')
+
+
+DEFAULT_INDEX = """<?php
+header('Content-Type: text/html; charset=UTF-8');
+?><!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HeraPanel</title></head>
+<body><h1>HeraPanel</h1><p>Situs PHP siap. Unggah atau sunting berkas di folder <code>www/</code> dengan <code>index.php</code> sebagai titik masuk.</p></body>
+</html>
+"""
+LEGACY_INDEX = """<?php
+require __DIR__ . '/public/index.php';
+"""
+
+
+def write_owned(path, content, uid, gid):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, 'w', encoding='utf-8') as out:
+        out.write(content)
+    os.chown(path, uid, gid)
+    os.chmod(path, 0o644)
+    return True
+
+
+def default_layout(site):
+    """Create the generic PHP layout for new sites and migrate legacy site folders once."""
+    name = site['linux_user']
+    volume = Path(site['volume'])
+    if not volume.is_dir() or volume.is_symlink() or not volume.is_mount():
+        return False
+    www = volume / 'www'
+    if www.is_symlink():
+        raise RuntimeError('Unexpected www symlink')
+    if not www.exists():
+        try:
+            user = pwd.getpwnam(name)
+        except KeyError:
+            return False
+        www.mkdir(mode=0o755)
+        os.chown(www, user.pw_uid, user.pw_gid)
+        www.chmod(0o755)
+    elif not www.is_dir():
+        raise RuntimeError('Unexpected www path')
+    index = www / 'index.php'
+    if index.exists() or index.is_symlink():
+        return True
+    try:
+        user = pwd.getpwnam(name)
+    except KeyError:
+        return False
+    legacy = www / 'public' / 'index.php'
+    if legacy.is_file() and not legacy.is_symlink():
+        write_owned(index, LEGACY_INDEX, user.pw_uid, user.pw_gid)
+    else:
+        write_owned(index, DEFAULT_INDEX, user.pw_uid, user.pw_gid)
+    return True
+
+
+def migrate_schema(db):
+    """Drop the retired application-type column from existing lab databases."""
+    columns = [row[1] for row in db.execute('PRAGMA table_info(sites)')]
+    if 'app' not in columns:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        db.execute('DROP TRIGGER IF EXISTS deployment_freeze')
+        db.execute('ALTER TABLE sites DROP COLUMN app')
+        db.execute("""CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
+WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
+BEGIN SELECT RAISE(ABORT,'deployed site'); END""")
+        db.execute('COMMIT')
+    except BaseException:
+        db.execute('ROLLBACK')
+        raise
+
+
+def migrate_web_sites(db):
+    """Install the generic front helper and default PHP layout once per existing site."""
+    for row in db.execute("SELECT s.id,s.domain FROM sites s JOIN deployments d ON d.site=s.id WHERE d.state='ready'"):
+        name = f'hp_panel_{row[0]}'
+        if not (base / 'php' / name / 'app').is_dir():
+            continue
+        web.install_front(base, name)
+        done = state / (name + '.front1')
+        if done.exists():
+            continue
+        site = dict(linux_user=name, site=row['domain'], domain=row['domain'], volume=f'/srv/hera/sites/{name}')
+        if not default_layout(site):
+            continue
+        done.write_text('1\n')
 
 
 def stop(site):
@@ -382,6 +474,8 @@ def main():
             traceback.print_exc()
             obs.event('error', 'agent.phpmyadmin_failed')
     db = connect()
+    migrate_schema(db)
+    migrate_web_sites(db)
     reserve_retained_ids(db)
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
     for row in db.execute(query).fetchall():

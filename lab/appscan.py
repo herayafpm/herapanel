@@ -8,9 +8,9 @@ import os
 import re
 import stat
 import time
+from pathlib import Path
 
-ROOT = None  # resolved lazily from appmanager.ROOT so tests can redirect both
-SITES = None
+ROOT = Path('/srv/hera/sites')
 READ_LIMIT = 131072
 ENTRY_LIMIT = 2000
 DEPTH_LIMIT = 12
@@ -237,11 +237,7 @@ def scan(site):
     """Scan one site and return findings plus bounded scan metadata."""
     name = site.get('linux_user') if isinstance(site, dict) else None
     require(isinstance(name, str) and SITE_NAME.fullmatch(name) is not None, ERROR_SCAN)
-    if ROOT is None:
-        import appmanager
-        base = appmanager.ROOT
-    else:
-        base = ROOT
+    base = ROOT
     volume = site.get('volume') if isinstance(site, dict) else None
     require(volume == str(base / name), 'Identitas situs tidak valid.')
     root = base / name

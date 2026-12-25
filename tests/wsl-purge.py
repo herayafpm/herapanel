@@ -49,7 +49,7 @@ def present_account(name):
 
 def run(mode):
     domain = 'purgetest-' + secrets.token_hex(6) + '.example'
-    site = panel.create_site(domain, 'PHP', mode)
+    site = panel.create_site(domain, mode)
     name = f'hp_panel_{site}'
     print(f'Fixture: {domain} ({name}, {mode})', flush=True)
     wait(lambda: reboot.deployment_state(reboot.System(), site) == 'ready', 'fixture did not become ready')

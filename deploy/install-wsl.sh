@@ -8,8 +8,6 @@ getent passwd hera-git >/dev/null || useradd -r -U -M -d /var/lib/hera-git -s /u
 install -d -m700 -o hera-git -g hera-git /var/lib/hera-git
 test "$(id -u)" = 0
 test -S /run/hera-db/mariadb.sock
-test -f /opt/hera/releases/wordpress/wp-settings.php
-test -f /opt/hera/releases/laravel/vendor/autoload.php
 test -d /var/lib/hera-lab/homes
 test -d /var/lib/hera-lab/php
 getent passwd hera-panel >/dev/null || useradd -r -U -M -s /usr/sbin/nologin -d /var/lib/hera-panel hera-panel

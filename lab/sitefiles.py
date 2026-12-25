@@ -1185,7 +1185,7 @@ def disk_usage(args):
         os.close(fd)
 
 
-def extract_release(commit, app, target):
+def extract_release(commit, target):
     require(re.fullmatch('[0-9a-f]{40}',commit),'Commit tidak valid.')
     total = 0
     with tarfile.open(fileobj=sys.stdin.buffer,mode='r|*') as archive:
@@ -1200,28 +1200,11 @@ def extract_release(commit, app, target):
             dest.parent.mkdir(parents=True,exist_ok=True)
             with dest.open('xb') as f:
                 shutil.copyfileobj(archive.extractfile(member),f,length=256*1024)
-    entry = 'public/index.php' if app=='Laravel' else 'index.php'
-    require((target/entry).is_file(),'Entry point aplikasi tidak ditemukan.')
-    if app=='WordPress':
-        require((target/'wp-settings.php').is_file(),'Sertakan WordPress lengkap.')
-        with (target/'wp-config.php').open('xb') as out:
-            out.write(read(Path('www/wp-config.php')))
-        media=target/'wp-content/uploads'
-        require(not media.exists(),'Keluarkan uploads dari Git.')
-        media.symlink_to('/data/www/wp-content/uploads')
-    if app=='Laravel':
-        require((target/'vendor/autoload.php').is_file() and (target/'bootstrap/app.php').is_file(),
-                'Sertakan dependensi Laravel hasil build dan bootstrap/app.php.')
-        storage=target/'storage'
-        if storage.exists():
-            require(not any(p.is_file() and p.name not in ('.gitignore','.gitkeep') for p in storage.rglob('*')),'Keluarkan data storage dari Git.')
-            shutil.rmtree(storage)
-        storage.symlink_to('/data/www/storage')
-        (target/'.env').symlink_to('/data/www/.env')
+    require((target/'index.php').is_file(),'Entry point index.php di akar rilis tidak ditemukan.')
     return {'release':target.name}
 
 
-def release(commit, app):
+def release(commit):
     root=Path('.hera-releases')
     require(not root.is_symlink(),'Lokasi rilis tidak valid.')
     root.mkdir(exist_ok=True)
@@ -1229,7 +1212,7 @@ def release(commit, app):
     target=root/(commit+'-'+secrets.token_hex(5))
     target.mkdir()
     try:
-        return extract_release(commit,app,target)
+        return extract_release(commit,target)
     except Exception:
         shutil.rmtree(target)
         raise
@@ -1402,7 +1385,7 @@ if __name__=='__main__':
         sys.exit(0)
     try:
         if kind=='release':
-            result=release(os.environ['COMMIT'],os.environ['HERA_APP'])
+            result=release(os.environ['COMMIT'])
         elif kind=='restore_file':
             result=restore_file(os.environ['HERA_PATH'])
         else:

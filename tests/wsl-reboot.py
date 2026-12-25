@@ -5,7 +5,7 @@
     sudo python3 -B tests/wsl-reboot.py verify
 
     sudo python3 -B tests/wsl-reboot.py busy --backup       # a backup is running when the lab goes down
-    sudo python3 -B tests/wsl-reboot.py busy --install      # a new site is being installed (needs the WordPress release)
+    sudo python3 -B tests/wsl-reboot.py busy --install      # a new generic PHP site is being installed
     # PowerShell: wsl --shutdown (quickly: the job must still be running)
     sudo python3 -B tests/wsl-reboot.py verify
 
@@ -303,12 +303,12 @@ class Panel:
             time.sleep(2)
         raise RuntimeError(f'pekerjaan {job} tidak selesai dalam {timeout} detik')
 
-    def create_site(self, domain, app, mode):
+    def create_site(self, domain, mode):
         me = self.get('me')
         owners = [a for a in me['accounts'] if a['role'] == 'customer' and not a['blocked']]
         if not owners:
             raise RuntimeError('tidak ada akun pelanggan aktif untuk memiliki situs uji')
-        reply = self.post('manage', {'action': 'Site', 'id': None, 'domain': domain, 'owner': owners[0]['id'], 'app': app, 'mode': mode})
+        reply = self.post('manage', {'action': 'Site', 'id': None, 'domain': domain, 'owner': owners[0]['id'], 'mode': mode})
         site = next(s for s in reply['sites'] if s['domain'] == domain)
         self.post('manage', {'action': 'Deploy', 'id': site['id'], 'cpu': 50, 'ram': 256, 'disk': 1, 'tasks': 64})
         return site['id']
@@ -365,7 +365,7 @@ def busy(system, args):
         inflight = {'kind': 'backup', 'site': site, 'job': job}
     else:
         domain = f'reboot-{secrets.token_hex(3)}.example'
-        site = panel.create_site(domain, args.app, args.mode)
+        site = panel.create_site(domain, args.mode)
         running = wait_for(lambda: deployment_state(system, site) == 'running', 120, 0.2)
         inflight = {'kind': 'install', 'site': site, 'domain': domain}
     if not running:
@@ -443,7 +443,6 @@ def main():
     group = work.add_mutually_exclusive_group(required=True)
     group.add_argument('--backup', action='store_true')
     group.add_argument('--install', action='store_true')
-    work.add_argument('--app', default='WordPress', choices=['PHP', 'WordPress', 'Laravel'])
     work.add_argument('--mode', default='Native', choices=['Native', 'Container'])
     args = parser.parse_args()
     if os.geteuid() != 0:

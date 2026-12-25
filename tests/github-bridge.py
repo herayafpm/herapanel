@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='hera-github-test-') as directory:
         INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'customer','customer','-');
         INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'test',10,100);
         INSERT INTO subscriptions(uid,plan) VALUES(2,1);
-        INSERT INTO sites(id,domain,owner,app,mode) VALUES(1,'one.test',2,'PHP','Native'),(2,'two.test',2,'PHP','Native');
+        INSERT INTO sites(id,domain,owner,mode) VALUES(1,'one.test',2,'Native'),(2,'two.test',2,'Native');
         INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,50,256,1,64,'ready'),(2,50,256,1,64,'ready');
     """)
     session = 'a' * 64

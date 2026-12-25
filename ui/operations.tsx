@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
 
-type Site = { id: number; domain?: string; app?: string; volume?: number; stagingOf?: number | null };
+type Site = { id: number; domain?: string; volume?: number; stagingOf?: number | null };
 type Info = {
   public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; zone?: string; proxied?: boolean; tls: string; expires?: string };
   git: boolean;
@@ -26,6 +26,7 @@ type Info = {
   protect?: { paths: string[]; users: string[] };
   ips?: string[];
   php?: PhpConfig;
+  routing?: string;
 };
 type RedirectRule = { from: string; to: string; status: number };
 type CronJob = { schedule: string; command: string; enabled: boolean };
@@ -43,7 +44,6 @@ type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_file
 type SftpKey = { fingerprint: string; type: string; comment: string };
 type SftpHostKey = { fingerprint: string; type: string; comment: string };
 type SftpAccount = { username: string; suffix: string; password: boolean; read_only: boolean; keys: SftpKey[] };
-type AppInfo = { app: string; managed: boolean; installed: boolean; version: string | null; release_version: string | null; update_available: boolean; missing: string[] };
 type AppFinding = { id: string; label: string; category: string; language: string | null; version: string | null; evidence: string[] };
 type AppScan = { findings: AppFinding[]; scanned: number; skipped: number; entries: number; truncated: boolean; time: number };
 function transferLabel(kind: TransferKind, folder?: boolean) {
@@ -60,7 +60,7 @@ function isGzipArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
-const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Aplikasi"];
+const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Routing & scan"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
   let raw = "";
@@ -178,8 +178,8 @@ export function Operations({
     [sftpPasswordDisabled, setSftpPasswordDisabled] = useState(false),
     [sftpReadOnly, setSftpReadOnly] = useState(false),
     [sftpHostKey, setSftpHostKey] = useState<SftpHostKey | null>(null),
-    [appInfo, setAppInfo] = useState<AppInfo | null>(null),
     [appScan, setAppScan] = useState<AppScan | null>(null),
+    [fallback, setFallback] = useState("index.php"),
     [size, setSize] = useState(site.volume || 1),
     [target, grow] = useState((site.volume || 1) + 1),
     [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -420,7 +420,7 @@ export function Operations({
     notify(t("Draf yang belum disimpan dipulihkan."));
   }
   useEffect(() => {
-    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : initialTab === 11 ? () => loadApp() : reload);
+    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
   }, []);
   const editingSftp = sftpEditing ? (sftpAccounts ?? []).find((account) => account.suffix === sftpEditing) : undefined;
   function resetSftpForm() {
@@ -456,16 +456,6 @@ export function Operations({
     setSftpAccounts(parsed.accounts);
     setSftpHostKey(parsed.hostKey);
   }
-  function parseAppInfo(result: any): AppInfo {
-    if (!result || typeof result.app !== "string" || !result.app || typeof result.managed !== "boolean"
-      || typeof result.installed !== "boolean" || typeof result.update_available !== "boolean"
-      || (result.version !== null && (typeof result.version !== "string" || !result.version || result.version.length > 64))
-      || (result.release_version !== null && (typeof result.release_version !== "string" || !result.release_version || result.release_version.length > 64))
-      || !Array.isArray(result.missing) || result.missing.length > 20
-      || result.missing.some((item: any) => typeof item !== "string" || !item || item.length > 256))
-      throw Error(t("Respons aplikasi tidak valid."));
-    return result;
-  }
   function parseAppScan(result: any): AppScan {
     if (!result || !Array.isArray(result.findings) || result.findings.length > 10
       || result.findings.some((item: any) => !item || typeof item.id !== "string" || !item.id
@@ -481,10 +471,6 @@ export function Operations({
       throw Error(t("Respons scan aplikasi tidak valid."));
     return result;
   }
-  async function loadApp() {
-    const result = await run("app_info", {});
-    setAppInfo(parseAppInfo(result));
-  }
   function scanApp() {
     action(async () => {
       const result = await run("app_scan", {});
@@ -492,12 +478,12 @@ export function Operations({
       notify(t("Scan aplikasi selesai."));
     });
   }
-  function repairApp() {
-    if (!window.confirm(t("Pulihkan berkas inti aplikasi dari rilis bertahap? Backup lokal dibuat lebih dulu; konfigurasi dan data situs dipertahankan."))) return;
+  function saveRouting() {
     action(async () => {
-      const result = await run("app_repair", {});
-      setAppInfo(parseAppInfo(result.info));
-      notify(t("Berkas inti aplikasi dipulihkan."));
+      const result = await run("routing", { fallback: fallback.trim() });
+      setFallback(result.routing ?? "index.php");
+      notify(t("Fallback routing tersimpan."));
+      await reload();
     });
   }
   async function loadSftp() {
@@ -589,6 +575,7 @@ export function Operations({
     setProtectPaths(next.protect?.paths ?? []);
     setProtectUsers((next.protect?.users ?? []).map((name) => ({ name, password: "", existing: true })));
     setBlockedIps(next.ips ?? []);
+    setFallback(next.routing ?? "index.php");
     const php = next.php ?? { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
     setPhpVersion(php.version);
     setPhpMemory(php.memory_limit);
@@ -711,7 +698,7 @@ export function Operations({
               reset();
               select(i);
               onTabChange?.(i);
-              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : i === 11 ? () => loadApp() : reload);
+              action(i === 0 ? () => list() : i === 8 ? () => loadLog("access") : i === 10 ? () => loadSftp() : reload);
             }}
           >
             {t(name)}
@@ -1694,6 +1681,10 @@ export function Operations({
         )}
         {tab === 11 && (
           <>
+            <h3>{t("Routing PHP")}</h3>
+            <p>{t("Fallback dipakai bila berkas atau folder yang diminta tidak ditemukan di folder www. Berkas yang ada tetap dilayani langsung: skrip PHP dijalankan dan berkas statis dikirim apa adanya. Isi 404 untuk menonaktifkan fallback, atau jalur relatif .php seperti public/index.php.")}</p>
+            <label>{t("Fallback routing")}<input value={fallback} maxLength={200} onChange={(event) => setFallback(event.target.value)} /></label>
+            <button type="button" className="primary" onClick={saveRouting} disabled={busy}>{t("Simpan fallback")}</button>
             <h3>{t("Scan jenis aplikasi")}</h3>
             <p>{t("Scan hanya membaca nama dan metadata berkas di folder www; tidak menjalankan kode dan tidak mengubah berkas. Hasil deteksi bersifat informasi.")}</p>
             <button type="button" onClick={scanApp} disabled={busy}>{t("Scan jenis aplikasi")}</button>
@@ -1712,20 +1703,6 @@ export function Operations({
                 <p><small>{t("Dipindai {scanned} entri; dilewati {skipped}.", { scanned: appScan.scanned, skipped: appScan.skipped })}{appScan.truncated ? " " + t("Hasil dipotong karena batas scan.") : ""}</small></p>
               </div>
             )}
-            <h3>{t("Aplikasi situs")}</h3>
-            <p>{t("Versi aplikasi terpasang dan rilis bertahap yang tersedia di server. Perbaikan berkas inti membuat snapshot lokal lebih dulu.")}</p>
-            {appInfo === null && <p>{t("Memuat informasi aplikasi…")}</p>}
-            {appInfo && !appInfo.managed && <p>{t("Aplikasi PHP kustom tidak memiliki rilis inti terkelola.")}</p>}
-            {appInfo && appInfo.managed && <>
-              <p><b>{appInfo.app}</b> · {appInfo.installed ? t("Terpasang") : t("Belum terpasang")}</p>
-              {appInfo.installed ? <>
-                <p>{t("Versi terpasang:")} <code>{appInfo.version ?? t("tidak diketahui")}</code></p>
-                <p>{t("Versi rilis bertahap:")} <code>{appInfo.release_version ?? t("tidak tersedia")}</code>{appInfo.update_available ? " · " + t("Pembaruan tersedia") : ""}</p>
-                {appInfo.missing.length > 0 && <p>{t("Berkas inti hilang:")} {appInfo.missing.join(", ")}</p>}
-                <p>{t("Perbaikan menyalin ulang berkas inti dari rilis bertahap setelah backup lokal. Konfigurasi dan data situs dipertahankan.")}</p>
-                <button type="button" onClick={repairApp} disabled={busy || !appInfo.release_version}>{t("Pulihkan berkas inti")}</button>
-              </> : <p>{t("Aplikasi belum terpasang atau berkas konfigurasi penandanya tidak ditemukan.")}</p>}
-            </>}
           </>
         )}
       </fieldset>

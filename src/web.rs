@@ -194,9 +194,34 @@ fn open_database(path: &std::path::Path) -> Result<Connection, String> {
         .map_err(|e| format!("mengatur pragma: {e}"))?;
     db.execute_batch(include_str!("schema.sql"))
         .map_err(|e| format!("migrasi skema: {e}"))?;
+    migrate_site_schema(&db)?;
     db.execute_batch(include_str!("upgrade.sql"))
         .map_err(|e| format!("migrasi upgrade: {e}"))?;
     Ok(db)
+}
+
+/// Drop the retired per-site application type column from older panel databases.
+fn migrate_site_schema(db: &Connection) -> Result<(), String> {
+    let has_app: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sites') WHERE name='app')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("memeriksa skema situs: {e}"))?;
+    if !has_app {
+        return Ok(());
+    }
+    db.execute_batch(
+        "BEGIN IMMEDIATE;
+         DROP TRIGGER IF EXISTS deployment_freeze;
+         ALTER TABLE sites DROP COLUMN app;
+         CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
+         WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
+         BEGIN SELECT RAISE(ABORT,'deployed site'); END;
+         COMMIT;",
+    )
+    .map_err(|e| format!("migrasi kolom aplikasi situs: {e}"))
 }
 
 fn database() -> Result<Connection, String> {
@@ -249,7 +274,7 @@ pub fn demo() -> Result<(), String> {
         .map_err(|_| "Demo already initialized or database unavailable")?;
         credentials.push((name, password));
     }
-    tx.execute_batch("INSERT INTO sites(domain,owner,app,mode) VALUES ('aksara.example',3,'WordPress','Container'),('toko.aksara.example',3,'Laravel','Native'),('selaras.example',4,'PHP','Native'),('bumi.example',5,'Laravel','Container');").map_err(|e|e.to_string())?;
+    tx.execute_batch("INSERT INTO sites(domain,owner,mode) VALUES ('aksara.example',3,'Container'),('toko.aksara.example',3,'Native'),('selaras.example',4,'Native'),('bumi.example',5,'Container');").map_err(|e|e.to_string())?;
     tx.execute_batch(include_str!("upgrade.sql"))
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;

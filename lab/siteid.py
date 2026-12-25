@@ -1,6 +1,6 @@
 """What identifies a provisioned site. Runtime-only fields of the descriptor (staging flag, database socket)
 change over a site's life and must never decide whether a marker or a snapshot belongs to the site."""
-IDENTITY = ('linux_user', 'site', 'domain', 'database', 'app', 'backend', 'socket', 'volume')
+IDENTITY = ('linux_user', 'site', 'domain', 'database', 'backend', 'socket', 'volume')
 
 
 def identity(site):

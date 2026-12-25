@@ -42,7 +42,7 @@ const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang
   "WordPress", "Laravel", "CodeIgniter", "Yii", "PHP kustom", "HTML statis", "Kosong / tidak terdeteksi"]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
-for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "src/mfa.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs", "lab/cron.py", "lab/dirprotect.py", "lab/ipblock.py", "lab/sitelogs.py", "lab/bwhistory.py", "lab/aliases.py", "lab/dbextra.py", "lab/dbusers.py", "lab/appmanager.py", "lab/appscan.py", "lab/phpconfig.py", "lab/certupload.py", "lab/sftpauth.py"]) {
+for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "src/mfa.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs", "lab/cron.py", "lab/dirprotect.py", "lab/ipblock.py", "lab/sitelogs.py", "lab/bwhistory.py", "lab/aliases.py", "lab/dbextra.py", "lab/dbusers.py", "lab/appscan.py", "lab/routing.py", "lab/phpconfig.py", "lab/certupload.py", "lab/sftpauth.py"]) {
   const file = path.join(uiDir, "..", f);
   const quote = f.endsWith(".py") ? /'([A-Z][^'{}]{8,}\.)'/g : /"([A-Z][^"]{8,}\.)"/g;
   const source = fs.readFileSync(file, "utf8");

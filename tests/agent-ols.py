@@ -31,8 +31,9 @@ def raises(fn, what):
 
 
 def model(name='hp_panel_1', domain='shop.test', **extra):
-    return dict(dict(name=name, domain=domain, socket=f'/run/hera/{name}/php.sock', entry='/app/index.php', cert=None,
-                     restore=None, staging=False, htpasswd=None, wordpress=False), **extra)
+    return dict(dict(name=name, domain=domain, socket=f'/run/hera/{name}/php.sock', gateway='/app/front.php',
+                     docroot='/data/www', fallback='index.php', cert=None, restore=None, staging=False,
+                     htpasswd=None, redirects=[], protect=[], blocked_ips=[], aliases=[]), **extra)
 
 
 root = tmp / 'rev'
@@ -41,10 +42,10 @@ text = ols.render([shop], root)
 vh = text['vhosts/hp_panel_1/vhconf.conf']
 conf = text['httpd_config.conf']
 
-# One site: FastCGI to its own socket, entry only at "/", everything else refused.
+# One site: FastCGI to its own socket, every request through the generic PHP gateway.
 check('address UDS://run/hera/hp_panel_1/php.sock' in vh, 'FastCGI to the site socket')
-check('docRoot /app/' in vh and 'RewriteRule ^/$ /index.php [L]' in vh, 'the front controller serves only /')
-check(vh.split('\nEND_rules')[0].endswith('RewriteRule .* - [F]'), 'everything else is refused')
+check('docRoot /app/' in vh and '[E=HERA_DOCROOT:/data/www]' in vh and '[E=HERA_FALLBACK:index.php]' in vh, 'gateway and site document root')
+check('RewriteRule .* /front.php [L,QSA]' in vh and 'RewriteRule ^/front\\.php$ - [L]' in vh, 'all routes reach the front controller')
 check('maxConns 3' in vh and 'allowSymbolLink 0' in vh, 'limits and no symlinks')
 check('persistConn 0' in vh and 'persistConn 1' not in vh, 'no persistent FastCGI connections that can exhaust PHP-FPM children')
 check('context / {\n  location /app/\n  allowBrowse 1\n}' in vh, 'site root context uses a browsable location')
@@ -65,37 +66,33 @@ two = ols.render([shop, model('hp_panel_2', 'other.test')], root)
 check('hera-hp_panel_2' in two['vhosts/hp_panel_2/vhconf.conf'] and 'hera-hp_panel_2' not in two['vhosts/hp_panel_1/vhconf.conf'], 'each site has its own processor')
 check('php.sock' in two['vhosts/hp_panel_2/vhconf.conf'] and '/hp_panel_1/' not in two['vhosts/hp_panel_2/vhconf.conf'], 'and its own socket')
 
-# WordPress: only whitelisted assets are served from the shared release, never a script.
-wp = ols.render([model(wordpress=True, entry='/data/www/index.php')], root)['vhosts/hp_panel_1/vhconf.conf']
-check('context /wp-includes/' in wp and 'context /wp-content/themes/' in wp, 'asset folders are served')
-check('location /opt/hera/releases/wordpress/wp-includes/' in wp, 'from the shared release')
-check('RewriteCond %{REQUEST_URI} ^/(wp-includes|wp-content/themes)/.+\\.(css|js|png|svg|webp|woff2|jpg|gif)$' in wp, 'only these extensions')
-check(wp.index('RewriteCond %{REQUEST_URI}') < wp.rindex('RewriteRule .* - [F]'), 'the whitelist comes before the refusal')
-check('docRoot /data/www/' in wp, 'entry point of the app')
-laravel = ols.render([model(entry='/data/www/public/index.php')], root)['vhosts/hp_panel_1/vhconf.conf']
-check('docRoot /data/www/public/' in laravel, 'Laravel serves from public/')
+# Generic PHP sites can use a release document root and a custom relative fallback.
+custom = ols.render([model(docroot='/data/.hera-releases/' + 'a' * 40 + '-' + 'b' * 10, fallback='public/index.php')], root)['vhosts/hp_panel_1/vhconf.conf']
+check('[E=HERA_DOCROOT:/data/.hera-releases/' + 'a' * 40 + '-' + 'b' * 10 + ']' in custom, 'release document root')
+check('[E=HERA_FALLBACK:public/index.php]' in custom, 'custom fallback')
+check('[E=HERA_FALLBACK:404]' in ols.render([model(fallback='404')], root)['vhosts/hp_panel_1/vhconf.conf'], 'fallback can be disabled')
 
 # Restore guard: only the agent's private header gets through.
 token = 'ab' * 16
 guarded = ols.render([model(restore=token)], root)['vhosts/hp_panel_1/vhconf.conf']
 check(f'RewriteCond %{{HTTP:X-Hera-Restore}} !^{token}$' in guarded, 'restore guard on the header')
-check(guarded.index('X-Hera-Restore') < guarded.index('RewriteRule ^/$'), 'checked before anything is served')
+check(guarded.index('X-Hera-Restore') < guarded.index('RewriteRule .* /front.php'), 'checked before anything is served')
 redirected = ols.render([model(redirects=[
     {'from': '/promo', 'to': '/baru', 'status': 301},
     {'from': '/lama/*', 'to': 'https://example.org/base', 'status': 302},
 ])], root)['vhosts/hp_panel_1/vhconf.conf']
 check(r'RewriteRule ^/promo$ /baru [R=301,L,QSA]' in redirected, 'exact redirect rule')
 check(r'RewriteRule ^/lama/(.*)$ https://example.org/base/$1 [R=302,L,QSA]' in redirected, 'prefix redirect rule')
-check(redirected.index('RewriteRule ^/promo$') < redirected.rindex('RewriteRule .* - [F]'), 'redirects run before the refusal')
+check(redirected.index('RewriteRule ^/promo$') < redirected.rindex('RewriteRule .* /front.php'), 'redirects run before the fallback rewrite')
 protected = ols.render([model(protect=[dict(path='/', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')],
                               blocked_ips=['203.0.113.0/24', '2001:db8::/32'])], root)['vhosts/hp_panel_1/vhconf.conf']
 check('realm hera-protect-hp_panel_1 {' in protected and 'location /var/lib/hera-agent/hp_panel_1.protect.htpasswd' in protected, 'protect realm')
 check('realm hera-protect-hp_panel_1\n  authName Protected\n  required valid-user' in protected, 'root protection auth')
 check('accessControl {\n  deny 203.0.113.0/24\n  deny 2001:db8::/32\n}' in protected, 'IP deny rules')
 prefix_protected = ols.render([model(protect=[dict(path='/members', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')])], root)['vhosts/hp_panel_1/vhconf.conf']
-check('context /members {\n  location /app/index.php\n  allowBrowse 1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
+check('context /members {\n  location /app/front.php\n  allowBrowse 1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
 check('scriptHandler {\n  add fcgi:hera-hp_panel_1 php\n}' in prefix_protected, 'FastCGI script handler')
-check(prefix_protected.index('RewriteRule ^/members(?:/.*)?$ - [L]') < prefix_protected.rindex('RewriteRule .* - [F]'), 'protected paths pass rewrite before refusal')
+check(prefix_protected.index('RewriteRule ^/members(?:/.*)?$ - [L]') < prefix_protected.rindex('RewriteRule .* /front.php'), 'protected paths pass rewrite before fallback')
 check('accesslog /var/log/hera-sites/hp_panel_1.access.log {' in protected, 'per-site access log')
 check('errorlog /var/log/hera-sites/hp_panel_1.error.log {' in protected, 'per-site error log')
 check('mime /usr/local/lsws/conf/mime.properties' in ols.render([model()], root)['httpd_config.conf'], 'mime map for runtime startup')
@@ -113,7 +110,8 @@ check('map hp_panel_2 staging.shop.test' in both['httpd_config.conf'].split('lis
 check('map hp_panel_2-probe staging.shop.test' in both['httpd_config.conf'].split('listener hera-probe')[1], 'probe listener maps the probe site')
 check('virtualhost hp_panel_2-probe' in both['httpd_config.conf'], 'both are declared')
 closed = ols.render([model('hp_panel_2', 'staging.shop.test', staging=True)], root)['vhosts/hp_panel_2/vhconf.conf']
-check('realm' not in closed and 'RewriteRule ^/$' not in closed and 'RewriteRule .* - [F]' in closed, 'no password yet: closed, never open')
+check('realm' not in closed and 'RewriteRule ^/$' not in closed and 'RewriteRule .* - [F]' in closed
+      and 'RewriteRule .* /front.php' not in closed, 'no password yet: closed, never open')
 
 # HTTPS: only sites with a certificate are on the secure listener, which carries its own certificate.
 cert = tmp / 'tls' / 'hp_panel_1'
@@ -130,8 +128,11 @@ for bad in ('shop.test\nmap evil *', 'a b.test', 'shop.test;', '-x.test', 'x' * 
     raises(lambda bad=bad: ols.render([model(domain=bad)], root), 'domain ' + repr(bad))
 for bad in ('HP', '1abc', 'a-b', 'a\nb', ''):
     raises(lambda bad=bad: ols.render([model(name=bad)], root), 'name ' + repr(bad))
-for field, bad in (('socket', '/run/x y/php.sock'), ('socket', 'relative.sock'), ('entry', '/app/../etc/index.php'),
-                   ('entry', '/app/index.php\n}'), ('restore', 'abc"; deny'), ('restore', 'zz' * 16)):
+for field, bad in (('socket', '/run/x y/php.sock'), ('socket', 'relative.sock'),
+                   ('gateway', '/app/../etc/front.php'), ('gateway', '/app/front.php\n}'),
+                   ('docroot', '/data/../etc'), ('docroot', '/data/www\n}'),
+                   ('fallback', '../index.php'), ('fallback', 'index.html'), ('fallback', '404\n'),
+                   ('restore', 'abc"; deny'), ('restore', 'zz' * 16)):
     raises(lambda f=field, b=bad: ols.render([model(**{f: b})], root), field + ' ' + repr(bad))
 raises(lambda: ols.render([model(cert=Path('/tmp/a b'))], root), 'certificate path')
 

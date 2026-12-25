@@ -2,7 +2,9 @@
 from http.client import HTTPConnection
 import json
 import os
+import pwd
 from pathlib import Path
+import secrets
 import stat
 import time
 
@@ -44,10 +46,10 @@ def op(cookie, site, kind, payload):
     raise AssertionError('operation timeout')
 
 
-def http_ok(domain, version=None):
+def http_ok(domain, version=None, path='/'):
     conn = HTTPConnection('127.0.0.1', 18788, timeout=10)
     try:
-        conn.request('GET', '/', headers={'Host': domain + ':18788'})
+        conn.request('GET', path, headers={'Host': domain + ':18788'})
         response = conn.getresponse()
         body = response.read()
         assert response.status == 200 and body, (response.status, body[:120])
@@ -64,6 +66,11 @@ def pool(name):
 
 def main():
     admin = login('admin')
+    probe = Path('/srv/hera/sites/hp_panel_3/www') / ('php-version-' + secrets.token_hex(4) + '.php')
+    probe.write_text("<?php header('Content-Type: application/json'); echo json_encode(['php' => PHP_VERSION]);")
+    owner = pwd.getpwnam('hp_panel_3')
+    os.chown(probe, owner.pw_uid, owner.pw_gid)
+    probe.chmod(0o644)
     try:
         assert op(admin, 3, 'info', {})['php'] == DEFAULTS
         settings = dict(version='8.3', memory_limit=96, upload_max_filesize=12, post_max_size=16, max_execution_time=45)
@@ -76,7 +83,7 @@ def main():
             assert line in text, (line, text)
         state = Path('/var/lib/hera-agent/hp_panel_3.php.json')
         assert stat.S_IMODE(state.stat().st_mode) == 0o600 and state.stat().st_uid == 0
-        http_ok('selaras.example', '8.3')
+        http_ok('selaras.example', '8.3', '/' + probe.name)
         for bad in [dict(settings, post_max_size=4), dict(settings, memory_limit=16),
                     dict(settings, upload_max_filesize=1.5), dict(settings, version='8.2'),
                     {key: value for key, value in settings.items() if key != 'max_execution_time'}]:
@@ -86,12 +93,12 @@ def main():
         assert op(admin, 3, 'php_config', upgraded)['php'] == upgraded
         assert op(admin, 3, 'info', {})['php'] == upgraded
         assert (Path('/var/lib/hera-lab/php/hp_panel_3/usr/sbin/php-fpm8.4')).is_file()
-        http_ok('selaras.example', '8.4')
+        http_ok('selaras.example', '8.4', '/' + probe.name)
         assert op(admin, 3, 'php_config', DEFAULTS)['php'] == DEFAULTS
         assert not state.exists()
         assert 'php_admin_value[memory_limit] = 64M' in pool('hp_panel_3').read_text()
         assert 'php_admin_value[post_max_size] = 8M' in pool('hp_panel_3').read_text()
-        http_ok('selaras.example', '8.3')
+        http_ok('selaras.example', '8.3', '/' + probe.name)
 
         # Container mode rebuilds the per-site image from the updated root filesystem, including PHP 8.4.
         assert op(admin, 1, 'info', {})['php'] == DEFAULTS
@@ -111,6 +118,7 @@ def main():
                 op(admin, site, 'php_config', DEFAULTS)
             except Exception as error:
                 print('cleanup failed for site', site, error)
+        probe.unlink(missing_ok=True)
         api('POST', 'logout', {}, admin, 204)
 
 

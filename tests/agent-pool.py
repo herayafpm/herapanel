@@ -111,7 +111,7 @@ db = sqlite3.connect(':memory:')
 db.row_factory = sqlite3.Row
 db.executescript((LAB.parent / 'src/schema.sql').read_text())
 db.executescript("""INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-');
-INSERT INTO sites(id,domain,owner,app,mode) VALUES(1,'a.test',1,'PHP','Native'),(2,'b.test',1,'PHP','Native'),(3,'c.test',1,'PHP','Native');
+INSERT INTO sites(id,domain,owner,mode) VALUES(1,'a.test',1,'Native'),(2,'b.test',1,'Native'),(3,'c.test',1,'Native');
 INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,100,256,1,32,'ready'),(2,100,256,1,32,'ready'),(3,100,256,1,32,'ready');""")
 for site in (1, 2, 3):
     db.execute("INSERT INTO operations(site,actor,session,generation,kind,payload) VALUES(?,1,'s',1,'backup','{\"secret\":1}')", (site,))

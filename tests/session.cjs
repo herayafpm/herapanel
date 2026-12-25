@@ -109,7 +109,6 @@ async function test() {
     const login = await signIn(acct.name, acct.password);
     const site = {
       domain: "one.example",
-      app: "PHP",
       mode: "Container",
       owner: id,
     };

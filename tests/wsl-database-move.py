@@ -87,9 +87,9 @@ with tempfile.TemporaryDirectory(prefix='hera-dbmove-test-') as temp:
           (1,'admin','admin','-'),(2,'customer','customer','-'),(3,'other','customer','-');
           INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'test',10,100);
           INSERT INTO subscriptions(uid,plan) VALUES(2,1),(3,1);
-          INSERT INTO sites(id,domain,owner,app,mode) VALUES
-          (1,'one.example',2,'PHP','Native'),(2,'two.example',2,'PHP','Native'),
-          (3,'other.example',3,'PHP','Native');
+          INSERT INTO sites(id,domain,owner,mode) VALUES
+          (1,'one.example',2,'Native'),(2,'two.example',2,'Native'),
+          (3,'other.example',3,'Native');
           INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES
           (1,50,256,1,32,'ready'),(2,50,256,1,32,'ready'),(3,50,256,1,32,'ready');
           INSERT INTO dbmodes(owner,wanted,actual,ram,state) VALUES(2,'Dedicated','Shared',256,'running');""")

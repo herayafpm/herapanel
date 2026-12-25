@@ -24,7 +24,6 @@ type Item = {
   ram?: number;
   tasks?: number;
   volume?: number;
-  app?: string;
   mode?: string;
   ownerId?: number;
   owner?: string;
@@ -462,12 +461,12 @@ function Dashboard({
   }
   const show = (k: Kind) => {
     const rows = lists[k].filter((x) =>
-      [x.name, x.domain, x.app, x.mode, x.package, x.owner, x.by].some((s) =>
+      [x.name, x.domain, x.mode, x.package, x.owner, x.by].some((s) =>
         s?.toLowerCase().includes(q),
       ),
     );
     const cols = {
-      site: [t("Domain"), t("Aplikasi"), t("Isolasi"), t("Status")],
+      site: [t("Domain"), t("Isolasi"), t("Status")],
       account: [t("Akun"), t("Paket"), t("Situs"), t("Status")],
       plan: [t("Paket"), t("Batas situs"), t("Disk"), t("Akun")],
     }[k];
@@ -521,8 +520,14 @@ function Dashboard({
                 </>
               ) : (
                 <>
-                  <span>{x.app || x.package}</span>
-                  <span>{x.mode || x.used + " / " + x.slots}</span>
+                  {k === "account" ? (
+                    <>
+                      <span>{x.package}</span>
+                      <span>{x.used + " / " + x.slots}</span>
+                    </>
+                  ) : (
+                    <span>{x.mode}</span>
+                  )}
                   <span className={"pill " + (off || deleting ? "warn" : "")}>
                     <span className="dot" />
                     {deleting
@@ -788,20 +793,17 @@ function Dashboard({
                   </div>
                 )}
                 <div className="distribution">
-                  {(["app", "mode"] as const).map((key) => {
-                    const buckets = (
-                      key === "app"
-                        ? ["WordPress", "Laravel", "PHP"]
-                        : ["Native", "Container"]
-                    ).map((name, n) => ({
+                  {(["mode"] as const).map((key) => {
+                    const buckets = ["Native", "Container"]
+                    .map((name, n) => ({
                       name,
                       count: me.sites.filter((s) => s[key] === name).length,
-                      color: ["var(--blue)", "#12aa91", "#a483ef"][n],
+                      color: ["var(--blue)", "#12aa91"][n],
                     }));
                     return (
                       <div className="card content" key={key}>
                         <h2>
-                          {key === "app" ? t("Aplikasi situs") : t("Profil isolasi")}
+                          {t("Profil isolasi")}
                         </h2>
                         <div className="bars">
                           {buckets.map((b) => (
@@ -854,7 +856,7 @@ function SitePicker({ sites, close, choose }: { sites: Item[]; close: () => void
       <div className="row between"><h2 id="site-picker-title">{t("Pilih situs")}</h2><button className="icon" onClick={close} aria-label={t("Tutup")}><Icon name="x" /></button></div>
       <p>{t("Pilih situs yang ingin dikelola.")}</p>
       <div className="site-picker-list">
-        {sites.map((site) => <button key={site.id} onClick={() => choose(site)}><span><b>{site.domain}</b><small>{site.app} · {site.mode}</small></span><Icon name="chev" /></button>)}
+        {sites.map((site) => <button key={site.id} onClick={() => choose(site)}><span><b>{site.domain}</b><small>{site.mode}</small></span><Icon name="chev" /></button>)}
       </div>
     </section>
   );
@@ -920,7 +922,6 @@ function Editor({
         owner,
         domain: d.domain,
         mode: d.mode ?? x?.mode ?? "Container",
-        app: d.app,
       });
   }
   const active = owners.find((a) => a.id === owner);
@@ -931,12 +932,12 @@ function Editor({
           {edit.deploy ? t("Terapkan") : remove ? t("Hapus") : x ? t("Edit") : t("Tambah")} {t(titles[kind])}
         </h2>
         {edit.deploy ? (<>
-          <p>{x?.domain} · {x?.app} · {x?.mode}</p>
+          <p>{x?.domain} · {x?.mode}</p>
           <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" defaultValue={x?.cpu ?? 50} required /></label>
           <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" defaultValue={x?.ram ?? 512} required /></label>
           <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
           <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" defaultValue={x?.tasks ?? 128} required /></label>
-          <p>{t("Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain, aplikasi dan mode dikunci setelah penerapan.")}</p>
+          <p>{t("Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain dan mode dikunci setelah penerapan.")}</p>
         </>) : remove && kind === "site" ? (<>
           <p>
             {t("Hapus")} <b>{x?.domain}</b>?{" "}
@@ -990,14 +991,6 @@ function Editor({
               {active?.package} · {active?.used} {t("dari")} {active?.slots} {t("situs")}
             </p>
             <label>
-              {t("Aplikasi")}
-              <select name="app" defaultValue={x?.app}>
-                {["WordPress", "PHP", "Laravel"].map((a) => (
-                  <option key={a}>{a}</option>
-                ))}
-              </select>
-            </label>
-            <label>
               {t("Isolasi")}
               <select
                 name="mode"
@@ -1008,7 +1001,7 @@ function Editor({
                 <option>Native</option>
               </select>
             </label>
-            <p>{t("Native hanya untuk aplikasi internal yang disetujui admin.")}</p>
+            <p>{t("Native hanya untuk situs internal yang disetujui admin.")}</p>
           </>
         ) : kind === "plan" ? (
           <>

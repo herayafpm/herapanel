@@ -81,31 +81,41 @@ pub async fn configure(
         let exists = |sql: &str, id: i64| -> Result<bool> {
             db.query_row(sql, [id], |r| r.get(0)).map_err(|_| ERR)
         };
-        allowed(exists("SELECT EXISTS(SELECT 1 FROM deployments WHERE site=?)", site)?)?;
+        allowed(exists(
+            "SELECT EXISTS(SELECT 1 FROM deployments WHERE site=?)",
+            site,
+        )?)?;
         let mut shown = None;
         match input.action.as_str() {
             "get" => {}
             "create" => {
                 // Staging of staging, a second staging, and a site on its way out are all refused.
-                allowed(!exists("SELECT EXISTS(SELECT 1 FROM stagings WHERE site=?1 OR production=?1)", site)?)?;
-                allowed(!exists("SELECT EXISTS(SELECT 1 FROM deletions WHERE site=?)", site)?)?;
-                let (domain, owner, app, mode): (String, i64, String, String) = db
+                allowed(!exists(
+                    "SELECT EXISTS(SELECT 1 FROM stagings WHERE site=?1 OR production=?1)",
+                    site,
+                )?)?;
+                allowed(!exists(
+                    "SELECT EXISTS(SELECT 1 FROM deletions WHERE site=?)",
+                    site,
+                )?)?;
+                let (domain, owner, mode): (String, i64, String) = db
                     .query_row(
-                        "SELECT s.domain,s.owner,s.app,s.mode FROM sites s JOIN members m ON m.id=s.owner
+                        "SELECT s.domain,s.owner,s.mode FROM sites s JOIN members m ON m.id=s.owner
                          WHERE s.id=? AND m.blocked=0",
                         [site],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .optional()
                     .map_err(|_| ERR)?
                     .ok_or(DENY)?;
-                let name = input
-                    .domain
-                    .map_or_else(|| format!("staging.{domain}"), |d| d.trim().to_ascii_lowercase());
+                let name = input.domain.map_or_else(
+                    || format!("staging.{domain}"),
+                    |d| d.trim().to_ascii_lowercase(),
+                );
                 if !domain_ok(&name) || name == domain {
                     return Err(INVALID);
                 }
-                let id = insert_site(&db, &name, owner, &app, &mode)?;
+                let id = insert_site(&db, &name, owner, &mode)?;
                 db.execute(
                     "INSERT INTO deployments(site,cpu,ram,disk,tasks) VALUES(?,?,?,?,?)",
                     params![id, CPU, RAM, DISK, TASKS],

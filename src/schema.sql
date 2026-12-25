@@ -1,6 +1,6 @@
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,role TEXT NOT NULL CHECK(role IN ('admin','reseller','customer')),parent INTEGER REFERENCES users(id),digest TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sites(id INTEGER PRIMARY KEY,domain TEXT UNIQUE NOT NULL,owner INTEGER NOT NULL REFERENCES users(id),app TEXT NOT NULL,mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sites(id INTEGER PRIMARY KEY,domain TEXT UNIQUE NOT NULL,owner INTEGER NOT NULL REFERENCES users(id),mode TEXT NOT NULL);
 -- Retained backups and external settings are keyed by site ID, so deleted IDs must not be reused.
 CREATE TABLE IF NOT EXISTS retired_site_ids(id INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS retire_site_id AFTER DELETE ON sites BEGIN
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS deployments(
  generation INTEGER NOT NULL DEFAULT 1,
  message TEXT NOT NULL DEFAULT ''
 );
-CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,app,mode ON sites
+CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
 WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
 BEGIN SELECT RAISE(ABORT,'deployed site'); END;
 

@@ -332,8 +332,6 @@ def usage_from_db(db, config=Path('/etc/hera')):
             found.setdefault(mid, []).append(f'{n} {text}')
     sites = count('SELECT count(*) FROM deployments')
     note('mariadb', sites, 'situs terpasang memakai database.')
-    note('wordpress', count("SELECT count(*) FROM sites WHERE app='WordPress'"), 'situs WordPress masih ada.')
-    note('laravel', count("SELECT count(*) FROM sites WHERE app='Laravel'"), 'situs Laravel masih ada.')
     note('git', count('SELECT count(*) FROM hooks WHERE enabled=1'), 'situs memakai deploy otomatis Git.')
     mailboxes = count('SELECT count(*) FROM mail_domains')
     note('mail', mailboxes, 'domain email aktif.')

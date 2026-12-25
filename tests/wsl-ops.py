@@ -45,6 +45,10 @@ for actor in ['selaras','studio','admin']:
         post('ops',dict(site=3,kind='logs',payload={'log':'access'}),403)
         post('logout',{},204)
 
+# Use the 404 fallback in this suite so removed redirects/aliases/protection stay observable as 404.
+assert op(3, 'routing', fallback='404')['routing'] == '404'
+assert op(3, 'info')['routing'] == '404'
+
 for sid in (1,3):
     path='test-'+secrets.token_hex(5)+'.txt'
     content=base64.b64encode(b'A'*50000).decode()
@@ -222,8 +226,8 @@ try:
     assert guarded('/members/anak')[0] == 401
     assert guarded('/')[0] == 200
     assert guarded('/members', 'tester:salah')[0] == 401
-    assert guarded('/members', 'tester:Password123!')[0] == 200
-    assert guarded('/members/anak', 'tester:Password123!')[0] == 200
+    assert guarded('/members', 'tester:Password123!')[0] == 404
+    assert guarded('/members/anak', 'tester:Password123!')[0] == 404
     assert guarded('/rahasia', 'tester:Password123!')[0] == 404
     assert op(3, 'protect', paths=[], users=[])['protect'] == {'paths': [], 'users': []}
     assert guarded('/members')[0] == 404
@@ -292,5 +296,9 @@ post('ops',dict(site=3,kind='resize',payload={'size':1}),400)
 assert 'error' in op(3,'dns')
 assert 'error' in op(3,'https')
 assert 'error' in op(3,'publish',branch='main',commit='0'*40)
-print('PASS invalid resize, DNS, HTTPS and Git guards')
+assert 'error' in op(3,'routing',fallback='../index.php')
+assert 'error' in op(3,'routing',fallback='index.html')
+assert op(3, 'routing', fallback='index.php')['routing'] == 'index.php'
+assert op(3, 'info')['routing'] == 'index.php'
+print('PASS invalid resize, DNS, HTTPS, routing and Git guards')
 post('logout',{},204)

@@ -20,7 +20,7 @@ import siterestore as restore
 def exercise(root):
     name = 'hp_panel_1'
     site = dict(linux_user=name, site='fixture.example', domain='fixture.example', database=name,
-                app='PHP', backend='systemd', socket=str(root/'php.sock'), volume=str(root/'volume'),
+                backend='systemd', socket=str(root/'php.sock'), volume=str(root/'volume'),
                 dbsock=str(root/'test.sock'))
     volume = Path(site['volume'])
     volume.mkdir()

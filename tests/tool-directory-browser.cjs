@@ -7,8 +7,8 @@ const assert = require("node:assert/strict");
 
 const root = path.resolve(__dirname, "..", "ui");
 const sites = [
-  { id: 1, domain: "one.example", owner: "customer", ownerId: 2, app: "PHP", mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
-  { id: 2, domain: "two.example", owner: "other", ownerId: 3, app: "WordPress", mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
+  { id: 1, domain: "one.example", owner: "customer", ownerId: 2, mode: "Native", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
+  { id: 2, domain: "two.example", owner: "other", ownerId: 3, mode: "Container", state: "ready", cpu: 50, ram: 256, volume: 1, tasks: 64 },
 ];
 const admin = { id: 1, name: "admin", role: "admin", linux: true, mail: true, phpmyadmin: "http://127.0.0.1:19444/", sites, accounts: [{ id: 2, name: "customer", role: "customer", used: 2, slots: 5, disk: 10, package: "Basic" }], plans: [] };
 const customer = { id: 2, name: "customer", role: "customer", linux: true, mail: false, phpmyadmin: "http://127.0.0.1:19444/", sites: [sites[0]],
@@ -47,7 +47,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let databaseUsers = [];
   let extraDatabases = [];
   let backupSchedule = { hours: 0, next: 0, keep: 0 };
-  let appInfoData = { app: "WordPress", managed: true, installed: true, version: "7.1", release_version: "7.2", update_available: true, missing: ["wp-settings.php"] };
+  let routing = "index.php";
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
@@ -125,6 +125,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           if (body.kind === "protect") protect = { paths: body.payload.paths, users: body.payload.users.map((user) => user.name) };
           if (body.kind === "ip_block") blockedIps = body.payload.ips;
           if (body.kind === "php_config") phpInfo = body.payload;
+          if (body.kind === "routing") routing = body.payload.fallback;
           if (body.kind === "schedule") backupSchedule = { ...backupSchedule, ...body.payload };
           return route.fulfill({ json: { job: 1 } });
         }
@@ -182,18 +183,14 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         if (body.kind === "schedule") return route.fulfill({ json: { state: "done", result: { message: "Jadwal backup tersimpan." } } });
         if (body.kind === "prune_snapshots") return route.fulfill({ json: { state: "done", result: { removed: 2, message: "Snapshot lama dihapus." } } });
-        if (body.kind === "app_info") {
-          return route.fulfill({ json: { state: "done", result: appInfoData } });
+        if (body.kind === "routing") {
+          return route.fulfill({ json: { state: "done", result: { routing, message: "Fallback routing tersimpan." } } });
         }
         if (body.kind === "app_scan") {
           return route.fulfill({ json: { state: "done", result: {
             findings: [{ id: "wordpress", label: "WordPress", category: "framework", language: "php", version: "7.2", evidence: ["wp-includes/version.php", "wp-config.php"] }],
             scanned: 12, skipped: 1, entries: 10, truncated: false, time: 1700000000,
           } } });
-        }
-        if (body.kind === "app_repair") {
-          appInfoData = { ...appInfoData, version: "7.2", update_available: false, missing: [] };
-          return route.fulfill({ json: { state: "done", result: { info: appInfoData, snapshot: "a".repeat(64), message: "Berkas inti aplikasi dipulihkan." } } });
         }
         if (["sftp_accounts", "sftp_save", "sftp_delete", "sftp_key_add", "sftp_key_delete", "sftp_host_rotate"].includes(body.kind)) {
           const request = opsRequests.filter((entry) => entry.kind === body.kind && entry.site === body.site).at(-1);
@@ -251,7 +248,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         return route.fulfill({ json: { state: "done", result: {
           git: linked, git_fetch: false, release: "", rollback: false, external: false,
           public: { dns: false, tls: "none" }, schedule: backupSchedule, snapshots: (opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset === 20 ? ["b".repeat(64)] : Array.from({ length: 20 }, (_, i) => i === 0 ? "a".repeat(64) : i.toString(16).padStart(2, "0").repeat(32))).map((id) => ({ id, time: "2024-01-01T00:00:00Z", copied: false })),
-          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo, aliases: domainAliases } : {}),
+          ...(body.kind === "info" ? { snapshot_total: 21, snapshot_offset: opsRequests.filter((entry) => entry.kind === "info").at(-1)?.payload?.snapshot_offset ?? 0, cron: cronJobs, protect, ips: blockedIps, php: phpInfo, aliases: domainAliases, routing } : {}),
           ...(body.kind === "restore_file" ? { restored: "www/index.php.restore-abc" } : {}),
           ...(body.kind === "restore" ? { restored: "restore-test" } : {}),
           ...(body.kind === "restore_full" ? { message: "Pemulihan simulasi selesai." } : {}),
@@ -817,20 +814,19 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "php_config").at(-1).payload, { version: "8.4", memory_limit: 128, upload_max_filesize: 16, post_max_size: 20, max_execution_time: 60 });
     assert.equal(await page.getByLabel("memory_limit (MiB)", { exact: true }).inputValue(), "128");
     assert.equal(await page.getByLabel("Versi PHP", { exact: true }).inputValue(), "8.4");
-    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Aplikasi", exact: true }).click();
-    await page.getByRole("heading", { name: "Aplikasi situs", exact: true }).waitFor();
+    await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Routing & scan", exact: true }).click();
+    await page.getByRole("heading", { name: "Routing PHP", exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Fallback routing", { exact: true }).inputValue(), "index.php");
+    await page.getByLabel("Fallback routing", { exact: true }).fill("404");
+    await page.getByRole("button", { name: "Simpan fallback", exact: true }).click();
+    await page.getByText("Fallback routing tersimpan.").waitFor();
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "routing").at(-1).payload, { fallback: "404" });
+    assert.equal(await page.getByLabel("Fallback routing", { exact: true }).inputValue(), "404");
     await page.getByRole("button", { name: "Scan jenis aplikasi", exact: true }).click();
     await page.getByText("Scan aplikasi selesai.").waitFor();
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "app_scan").at(-1).payload, {});
     await page.getByText("wp-includes/version.php, wp-config.php").waitFor();
-    await page.locator("p").filter({ hasText: "Versi terpasang:" }).filter({ hasText: "7.1" }).waitFor();
-    await page.getByText("Pembaruan tersedia").waitFor();
-    await page.getByText("Berkas inti hilang:").filter({ hasText: "wp-settings.php" }).waitFor();
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "Pulihkan berkas inti", exact: true }).click();
-    await page.getByText("Berkas inti aplikasi dipulihkan.").waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "app_repair").at(-1).payload, {});
-    await page.locator("p").filter({ hasText: "Versi terpasang:" }).filter({ hasText: "7.2" }).waitFor();
+    await page.getByText("Versi: 7.2").waitFor();
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "SFTP", exact: true }).click();
     await page.getByRole("heading", { name: "Akun SFTP", exact: true }).waitFor();
     await page.locator("p").filter({ hasText: "Kunci host SSH SFTP:" }).filter({ hasText: "SHA256:" + "H".repeat(43) }).waitFor();

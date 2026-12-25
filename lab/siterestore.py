@@ -259,12 +259,10 @@ def stage_volume(work, site, state, source, size):
     try:
         require(source.is_dir() and not source.is_symlink(), 'Volume snapshot tidak ditemukan.')
         release = state['release']
-        app = site['app']
-        if release or app != 'PHP':
-            root = source / ('.hera-releases/'+release if release else 'www')
-            entry = root / ('public/index.php' if app == 'Laravel' else 'index.php')
-            require(entry.is_file() and entry.resolve().is_relative_to(source),
-                    'Entry point aplikasi tidak ditemukan dalam snapshot.')
+        if release:
+            root = source / ('.hera-releases/' + release)
+            require((root / 'index.php').is_file() and (root / 'index.php').resolve().is_relative_to(source),
+                    'Entry point rilis tidak ditemukan dalam snapshot.')
         require(not source.stat().st_mode & 0o022, 'Izin akar volume snapshot tidak valid.')
         cmd('cp', '-a', '--reflink=auto', '--', str(source) + '/.', mount, timeout=1800)
         user = pwd.getpwnam(site['linux_user'])

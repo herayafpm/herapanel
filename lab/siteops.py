@@ -18,7 +18,6 @@ import siteid
 from sitefiles import require, safe
 from database import endpoint
 import aliases
-import appmanager
 import appscan
 import bwhistory
 import cfdns
@@ -32,6 +31,7 @@ import isolation as linux
 import phpconfig
 import public_site
 import redirects
+import routing
 import sftpauth
 import sitelogs
 import webserver
@@ -45,10 +45,10 @@ def cmd(*argv, timeout=300, **kwargs):
     return subprocess.run(argv, check=True, timeout=timeout, stdout=subprocess.PIPE, **kwargs).stdout
 
 
-def local(name, kind, data, commit='', app='PHP'):
+def local(name, kind, data, commit=''):
     source = {'input':data} if isinstance(data,bytes) else {'stdin':data}
     raw = cmd(sys.executable,'-IB',Path(__file__).with_name('sitefiles.py'),name,kind,
-              **source,env=dict(os.environ,COMMIT=commit,HERA_APP=app))
+              **source,env=dict(os.environ,COMMIT=commit))
     result=json.loads(raw)
     if 'error' in result:
         raise ValueError(result['error'])
@@ -283,7 +283,7 @@ def _publish(site,kind,args,reload,auth):
                 'git','--git-dir=/var/lib/hera-git/'+name,'archive','--format=tar',commit],
                 stdout=f,timeout=90,check=True)
             f.seek(0)
-            new=local(name,'release',f,commit,site['app'])['release']
+            new=local(name,'release',f,commit)['release']
     auth()
     pointer.write_text(new)
     try:
@@ -340,7 +340,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
          AND (a.role='admin' OR (?=1 AND a.role IN ('customer','reseller') AND s.owner=a.id)))""",
          (job['site'],job['generation'],job['actor'],job['session'],
           job['kind'] in ('database_inspect', 'db_users', 'db_user_save', 'db_user_delete', 'db_extras', 'db_extra_create', 'db_extra_delete', 'bandwidth', 'cert_upload',
-                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases', 'app_info', 'app_repair', 'app_scan'))).fetchone()
+                          'sftp_accounts', 'sftp_save', 'sftp_delete', 'sftp_key_add', 'sftp_key_delete', 'aliases', 'routing', 'app_scan'))).fetchone()
         require(row and not row['stopped'],'Akses tidak lagi aktif.')
         return row
     row=auth()
@@ -358,17 +358,13 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
                     cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
-                    ips=ipblock.load(name), php=phpconfig.load(name), aliases=aliases.load(name, site['domain']))
-    if kind=='app_info':
-        require(data == {}, appmanager.ERROR_INFO)
-        return appmanager.info(site)
+                    ips=ipblock.load(name), php=phpconfig.load(name), aliases=aliases.load(name, site['domain']),
+                    routing=routing.load(name))
     if kind=='app_scan':
         require(data == {}, appscan.ERROR_SCAN)
         return appscan.scan(site)
-    if kind=='app_repair':
-        require(data == {}, appmanager.ERROR_REPAIR)
-        result = appmanager.repair(site, lambda current: backup(current, copy_external=False))
-        return {'info': result['info'], 'snapshot': result['snapshot'], 'message': 'Berkas inti aplikasi dipulihkan.'}
+    if kind=='routing':
+        return save_routing(site, data, reload)
     if kind=='database_inspect':
         require(data == {}, 'Parameter pemeriksaan database tidak valid.')
         return inspect_database(site)
@@ -622,6 +618,19 @@ def save_redirects(site, data, reload):
         redirects.save(name, previous)
         raise
     return {'rules': rules, 'message': 'Aturan pengalihan tersimpan.'}
+
+
+def save_routing(site, data, reload):
+    require(isinstance(data, dict) and set(data) == {'fallback'}, 'Permintaan fallback routing tidak valid.')
+    name = site['linux_user']
+    previous = routing.load(name)
+    value = routing.save(name, data['fallback'])
+    try:
+        reload(site)
+    except Exception:
+        routing.save(name, previous)
+        raise
+    return {'routing': value, 'message': 'Fallback routing tersimpan.'}
 
 
 def schedule_info(name):

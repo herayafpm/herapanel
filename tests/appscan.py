@@ -7,7 +7,6 @@ import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
-import appmanager
 import appscan
 
 
@@ -18,7 +17,6 @@ def write(path, text):
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
-    appmanager.ROOT = root
     appscan.ROOT = root
     name = 'hp_panel_7'
     volume = root / name
