@@ -674,16 +674,16 @@ function Dashboard({
         <div className="brand-row"><Logo /></div>
         <nav aria-label={t("Menu utama")}>
           <div className="heading">{t("Menu utama")}</div>
-          <button className={page === "home" ? "on" : ""} title={t("Ringkasan")} onClick={() => nav("home")}>
+          <button className={page === "home" && !subpage ? "on" : ""} title={t("Ringkasan")} onClick={() => nav("home")}>
             <Icon name="home" /><span>{t("Ringkasan")}</span>
           </button>
           <div className="heading">{t("Menu tambahan")}</div>
           {!customer && (
-            <button className={page === "panel" ? "on" : ""} title={t("Panel pelanggan")} onClick={() => nav("panel")}>
+            <button className={page === "panel" && !subpage ? "on" : ""} title={t("Panel pelanggan")} onClick={() => nav("panel")}>
               <Icon name="panel" /><span>{t("Panel pelanggan")}</span>
             </button>
           )}
-          <button title={t("Monitoring")} onClick={() => {
+          <button className={monitoring ? "on" : ""} title={t("Monitoring")} onClick={() => {
             document.body.classList.remove("open");
             showMonitoring(true);
           }}>
@@ -691,7 +691,7 @@ function Dashboard({
             <span>{t("Monitoring")}</span>
           </button>
           {admin && me.linux && (
-            <button title={t("Module Manager")} onClick={() => {
+            <button className={modulesOpen ? "on" : ""} title={t("Module Manager")} onClick={() => {
               document.body.classList.remove("open");
               showModules(true);
             }}>
@@ -700,7 +700,7 @@ function Dashboard({
             </button>
           )}
           {me.mail && (
-            <button title={t("Email internal")} onClick={() => {
+            <button className={mail ? "on" : ""} title={t("Email internal")} onClick={() => {
               document.body.classList.remove("open");
               showMail(true);
             }}>
@@ -708,10 +708,10 @@ function Dashboard({
               <span>{t("Email internal")}{failures > 0 && <strong role="alert" style={{display:"block",color:"#ffae80"}}>{failures} {t("backup S3 gagal")}</strong>}</span>
             </button>
           )}
-          <button title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
+          <button className={passwordOpen ? "on" : ""} title={t("Ubah kata sandi")} onClick={() => { document.body.classList.remove("open"); showPassword(true); }}>
             <Icon name="key" /><span>{t("Ubah kata sandi")}</span>
           </button>
-          <button title={t("Verifikasi dua faktor")} onClick={() => { document.body.classList.remove("open"); showMfa(true); }}>
+          <button className={mfaOpen ? "on" : ""} title={t("Verifikasi dua faktor")} onClick={() => { document.body.classList.remove("open"); showMfa(true); }}>
             <Icon name="lock" /><span>{t("Verifikasi dua faktor")}</span>
           </button>
         </nav>
@@ -974,7 +974,7 @@ function Dashboard({
 function SitePicker({ sites, close, choose }: { sites: Item[]; close: () => void; choose: (site: Item) => void }) {
   return (
     <section className="site-picker workspace-card" aria-labelledby="site-picker-title">
-      <div className="row between"><h2 id="site-picker-title">{t("Pilih situs")}</h2><button className="icon" onClick={close} aria-label={t("Tutup")}><Icon name="x" /></button></div>
+      <div className="row between"><h2 id="site-picker-title"><span className="title-icon"><Icon name="globe" /></span><span>{t("Pilih situs")}</span></h2><button className="icon" onClick={close} aria-label={t("Tutup")}><Icon name="x" /></button></div>
       <p>{t("Pilih situs yang ingin dikelola.")}</p>
       <div className="site-picker-list">
         {sites.map((site) => <button key={site.id} onClick={() => choose(site)}><span><b>{site.domain}</b><small>{site.mode}</small></span><Icon name="chev" /></button>)}

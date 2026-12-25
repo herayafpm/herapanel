@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 type BandwidthSite = { id: number; domain?: string; state?: string; blocked?: number; paused?: number; deletePhase?: string | null };
 type Month = { month: string; requests: number; bytes: number; errors: number };
@@ -72,7 +73,7 @@ export function Bandwidth({ sites, close }: { sites: BandwidthSite[]; close: () 
 
   return <section className="workspace-card database-inventory" aria-labelledby="bandwidth-title">
     <div className="row between database-heading">
-      <div><h1 id="bandwidth-title">{t("Bandwidth situs")}</h1><p>{t("Ringkasan dari log akses Nginx dan OpenLiteSpeed yang masih tersimpan.")}</p></div>
+      <div><h1 id="bandwidth-title"><span className="title-icon"><Icon name="monitor" /></span><span>{t("Bandwidth situs")}</span></h1><p>{t("Ringkasan dari log akses Nginx dan OpenLiteSpeed yang masih tersimpan.")}</p></div>
       <button type="button" className="secondary" onClick={close}>{t("Kembali ke daftar")}</button>
     </div>
     <p className="database-note">{t("Jumlah permintaan, byte terkirim, dan respons 4xx/5xx dihitung dari log akses yang masih tersimpan (maksimal enam berkas per situs). Angka ini bukan tagihan bandwidth; riwayat bulanan menyimpan nilai tertinggi dari pemindaian berkala dan dapat terpengaruh rotasi log.")}</p>

@@ -685,10 +685,17 @@ export function Operations({
   }
   return (
     <section className="ops workspace-card" aria-label={site.domain}>
-      <div className="ophead">
-        <h2>{site.domain}</h2>
-        <button disabled={busy} onClick={exit}>
-          {t("Kembali ke daftar")}
+      <div className="ops-header">
+        <div className="ops-site">
+          <span className="ops-site-icon"><Icon name="globe" /></span>
+          <div>
+            <span className="eyebrow">{t("Alat situs")}</span>
+            <h2>{site.domain}</h2>
+          </div>
+        </div>
+        <button className="secondary back-button" disabled={busy} onClick={exit}>
+          <span className="back-icon"><Icon name="arrow" /></span>
+          <span>{t("Kembali ke daftar")}</span>
         </button>
       </div>
       <div className="site-layout">
@@ -712,7 +719,7 @@ export function Operations({
         ))}
       </nav>
       <div className="site-content">
-      <h1 className="tool-title">{t(tabs[tab])}</h1>
+      <h1 className="tool-title"><span className="title-icon"><Icon name={tabIcons[tab]} /></span><span>{t(tabs[tab])}</span></h1>
       {busy && <p role="status">{t("Memproses di server…")}</p>}
       {error && <p role="alert">{t(error)}</p>}
       {msg && <p role="status">{t(msg)}</p>}
@@ -955,7 +962,7 @@ export function Operations({
                     <button type="submit" className="primary" disabled={!permission.mode}>{t("Simpan izin")}</button></div>
                 </form>}
                 {!transfer && !permission && <>
-                <div className="ophead">
+                <div className="ophead toolbar">
                   {path && (
                     <button
                       onClick={() =>
@@ -964,7 +971,8 @@ export function Operations({
                         )
                       }
                     >
-                      {t("↑ Induk")}
+                      <Icon name="folder" />
+                      <span>{t("↑ Induk")}</span>
                     </button>
                   )}
                   <input
@@ -987,26 +995,29 @@ export function Operations({
                     <option value="modified-desc">{t("Diubah terbaru")}</option>
                     <option value="modified-asc">{t("Diubah terlama")}</option>
                   </select></label>
-                  <button onClick={() => action(() => list())}>{t("Muat ulang berkas")}</button>
-                  <button onClick={() => { setSearchQuery(""); setSearchResult(null); setSearchHidden(showHidden); setSearchingFiles(true); }}>{t("Cari di subfolder")}</button>
+                  <button onClick={() => action(() => list())}><Icon name="refresh" /><span>{t("Muat ulang berkas")}</span></button>
+                  <button onClick={() => { setSearchQuery(""); setSearchResult(null); setSearchHidden(showHidden); setSearchingFiles(true); }}><Icon name="search" /><span>{t("Cari di subfolder")}</span></button>
                   <button
+                    className="secondary"
                     onClick={() => {
                       reset();
                       draftBase.current = path;
                       open(true);
                     }}
                   >
-                    {t("Berkas baru")}
+                    <Icon name="plus" /><span>{t("Berkas baru")}</span>
                   </button>
                   <button
+                    className="primary"
                     onClick={() => { setFolderName(""); setCreatingFolder(true); }}
                   >
-                    {t("Folder baru")}
+                    <Icon name="folder" /><span>{t("Folder baru")}</span>
                   </button>
-                  <button onClick={() => action(listTrash)}>{t("Tempat sampah")}</button>
-                  <button onClick={() => action(() => loadUsage())}>{t("Pemakaian disk")}</button>
-                  <label>
-                    {t("Unggah")}{" "}
+                  <button onClick={() => action(listTrash)}><Icon name="trash" /><span>{t("Tempat sampah")}</span></button>
+                  <button onClick={() => action(() => loadUsage())}><Icon name="monitor" /><span>{t("Pemakaian disk")}</span></button>
+                  <label className="upload-button">
+                    <Icon name="upload" />
+                    <span>{t("Unggah")}</span>
                     <input
                       type="file"
                       onChange={(e) => {
@@ -1197,7 +1208,7 @@ export function Operations({
                 : t("Penyimpanan eksternal belum aktif.")}
             </p>
             <p>{t("Snapshot berasal dari repositori lokal; setiap halaman menampilkan hingga 20 snapshot.")}</p>
-            <button onClick={() => op("backup")}>{t("Buat backup")}</button>
+            <button className="primary" onClick={() => op("backup")}><Icon name="backup" /><span>{t("Buat backup")}</span></button>
             {info && (
               <p>
                 <label>

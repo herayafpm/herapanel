@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { stamp, t } from "./i18n";
+import { Icon } from "./icons";
 
 export type DatabaseSite = {
   id: number;
@@ -263,7 +264,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     const prefix = `hp_panel_${usersSite}_`;
     return <section className="workspace-card database-inventory" aria-labelledby="database-users-title">
       <div className="row between database-heading">
-        <div><h1 id="database-users-title">{t("Pengguna database")}</h1><p>{site?.domain || `#${usersSite}`} · <code>{`hp_panel_${usersSite}`}</code></p></div>
+        <div><h1 id="database-users-title"><span className="title-icon"><Icon name="users" /></span><span>{t("Pengguna database")}</span></h1><p>{site?.domain || `#${usersSite}`} · <code>{`hp_panel_${usersSite}`}</code></p></div>
         <button type="button" className="secondary" onClick={() => { resetUserForm(); setUsersSite(null); }}>{t("Kembali ke database")}</button>
       </div>
       <p className="database-note">{t("Kelola pengguna MariaDB tambahan untuk database utama dan database tambahan situs yang dipilih. Maksimal 5 pengguna. Kata sandi tidak disimpan atau ditampilkan oleh panel.")}</p>
@@ -330,7 +331,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     const result = site && (admin || site.ownerId === actorId) ? inspections[site.id] : undefined;
     return <section className="workspace-card database-inventory" aria-labelledby="database-objects-title">
       <div className="row between database-heading">
-        <div><h1 id="database-objects-title">{t("Tabel dan view")}</h1><p>{site?.domain || `#${detailSite}`}</p></div>
+        <div><h1 id="database-objects-title"><span className="title-icon"><Icon name="database" /></span><span>{t("Tabel dan view")}</span></h1><p>{site?.domain || `#${detailSite}`}</p></div>
         <button type="button" className="secondary" onClick={() => setDetailSite(null)}>{t("Kembali ke database")}</button>
       </div>
       {!result?.items ? <p className="database-empty">{t("Hasil pemeriksaan tidak tersedia.")}</p> : <>
@@ -350,7 +351,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
   }
   return <section className="workspace-card database-inventory" aria-labelledby="database-inventory-title">
     <div className="row between database-heading">
-      <div><h1 id="database-inventory-title">{t("Database situs")}</h1><p>{t("Inventaris database bawaan berdasarkan situs yang dapat Anda lihat.")}</p></div>
+      <div><h1 id="database-inventory-title"><span className="title-icon"><Icon name="database" /></span><span>{t("Database situs")}</span></h1><p>{t("Inventaris database bawaan berdasarkan situs yang dapat Anda lihat.")}</p></div>
       <div className="row">
         {phpmyadmin && <button type="button" onClick={() => window.open(phpmyadmin, "_blank", "noopener,noreferrer")}>{t("Buka phpMyAdmin")}</button>}
         <button type="button" className="secondary" onClick={close}>{t("Kembali ke daftar")}</button>
@@ -365,7 +366,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     <div className="database-list">
       {rows.map((site) => <article className="database-item" key={site.id}>
         <div className="database-item-main">
-          <h2>{site.domain || `#${site.id}`}</h2>
+          <h2><span className="title-icon"><Icon name="database" /></span><span>{site.domain || `#${site.id}`}</span></h2>
           <p><span>{t("Nama database yang ditetapkan")}</span> <code>{`hp_panel_${site.id}`}</code></p>
           {site.owner && <p><span>{t("Pemilik")}</span> {site.owner}</p>}
           {inspections[site.id] && <p className="database-inspection"><span>{t("Pemeriksaan MariaDB")} · {stamp(inspections[site.id].time)}</span>

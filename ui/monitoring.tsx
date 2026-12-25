@@ -1,4 +1,5 @@
 import { t, stamp } from "./i18n";
+import { Icon } from "./icons";
 import React, { useEffect, useState } from "react";
 import { segments, siteStatus } from "./monitoringLogic";
 import type { AlertRow, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
@@ -76,7 +77,7 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
   return (
     <section className="ops workspace-card" aria-label={t("Monitoring")}>
       <div className="row between">
-        <h2>{t("Monitoring")}</h2>
+        <h2><span className="title-icon"><Icon name="monitor" /></span><span>{t("Monitoring")}</span></h2>
         <button onClick={close}>{t("Kembali")}</button>
       </div>
       {error && <p role="alert">{t(error)}</p>}

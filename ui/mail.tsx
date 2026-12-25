@@ -1,4 +1,5 @@
 import { t, stamp } from "./i18n";
+import { Icon } from "./icons";
 import {cleanupCSV, cleanupSources, emptyCleanup, filterCleanups, type CleanupRecord, auditActions, auditResults, auditCSV, emptyFilters, filterAudit, type NoticeAudit} from "./noticeAudit";
 import {cleanupReasons, previewCSV, type CleanupDetail} from "./noticeAudit";
 import React, { useEffect, useState } from "react";
@@ -896,7 +897,7 @@ export function MailSettings({
   return (
     <section className="ops workspace-card" aria-label={t("Email internal")}>
       <div className="row between">
-        <h2>{t("Email internal")}</h2>
+        <h2><span className="title-icon"><Icon name="mail" /></span><span>{t("Email internal")}</span></h2>
         <button disabled={busy} onClick={close}>{t("Tutup")}</button>
       </div>
       {webmail && /^https?:\/\//.test(webmail) && <p><a href={webmail} target="_blank" rel="noreferrer">{t("Buka webmail")}</a></p>}

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 type Setup = { secret: string; uri: string; expires_in: number };
 
@@ -102,7 +103,7 @@ export function MfaSettings({
   if (codes) {
     return (
       <section className="workspace-card editor-page" aria-labelledby="mfa-title">
-        <h1 id="mfa-title">{t("Simpan kode pemulihan")}</h1>
+        <h1 id="mfa-title"><span className="title-icon"><Icon name="shield" /></span><span>{t("Simpan kode pemulihan")}</span></h1>
         <p>{t("Kode pemulihan hanya ditampilkan sekali. Setiap kode hanya dapat dipakai satu kali jika aplikasi autentikator tidak tersedia.")}</p>
         <ul>
           {codes.map((code) => (
@@ -121,7 +122,7 @@ export function MfaSettings({
     return (
       <section className="workspace-card editor-page" aria-labelledby="mfa-title">
         <form onSubmit={disable}>
-          <h1 id="mfa-title">{t("Verifikasi dua faktor")}</h1>
+          <h1 id="mfa-title"><span className="title-icon"><Icon name="lock" /></span><span>{t("Verifikasi dua faktor")}</span></h1>
           <p>{t("Verifikasi dua faktor aktif. Saat masuk, Anda memasukkan kata sandi lalu kode 6 digit dari aplikasi autentikator.")}</p>
           <h2>{t("Nonaktifkan verifikasi dua faktor")}</h2>
           <p>{t("Untuk menonaktifkan, masukkan kata sandi saat ini dan kode verifikasi atau kode pemulihan yang belum dipakai.")}</p>
@@ -145,7 +146,7 @@ export function MfaSettings({
 
   return (
     <section className="workspace-card editor-page" aria-labelledby="mfa-title">
-      <h1 id="mfa-title">{t("Verifikasi dua faktor")}</h1>
+      <h1 id="mfa-title"><span className="title-icon"><Icon name="lock" /></span><span>{t("Verifikasi dua faktor")}</span></h1>
       <p>{t("Tambahkan kode 6 digit dari aplikasi autentikator saat masuk. Kata sandi tetap diperlukan.")}</p>
       {!setup ? (
         <form onSubmit={start}>

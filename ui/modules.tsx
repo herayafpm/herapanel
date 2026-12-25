@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { t, stamp } from "./i18n";
+import { Icon } from "./icons";
 
 type Info = {
   id: string; name: string; group: string; description: string; required: boolean; requires: string[]; available: boolean; experimental?: boolean;
@@ -119,7 +120,7 @@ export function Modules({ close }: { close: () => void }) {
   return (
     <section className="ops workspace-card" aria-label={t("Module Manager")}>
       <div className="row between">
-        <h2>{t("Module Manager")}</h2>
+        <h2><span className="title-icon"><Icon name="box" /></span><span>{t("Module Manager")}</span></h2>
         <button onClick={close}>{t("Tutup")}</button>
       </div>
       {error && <p role="alert">{t(error)}</p>}

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 export function PasswordSettings({ close, complete, expired }: { close: () => void; complete: () => void; expired: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -35,7 +36,7 @@ export function PasswordSettings({ close, complete, expired }: { close: () => vo
 
   return <section className="workspace-card editor-page" aria-labelledby="password-title">
     <form onSubmit={submit}>
-      <h1 id="password-title">{t("Ubah kata sandi")}</h1>
+      <h1 id="password-title"><span className="title-icon"><Icon name="key" /></span><span>{t("Ubah kata sandi")}</span></h1>
       <p>{t("Masukkan sandi saat ini. Setelah berhasil, semua sesi akun ini berakhir dan Anda perlu masuk kembali.")}</p>
       <label>{t("Kata sandi saat ini")}<input type="password" name="current_password" autoComplete="current-password" maxLength={128} required /></label>
       <label>{t("Kata sandi baru")}<input type="password" name="new_password" autoComplete="new-password" maxLength={128} required /></label>
