@@ -50,5 +50,6 @@ systemctl enable hera-panel hera-agent hera-monitor
 systemctl restart hera-panel
 systemctl restart hera-agent
 systemctl restart hera-monitor
-# Record what is already installed and healthy, so the Module Manager starts from the truth. Read-only checks.
+# Record what is already installed and healthy, then apply the lightweight default profile when possible.
 python3 -B /opt/hera/lab/modules.py detect || true
+python3 -B /opt/hera/lab/modules.py apply --profile standard || true

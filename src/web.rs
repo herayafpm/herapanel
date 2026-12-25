@@ -195,6 +195,7 @@ fn open_database(path: &std::path::Path) -> Result<Connection, String> {
     db.execute_batch(include_str!("schema.sql"))
         .map_err(|e| format!("migrasi skema: {e}"))?;
     migrate_site_schema(&db)?;
+    migrate_php_schema(&db)?;
     db.execute_batch(include_str!("upgrade.sql"))
         .map_err(|e| format!("migrasi upgrade: {e}"))?;
     Ok(db)
@@ -222,6 +223,27 @@ fn migrate_site_schema(db: &Connection) -> Result<(), String> {
          COMMIT;",
     )
     .map_err(|e| format!("migrasi kolom aplikasi situs: {e}"))
+}
+
+fn migrate_php_schema(db: &Connection) -> Result<(), String> {
+    let has_version: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deployments') WHERE name='php_version')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("memeriksa skema PHP: {e}"))?;
+    if !has_version {
+        db.execute_batch(
+            "ALTER TABLE deployments ADD COLUMN php_version TEXT NOT NULL DEFAULT '8.3';",
+        )
+        .map_err(|e| format!("migrasi versi PHP situs: {e}"))?;
+    }
+    db.execute_batch(
+        "INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.3',1),('8.4',1);",
+    )
+    .map_err(|e| format!("migrasi versi PHP: {e}"))?;
+    Ok(())
 }
 
 fn database() -> Result<Connection, String> {
@@ -734,6 +756,7 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/github", post(crate::management::github::handle))
                 .route("/api/staging", post(crate::management::staging::configure))
                 .route("/api/modules", post(crate::management::modules::configure))
+                .route("/api/php_versions", post(crate::management::php::configure))
                 .route(
                     "/api/database",
                     post(crate::management::dedicated::configure),

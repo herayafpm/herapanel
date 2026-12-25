@@ -8,6 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import sysinfo
+
 ROOT = Path('/var/lib/hera-phpmyadmin')
 CONFIG = Path('/etc/hera-phpmyadmin')
 PMA = Path('/usr/share/phpmyadmin')
@@ -127,7 +129,7 @@ listen.owner = {USER}
 listen.group = {USER}
 listen.mode = 0600
 pm = ondemand
-pm.max_children = 4
+pm.max_children = {2 if sysinfo.light() else 4}
 pm.process_idle_timeout = 20s
 clear_env = yes
 php_admin_value[session.save_path] = {ROOT}/sessions

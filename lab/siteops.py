@@ -34,6 +34,7 @@ import redirects
 import routing
 import sftpauth
 import sitelogs
+import sysinfo
 import webserver
 
 ROOT = Path('/var/lib/hera-agent')
@@ -67,7 +68,7 @@ def restic(name,*args,init=False,timeout=300):
         if not repo.exists():
             cmd('restic','-r',repo,'-p',key,'init')
     return cmd('restic','-r',repo,'-p',key,*args,timeout=timeout,
-               env=dict(os.environ,GOMAXPROCS='2',HOME='/root'))
+               env=dict(os.environ,GOMAXPROCS=str(sysinfo.restic_threads()),HOME='/root'))
 
 
 def prune_local(name, keep, protect=None):
@@ -106,7 +107,7 @@ def external(name,snap):
                 'Tujuan eksternal belum siap.')
     cmd('restic','--repository-file',destination,'-p',password,'copy',
         '--from-repo',folder/'repo','--from-password-file',folder/'key',snap,
-        env=dict(os.environ,HOME='/root',GOMAXPROCS='2'))
+        env=dict(os.environ,HOME='/root',GOMAXPROCS=str(sysinfo.restic_threads())))
     (folder/('copied-'+snap)).touch()
     return {'message':'Snapshot disalin ke repositori kedua.'}
 
@@ -358,7 +359,9 @@ def perform(db,job,query,descriptor,reload,restore_full):
                     git_fetch=(CONFIG/(name+'.fetch')).is_file(),
                     staging=staging_info(db,job,query,descriptor), redirects=redirects.load(name),
                     cron=cron.load(name), protect=dirprotect.public(dirprotect.load(name)),
-                    ips=ipblock.load(name), php=phpconfig.load(name), aliases=aliases.load(name, site['domain']),
+                    ips=ipblock.load(name), php=phpconfig.load(name, site.get('php_version', '8.3')),
+                    php_versions=list(phpconfig.enabled_versions(db)),
+                    aliases=aliases.load(name, site['domain']),
                     routing=routing.load(name))
     if kind=='app_scan':
         require(data == {}, appscan.ERROR_SCAN)
@@ -461,7 +464,7 @@ def perform(db,job,query,descriptor,reload,restore_full):
         require(isinstance(data, dict) and set(data) == {'log'}, 'Permintaan log tidak valid.')
         return sitelogs.read(site, data['log'])
     if kind=='php_config':
-        return save_php_config(site, row, data, reload)
+        return save_php_config(site, row, data, reload, db, job['site'])
     if kind=='bandwidth':
         require(data == {}, 'Permintaan bandwidth tidak valid.')
         return dict(**sitelogs.summary(site['linux_user']), history=bwhistory.record(site['linux_user']))
@@ -534,10 +537,12 @@ def save_certificate(site, data, reload):
     return {'message': 'Sertifikat manual terpasang.'}
 
 
-def save_php_config(site, row, data, reload):
+def save_php_config(site, row, data, reload, db=None, site_id=None):
     name = site['linux_user']
     settings = phpconfig.validate(data)
-    previous = phpconfig.load(name)
+    if db is not None:
+        require(phpconfig.version_enabled(db, settings['version']), 'Versi PHP sedang dinonaktifkan.')
+    previous = phpconfig.load(name, site.get('php_version', '8.3'))
     root = linux.base / 'php' / name
     limits = f"CPUQuota={row['cpu']}%\nMemoryMax={row['ram']}M\nTasksMax={row['tasks']}"
 
@@ -574,6 +579,8 @@ def save_php_config(site, row, data, reload):
         except Exception:
             traceback.print_exc()
         raise
+    if db is not None and site_id is not None:
+        db.execute('UPDATE deployments SET php_version=? WHERE site=?', (settings['version'], site_id))
     reload(site)
     return {'php': settings, 'message': 'Konfigurasi PHP tersimpan.'}
 

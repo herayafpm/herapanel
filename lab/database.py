@@ -6,6 +6,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import sysinfo
+
 data = Path('/var/lib/hera-lab-db')
 endpoint = '/run/hera-db/mariadb.sock'
 LIB = Path('/var/lib')
@@ -35,13 +37,14 @@ def provision(names):
     rules.write_text('d /run/hera-db 0711 hera-db hera-db -\n')
     run('systemd-tmpfiles', '--create', rules)
     unit = Path('/etc/systemd/system/hera-db.service')
+    settings = sysinfo.mariadb_settings()
     unit.write_text(f"""[Unit]
 Description=Hera lab shared MariaDB
 After=systemd-tmpfiles-setup.service
 [Service]
 User=hera-db
 Group=hera-db
-ExecStart=/usr/sbin/mariadbd --no-defaults --datadir={data} --socket={endpoint} --pid-file={data}/db.pid --skip-networking --skip-name-resolve --local-infile=0 --max-connections=24 --innodb-buffer-pool-size=64M
+ExecStart=/usr/sbin/mariadbd --no-defaults --datadir={data} --socket={endpoint} --pid-file={data}/db.pid --skip-networking --skip-name-resolve --local-infile=0 --performance-schema=OFF --max-connections={settings['max_connections']} --innodb-buffer-pool-size={settings['buffer_pool_mb']}M
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectHome=yes
@@ -113,7 +116,7 @@ After=systemd-tmpfiles-setup.service
 [Service]
 User={inst['user']}
 Group={inst['user']}
-ExecStart=/usr/sbin/mariadbd --no-defaults --datadir={inst['data']} --socket={inst['sock']} --pid-file={inst['data']}/db.pid --skip-networking --skip-name-resolve --local-infile=0 --performance-schema=OFF --max-connections=24 --innodb-buffer-pool-size={pool}M
+ExecStart=/usr/sbin/mariadbd --no-defaults --datadir={inst['data']} --socket={inst['sock']} --pid-file={inst['data']}/db.pid --skip-networking --skip-name-resolve --local-infile=0 --performance-schema=OFF --max-connections={sysinfo.mariadb_settings()['max_connections']} --innodb-buffer-pool-size={pool}M
 MemoryMax={ram}M
 PrivateNetwork=yes
 PrivateTmp=yes

@@ -14,6 +14,7 @@ sys.path.insert(0, str(LAB))
 sys.dont_write_bytecode = True
 tmp = Path(tempfile.mkdtemp())
 os.environ['HERA_MODULES_STATE'] = str(tmp / 'modules.json')
+os.environ['HERA_RAM_MB'] = '8192'
 import modules  # noqa: E402
 
 catalog = modules.load_catalog()
@@ -32,7 +33,7 @@ def raises(fn, text):
 
 # Catalog validation.
 bad = copy.deepcopy(catalog)
-bad['modules']['php']['requires'] = ['isolation']
+bad['modules']['php']['requires'] = ['native']
 raises(lambda: modules.validate(bad), 'melingkar')
 bad = copy.deepcopy(catalog)
 bad['modules']['git']['requires'] = ['tidak-ada']
@@ -50,8 +51,8 @@ bad = copy.deepcopy(catalog)
 bad['modules']['core']['available'] = False
 raises(lambda: modules.validate(bad), 'wajib')
 bad = copy.deepcopy(catalog)
-bad['profiles']['web']['install'].append('hantu')
-raises(lambda: modules.validate(bad), 'Profil web')
+bad['profiles']['standard']['install'].append('hantu')
+raises(lambda: modules.validate(bad), 'Profil standard')
 
 # Planning: dependencies first, reasons, profiles.
 p = modules.plan(catalog, fresh(), dict(add=['roundcube']))
@@ -65,14 +66,30 @@ assert p['ok'] and p['disk_mb'] > 0, p
 minimal = modules.plan(catalog, fresh(), dict(profile='minimal'))
 required = {m for m, c in catalog['modules'].items() if c.get('required')}
 assert {s['module'] for s in minimal['steps']} == required, minimal['steps']
-web = modules.plan(catalog, fresh(), dict(profile='web'))
-assert {'mariadb', 'git'} <= {s['module'] for s in web['steps']}
+web = modules.plan(catalog, fresh(), dict(profile='standard'))
+assert {'mariadb', 'git', 'phpmyadmin'} <= {s['module'] for s in web['steps']}
 assert 'mail' not in {s['module'] for s in web['steps']}
+assert 'container' not in {s['module'] for s in web['steps']}
+assert {'php8.3-fpm', 'php8.4-fpm', 'phpmyadmin', 'git'} <= set(web['packages']), web['packages']
 full = modules.plan(catalog, fresh(), dict(profile='full'))
 assert {'mail', 'roundcube', 'powerdns', 'reseller'} <= {s['module'] for s in full['steps']}
 raises(lambda: modules.plan(catalog, fresh(), dict(profile='ngawur')), 'Profil')
 raises(lambda: modules.plan(catalog, fresh(), dict(add=['hantu'])), 'tidak dikenal')
 raises(lambda: modules.plan(catalog, fresh(), dict(add=['git'], remove=['git'])), 'sekaligus')
+
+# Small-RAM gates: the basic profile fits 1 GiB; optional heavy modules are blocked or warned.
+base_1g = modules.plan(catalog, fresh(), dict(profile='standard'), memory_mb=1024)
+assert base_1g['ok'] and not base_1g['blocked'], base_1g
+blocked_container = modules.plan(catalog, fresh(), dict(add=['container']), memory_mb=2048)
+assert not blocked_container['ok'] and any(b['module'] == 'container' and 'RAM minimal 4096' in b['reason']
+                                           for b in blocked_container['blocked']), blocked_container
+allowed_container = modules.plan(catalog, fresh(), dict(add=['container']), memory_mb=4096)
+assert allowed_container['ok'] and 'container' in [s['module'] for s in allowed_container['steps']], allowed_container
+blocked_mail = modules.plan(catalog, fresh(), dict(add=['mail']), memory_mb=1024)
+assert not blocked_mail['ok'] and any(b['module'] == 'mail' for b in blocked_mail['blocked']), blocked_mail
+warned_mail = modules.plan(catalog, fresh(), dict(add=['mail']), memory_mb=2048)
+assert warned_mail['ok'] and any('RAM disarankan 4096' in w for w in warned_mail['warnings']), warned_mail
+assert modules.plan(catalog, fresh(), dict(profile='standard'), memory_mb=1024)['memory_mb'] == 1024
 
 # An unavailable module is blocked, with its reason, and never planned.
 gone = copy.deepcopy(catalog)
@@ -84,16 +101,16 @@ assert 'git' not in [s['module'] for s in ols['steps']]
 
 # OpenLiteSpeed is a choice made at installation: it replaces Nginx as the required web server.
 assert catalog['modules']['openlitespeed']['experimental'] and catalog['modules']['openlitespeed'].get('available', True)
-pick = modules.plan(catalog, fresh(), dict(profile='web', web_server='openlitespeed'))
+pick = modules.plan(catalog, fresh(), dict(profile='standard', web_server='openlitespeed'))
 ids = [s['module'] for s in pick['steps']]
 assert 'openlitespeed' in ids and 'webserver' not in ids, ids
 assert ids.index('openlitespeed') < ids.index('php'), 'PHP now waits for OpenLiteSpeed, not Nginx'
 assert pick['web_server'] == 'openlitespeed' and 'openlitespeed' in pick['manual'], pick
 assert pick['warnings'] and 'Eksperimental' in pick['warnings'][0], 'experimental modules carry a warning'
-assert modules.plan(catalog, fresh(), dict(profile='web'))['warnings'] == [], 'Nginx plans carry none'
-default = modules.plan(catalog, fresh(), dict(profile='web'))
+assert modules.plan(catalog, fresh(), dict(profile='standard'))['warnings'] == [], 'Nginx plans carry none'
+default = modules.plan(catalog, fresh(), dict(profile='standard'))
 assert default['web_server'] == 'nginx' and 'webserver' in [s['module'] for s in default['steps']] and 'openlitespeed' not in [s['module'] for s in default['steps']]
-raises(lambda: modules.plan(catalog, fresh(), dict(profile='web', web_server='apache')), 'Web server')
+raises(lambda: modules.plan(catalog, fresh(), dict(profile='standard', web_server='apache')), 'Web server')
 assert 'web_server' not in json.dumps(catalog), 'the catalog itself is never rewritten by a choice'
 assert catalog['modules']['webserver']['required'] and 'webserver' in catalog['modules']['php']['requires']
 
@@ -103,7 +120,7 @@ for mid in ('core', 'webserver'):
     modules.record(state, mid, True)
 conflict = modules.plan(catalog, state, dict(add=['openlitespeed']))
 assert not conflict['ok'] and any('Bertentangan' in b['reason'] for b in conflict['blocked']), conflict
-swap = modules.plan(catalog, state, dict(web_server='openlitespeed', profile='web'))
+swap = modules.plan(catalog, state, dict(web_server='openlitespeed', profile='standard'))
 assert not swap['ok'] and any('migrasi' in b['reason'] for b in swap['blocked']), swap
 assert not [s for s in swap['steps'] if s['module'] == 'openlitespeed'], 'nothing is planned for the swap'
 same = modules.plan(catalog, state, dict(web_server='nginx', add=['git']))
@@ -116,7 +133,7 @@ after = modules.plan(catalog, state, dict(add=['git']))
 assert after['web_server'] == 'openlitespeed' and 'webserver' not in [s['module'] for s in after['steps']], 'a running OpenLiteSpeed stays the choice'
 back = modules.plan(catalog, state, dict(web_server='nginx'))
 assert not back['ok'] and any('migrasi' in b['reason'] for b in back['blocked']), back
-assert '--web-server openlitespeed' in modules.command_for(dict(profile='web', web_server='openlitespeed'))
+assert '--web-server openlitespeed' in modules.command_for(dict(profile='standard', web_server='openlitespeed'))
 
 # Installed state: nothing to do, enable versus install, and disabling rules.
 state = fresh()
@@ -142,8 +159,8 @@ assert names(again) == [('roundcube', 'enable')], again
 assert all(m in {s['module'] for s in modules.plan(catalog, fresh(), dict(profile='minimal'))['steps']} for m in required)
 
 # The command shown to the admin repeats the request exactly and cannot be shaped by it.
-command = modules.command_for(dict(profile='web', add=['mail'], remove=['git']))
-assert command.startswith('sudo python3 ') and '--profile web' in command and '--add mail' in command and '--remove git' in command, command
+command = modules.command_for(dict(profile='standard', add=['mail'], remove=['git']))
+assert command.startswith('sudo python3 ') and '--profile standard' in command and '--add mail' in command and '--remove git' in command, command
 import shlex  # noqa: E402
 assert shlex.split(modules.command_for(dict(add=['mail; reboot'])))[-1] == 'mail; reboot', 'quoted as one argument'
 
@@ -176,7 +193,7 @@ assert not ok and not ran and 'manual' in message, message
 
 # Failure stops at the failing module, keeps what finished, and a second run resumes from there.
 state, ran = fresh(), []
-for mid in ('core', 'webserver', 'php', 'isolation', 'backup', 'monitoring'):
+for mid in ('core', 'webserver', 'php', 'native', 'backup', 'monitoring'):
     modules.record(state, mid, True)
 state['modules'].pop('backup')
 chain = modules.plan(catalog, state, dict(add=['mariadb', 'git']))
@@ -207,12 +224,24 @@ assert any('apt-get' in line for line in log), log
 
 # A module provided by another one is not installed twice.
 state, ran = fresh(), []
-for mid in ('core', 'webserver', 'php', 'isolation', 'backup', 'monitoring'):
+for mid in ('core', 'webserver', 'php', 'native', 'backup', 'monitoring'):
     modules.record(state, mid, True)
 mail = modules.plan(catalog, state, dict(add=['roundcube']))
 modules.apply(catalog, state, mail, runner, healthy, out=log.append, save=lambda s: None)
 assert sum(1 for a in ran if 'install-mail-wsl.py' in ' '.join(a)) == 1, ran
 assert 'roundcube' in state['modules'] and 'mail' in state['modules']
+
+# Disabling a module runs its own cleanup script and stops its services.
+state = fresh()
+modules.record(state, 'phpmyadmin', True)
+off_admin = modules.plan(catalog, state, dict(remove=['phpmyadmin']), memory_mb=4096)
+assert off_admin['ok'] and names(off_admin) == [('phpmyadmin', 'disable')], off_admin
+admin_commands = modules.commands(catalog, off_admin['steps'][0])
+assert any('phpmyadmin.stop_ready' in ' '.join(argv) for argv in admin_commands), admin_commands
+assert any('hera-phpmyadmin.service' in argv for argv in admin_commands), admin_commands
+ran = []
+ok, _ = modules.apply(catalog, state, off_admin, lambda argv: ran.append(argv), lambda mid: (True, ''), out=log.append, save=lambda s: None)
+assert ok and state['modules']['phpmyadmin']['enabled'] is False and any('phpmyadmin.stop_ready' in ' '.join(argv) for argv in ran), ran
 
 # State file: atomic, private, survives a round trip, and a lock excludes a second runner.
 path = tmp / 'sub' / 'state.json'
@@ -258,7 +287,7 @@ assert set(rows) == set(catalog['modules']) and rows['git']['installed'] == 1 an
 assert json.loads(rows['git']['info'])['name'] == catalog['modules']['git']['name']
 modules.refresh(db, catalog, state, runner=lambda argv: 0)
 assert db.execute('SELECT count(*) FROM modules').fetchone()[0] == len(catalog['modules']), 'refresh upserts'
-db.execute('INSERT INTO module_plans(actor,request) VALUES(1,?)', (json.dumps(dict(profile='web', add=[], remove=[])),))
+db.execute('INSERT INTO module_plans(actor,request) VALUES(1,?)', (json.dumps(dict(profile='standard', add=[], remove=[])),))
 db.execute('INSERT INTO module_plans(actor,request) VALUES(1,?)', (json.dumps(dict(add=['hantu'])),))
 modules.process(db, catalog, state, lambda: {})
 done, error = db.execute('SELECT state,result FROM module_plans ORDER BY id').fetchall()

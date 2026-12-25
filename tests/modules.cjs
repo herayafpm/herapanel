@@ -34,7 +34,7 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     // Only an admin may look or ask.
     await call({ action: "get" }, 403, reseller);
     await call({ action: "get" }, 403, customer);
-    await call({ action: "plan", profile: "web" }, 403, reseller);
+    await call({ action: "plan", profile: "standard" }, 403, reseller);
     const anonymous = await fetch(origin + "/api/modules", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1" }, body: JSON.stringify({ action: "get" }) });
     assert.equal(anonymous.status, 401);
 
@@ -59,9 +59,9 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     assert.equal(sql("SELECT count(*) FROM module_plans"), "0");
 
     // A good request is queued as given; a second one waits for the agent.
-    const queued = await call({ action: "plan", profile: "web", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
+    const queued = await call({ action: "plan", profile: "standard", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
     assert.equal(queued.plan.state, "queued");
-    assert.deepEqual(JSON.parse(sql("SELECT request FROM module_plans")), { profile: "web", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
+    assert.deepEqual(JSON.parse(sql("SELECT request FROM module_plans")), { profile: "standard", web_server: "openlitespeed", add: ["mail"], remove: ["git"] });
     await call({ action: "plan", profile: "full" }, 409);
     assert.equal(sql("SELECT count(*) FROM module_plans"), "1");
 
@@ -80,6 +80,37 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     // With the answer in, the admin can ask again; another admin's plans are not shown.
     await call({ action: "plan", profile: "minimal" });
     assert.equal(sql("SELECT count(*) FROM module_plans"), "2");
+
+    // Multi-PHP version switches are admin-only and guard in-use/last versions.
+    const php = (body, status = 200, cookie = admin) => fetch(origin + "/api/php_versions", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1", cookie }, body: JSON.stringify(body) }).then(async (r) => {
+      const text = await r.text();
+      assert.equal(r.status, status, JSON.stringify(body) + " " + text);
+      return status === 200 ? JSON.parse(text) : text;
+    });
+    await php({ action: "get" }, 403, reseller);
+    await php({ action: "get" }, 403, customer);
+    const phpAnonymous = await fetch(origin + "/api/php_versions", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1" }, body: JSON.stringify({ action: "get" }) });
+    assert.equal(phpAnonymous.status, 401);
+    let versions = (await php({ action: "get" })).versions;
+    assert.deepEqual(versions.map((v) => [v.version, v.enabled, v.sites]), [["8.4", true, 0], ["8.3", true, 0]]);
+    await php({ action: "nope" }, 400);
+    await php({ action: "set" }, 400);
+    await php({ action: "set", version: "8.2", enabled: false }, 400);
+    await php({ action: "set", version: "8.4", enabled: false, extra: 1 }, 422);
+    versions = (await php({ action: "set", version: "8.4", enabled: false })).versions;
+    assert.equal(versions.find((v) => v.version === "8.4").enabled, false);
+    const last = await php({ action: "set", version: "8.3", enabled: false }, 409);
+    assert.match(last, /Minimal satu versi PHP harus aktif/);
+    versions = (await php({ action: "set", version: "8.4", enabled: true })).versions;
+    assert.equal(versions.find((v) => v.version === "8.4").enabled, true);
+    sql("INSERT INTO deployments(site,cpu,ram,disk,tasks,state,php_version) VALUES(1,100,256,1,32,'ready','8.4')");
+    const used = await php({ action: "set", version: "8.4", enabled: false }, 409);
+    assert.match(used, /Masih ada situs yang memakai versi PHP ini/);
+    assert.deepEqual((await php({ action: "get" })).versions.map((v) => [v.version, v.sites]), [["8.4", 1], ["8.3", 0]]);
+    sql("DELETE FROM deployments WHERE site=1");
+    versions = (await php({ action: "set", version: "8.4", enabled: false })).versions;
+    assert.equal(versions.find((v) => v.version === "8.4").enabled, false);
+    await php({ action: "set", version: "8.4", enabled: true });
     console.log("modules api OK");
   } finally {
     panel.kill();

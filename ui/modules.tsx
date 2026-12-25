@@ -4,7 +4,10 @@ import { t, stamp } from "./i18n";
 type Info = {
   id: string; name: string; group: string; description: string; required: boolean; requires: string[]; available: boolean; experimental?: boolean;
   availability: string; disk_mb: number; manual: string; installed: boolean; enabled: boolean; healthy: boolean; detail: string;
+  min_ram_mb?: number; recommended_ram_mb?: number;
 };
+type PhpVersion = { version: string; enabled: boolean; sites: number };
+type PhpView = { versions: PhpVersion[] };
 type Step = { module: string; action: "install" | "enable" | "disable"; reason: string };
 type Plan = {
   ok: boolean; blocked: { module: string; reason: string }[]; steps: Step[]; packages: string[]; manual: string[];
@@ -26,7 +29,17 @@ async function call(body: object): Promise<View> {
   return r.json();
 }
 
-const profiles: [string, string][] = [["", "Tanpa profil"], ["minimal", "Minimal"], ["web", "Web Hosting"], ["full", "Full Hosting"]];
+async function callPhp(body: object): Promise<PhpView> {
+  const r = await fetch("/api/php_versions", {
+    method: "POST",
+    headers: { "X-Hera": "1", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw Error((await r.text()) || t("Sesi atau akses tidak tersedia."));
+  return r.json();
+}
+
+const profiles: [string, string][] = [["", "Tanpa profil"], ["minimal", "Minimal"], ["standard", "Standard (dasar)"], ["full", "Full Hosting"]];
 const servers = { nginx: "Nginx", openlitespeed: "OpenLiteSpeed" };
 const actions = { install: "Pasang", enable: "Aktifkan", disable: "Nonaktifkan" } as const;
 
@@ -47,6 +60,9 @@ function why(reason: string) {
 /** Admin-only. Plans module changes; applying them is a command the admin runs on the server. */
 export function Modules({ close }: { close: () => void }) {
   const [view, setView] = useState<View>();
+  const [php, setPhp] = useState<PhpView>();
+  const [phpBusy, setPhpBusy] = useState(false);
+  const [phpNotice, setPhpNotice] = useState("");
   const [profile, setProfile] = useState("");
   const [server, setServer] = useState("");
   const [add, setAdd] = useState<string[]>([]);
@@ -55,11 +71,29 @@ export function Modules({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const load = () => call({ action: "get" }).then((v) => { setView(v); setError(""); }, (e: Error) => setError(e.message));
+    const load = () => {
+      call({ action: "get" }).then((v) => { setView(v); setError(""); }, (e: Error) => setError(e.message));
+      callPhp({ action: "get" }).then(setPhp, (e: Error) => setError(e.message));
+    };
     void load();
     const timer = setInterval(() => void load(), 3000);
     return () => clearInterval(timer);
   }, []);
+
+  async function togglePhp(version: string, enabled: boolean) {
+    if (phpBusy) return;
+    setPhpBusy(true);
+    setPhpNotice("");
+    try {
+      setPhp(await callPhp({ action: "set", version, enabled }));
+      setError("");
+      setPhpNotice(enabled ? t("PHP {version} diaktifkan.", { version }) : t("PHP {version} dinonaktifkan.", { version }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPhpBusy(false);
+    }
+  }
 
   const toggle = (list: string[], set: (v: string[]) => void, id: string) =>
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -89,9 +123,28 @@ export function Modules({ close }: { close: () => void }) {
         <button onClick={close}>{t("Tutup")}</button>
       </div>
       {error && <p role="alert">{t(error)}</p>}
+      {phpNotice && <p role="status">{phpNotice}</p>}
       {!view && !error && <p role="status">{t("Memuat…")}</p>}
       {view?.collector.state === "missing" && <p role="status">{t("Agen belum melaporkan modul. Pastikan agen berjalan.")}</p>}
       {view?.collector.state === "stale" && <p role="alert">{t("Laporan modul terakhir sudah lama: {time}.", { time: stamp(view.collector.updated * 1000) })}</p>}
+      {php && (
+        <section aria-label={t("Versi PHP")}>
+          <h3>{t("Versi PHP")}</h3>
+          <p>{t("Versi PHP terpasang dapat dinonaktifkan bila tidak dipakai situs mana pun. Situs yang masih memakai versi tersebut harus dipindahkan lebih dulu.")}</p>
+          {php.versions.map((item) => (
+            <div key={item.version} style={{ padding: "4px 0" }} className="fileline">
+              <span>
+                <b>PHP {item.version}</b> · {item.enabled ? t("Aktif") : t("Nonaktif")} · {t("Dipakai {count} situs", { count: item.sites })}
+              </span>
+              <button type="button" disabled={phpBusy || (item.enabled && item.sites > 0)}
+                aria-label={(item.enabled ? t("Nonaktifkan PHP {version}", { version: item.version }) : t("Aktifkan PHP {version}", { version: item.version }))}
+                onClick={() => void togglePhp(item.version, !item.enabled)}>
+                {item.enabled ? t("Nonaktifkan") : t("Aktifkan")}
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
       {view && (
         <>
           <p>
@@ -123,6 +176,9 @@ export function Modules({ close }: { close: () => void }) {
                   {m.installed && !m.healthy && m.detail && <small> ({m.detail})</small>}
                   <br />
                   <small>{t(m.description)}</small>
+                  {m.min_ram_mb ? <small> · {t("RAM minimal {mb} MiB", { mb: m.min_ram_mb })}</small> : null}
+                  {m.recommended_ram_mb && m.recommended_ram_mb > (m.min_ram_mb ?? 0)
+                    ? <small> · {t("disarankan {mb} MiB", { mb: m.recommended_ram_mb })}</small> : null}
                   {(!m.available || m.experimental) && <small> · {t(m.availability)}</small>}
                   {m.manual && !m.installed && <small> · {t(m.manual)}</small>}
                   <br />

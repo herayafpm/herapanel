@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import secrets
+import subprocess
 import time
 from urllib.parse import urlencode, urljoin
 from urllib.request import HTTPCookieProcessor, Request, build_opener
@@ -53,15 +54,30 @@ def op(cookie, site, kind, payload):
     raise AssertionError('operation timeout')
 
 
+def modules(*args):
+    result = subprocess.run(['python3', '-B', '/opt/hera/lab/modules.py', *args], capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, (args, result.stdout, result.stderr)
+    return result.stdout
+
+
 def main():
     url = 'http://127.0.0.1:19444/'
     admin, owner = login('admin'), login('selaras')
+    modules('detect')
     me = api('GET', 'me', cookie=owner)
     assert me['phpmyadmin'] == url, me['phpmyadmin']
     suffix = 'pma' + secrets.token_hex(2)
     password = 'Sandi-Pma-123!'
     username = 'hp_panel_3_' + suffix
+    disabled = False
     try:
+        # Module disable stops the service and hides the link; re-enabling restores it without data loss.
+        modules('apply', '--remove', 'phpmyadmin')
+        disabled = True
+        assert not api('GET', 'me', cookie=owner)['phpmyadmin']
+        modules('apply', '--add', 'phpmyadmin')
+        disabled = False
+        assert api('GET', 'me', cookie=owner)['phpmyadmin'] == url
         created = op(owner, 3, 'db_user_save', {'suffix': suffix, 'password': password, 'privilege': 'read'})
         assert any(user['suffix'] == suffix for user in created['users'])
         opener = build_opener(HTTPCookieProcessor(CookieJar()))
@@ -90,9 +106,11 @@ def main():
                               headers={'Referer': url, 'Origin': url.rstrip('/')}), timeout=15) as response:
             denied = response.read().decode()
         assert 'pma_username' in denied and ('Access denied' in denied or 'Cannot log in' in denied), denied[:500]
-        print('PASS phpMyAdmin loopback: cookie login with site DB user, database access and wrong-password rejection', flush=True)
+        print('PASS phpMyAdmin loopback: module toggle, cookie login, database access and wrong-password rejection', flush=True)
     finally:
         try:
+            if disabled:
+                modules('apply', '--add', 'phpmyadmin')
             op(admin, 3, 'db_user_delete', {'suffix': suffix})
         except Exception as error:
             print('cleanup failed', error)

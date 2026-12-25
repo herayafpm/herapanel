@@ -20,3 +20,5 @@ INSERT OR IGNORE INTO mail_domains(domain,owner)
  AND ((id=3 AND name='aksara') OR (id=4 AND name='selaras'))
  AND NOT EXISTS(SELECT 1 FROM mail_domains);
 RELEASE bootstrap;
+-- Installed PHP runtime versions and whether new sites may select them.
+INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.3',1),('8.4',1);

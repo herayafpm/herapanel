@@ -26,6 +26,7 @@ import modules
 import phpconfig
 import phpmyadmin
 import sitelogs
+import sysinfo
 import siterestore
 import sitepurge
 import installretry
@@ -65,6 +66,7 @@ def descriptor(row):
     owner, mode = row['owner'], row['dbmode']
     leftover = database.sock_for(row['dbleft'], owner) if row['dbleft'] else None
     return dict(linux_user=name, site=domain, domain=domain, database=name, staging=bool(row['staging']),
+                php_version=row['php_version'] if 'php_version' in row.keys() else '8.3',
                 dbowner=owner, dbsock=database.sock_for(mode, owner), dbram=row['dbram'] if mode=='Dedicated' else None,
                 dbleft=leftover if row['dbleft']=='Shared' else None,
                 backend='systemd' if row['mode']=='Native' else 'podman-rootless',
@@ -141,7 +143,7 @@ WantedBy=local-fs.target""")
 
 def setup(site,row):
     name = site['linux_user']
-    php = phpconfig.load(name)
+    php = phpconfig.load(name, site.get('php_version', '8.3'))
     check_site_artifacts(site)
     uid,gid = linux.account(name)
     volume(site,row['disk'],uid,gid)
@@ -238,21 +240,50 @@ def default_layout(site):
 
 
 def migrate_schema(db):
-    """Drop the retired application-type column from existing lab databases."""
+    """Drop retired columns and add the multi-PHP schema to existing lab databases."""
     columns = [row[1] for row in db.execute('PRAGMA table_info(sites)')]
-    if 'app' not in columns:
-        return
-    db.execute('BEGIN IMMEDIATE')
-    try:
-        db.execute('DROP TRIGGER IF EXISTS deployment_freeze')
-        db.execute('ALTER TABLE sites DROP COLUMN app')
-        db.execute("""CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
+    if 'app' in columns:
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            db.execute('DROP TRIGGER IF EXISTS deployment_freeze')
+            db.execute('ALTER TABLE sites DROP COLUMN app')
+            db.execute("""CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
 WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)
 BEGIN SELECT RAISE(ABORT,'deployed site'); END""")
+            db.execute('COMMIT')
+        except BaseException:
+            db.execute('ROLLBACK')
+            raise
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        db.execute("""CREATE TABLE IF NOT EXISTS php_versions(
+ version TEXT PRIMARY KEY,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)))""")
+        db.execute("INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.3',1),('8.4',1)")
+        dep_columns = [row[1] for row in db.execute('PRAGMA table_info(deployments)')]
+        if 'php_version' not in dep_columns:
+            db.execute("ALTER TABLE deployments ADD COLUMN php_version TEXT NOT NULL DEFAULT '8.3'")
+        for row in db.execute("SELECT d.site,d.php_version FROM deployments d").fetchall():
+            name = f'hp_panel_{row[0]}'
+            try:
+                if not phpconfig.path_for(name).is_file():
+                    continue
+                version = phpconfig.load(name)['version']
+            except (OSError, ValueError):
+                continue
+            if version != row[1]:
+                db.execute('UPDATE deployments SET php_version=? WHERE site=?', (version, row[0]))
         db.execute('COMMIT')
     except BaseException:
         db.execute('ROLLBACK')
         raise
+
+
+def module_enabled(name):
+    """Whether a module is enabled; unrecorded modules keep their legacy installed behaviour."""
+    data = modules.load_state()
+    entry = data.get('modules', {}).get(name)
+    return True if entry is None else bool(entry.get('enabled'))
 
 
 def migrate_web_sites(db):
@@ -295,9 +326,11 @@ def connect():
     return db
 
 
-WORKERS = 4
+working = sysinfo.agent_workers()
+WORKERS = working
 # Provisioning and backups are heavy. A full restore also owns the single private route.
-LANES = {'provision': 2, 'heavy': 2, 'restore_full': 1}
+LANES = ({'provision': 1, 'heavy': 1, 'restore_full': 1} if working <= 2 else
+         {'provision': 2, 'heavy': 2, 'restore_full': 1})
 HEAVY = ('backup', 'copy', 'restore', 'restore_file', 'resize')
 pool = Pool(WORKERS, LANES, connect)
 table = RouteTable(lambda active, private: web.frontend_for(base,units,active,panel=True,private=private))
@@ -469,7 +502,10 @@ def main():
     if os.geteuid() == 0:
         sitelogs.prepare()
         try:
-            phpmyadmin.ensure()
+            if module_enabled('phpmyadmin'):
+                phpmyadmin.ensure()
+            else:
+                phpmyadmin.stop_ready()
         except Exception:
             traceback.print_exc()
             obs.event('error', 'agent.phpmyadmin_failed')

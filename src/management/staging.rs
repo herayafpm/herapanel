@@ -98,12 +98,14 @@ pub async fn configure(
                     "SELECT EXISTS(SELECT 1 FROM deletions WHERE site=?)",
                     site,
                 )?)?;
-                let (domain, owner, mode): (String, i64, String) = db
+                let (domain, owner, mode, php_version): (String, i64, String, String) = db
                     .query_row(
-                        "SELECT s.domain,s.owner,s.mode FROM sites s JOIN members m ON m.id=s.owner
+                        "SELECT s.domain,s.owner,s.mode,
+                         coalesce((SELECT d.php_version FROM deployments d WHERE d.site=s.id),'8.3')
+                         FROM sites s JOIN members m ON m.id=s.owner
                          WHERE s.id=? AND m.blocked=0",
                         [site],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
                     .optional()
                     .map_err(|_| ERR)?
@@ -117,8 +119,8 @@ pub async fn configure(
                 }
                 let id = insert_site(&db, &name, owner, &mode)?;
                 db.execute(
-                    "INSERT INTO deployments(site,cpu,ram,disk,tasks) VALUES(?,?,?,?,?)",
-                    params![id, CPU, RAM, DISK, TASKS],
+                    "INSERT INTO deployments(site,cpu,ram,disk,tasks,php_version) VALUES(?,?,?,?,?,?)",
+                    params![id, CPU, RAM, DISK, TASKS, php_version],
                 )
                 .map_err(conflict)?;
                 let secret = password();

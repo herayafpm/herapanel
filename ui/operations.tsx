@@ -26,6 +26,7 @@ type Info = {
   protect?: { paths: string[]; users: string[] };
   ips?: string[];
   php?: PhpConfig;
+  php_versions?: string[];
   routing?: string;
 };
 type RedirectRule = { from: string; to: string; status: number };
@@ -165,6 +166,7 @@ export function Operations({
     [logKind, setLogKind] = useState<LogKind>("access"),
     [logData, setLogData] = useState<LogData | null>(null),
     [phpVersion, setPhpVersion] = useState<"8.3" | "8.4">("8.3"),
+    [phpVersions, setPhpVersions] = useState<string[]>(["8.3", "8.4"]),
     [phpMemory, setPhpMemory] = useState(64),
     [phpUpload, setPhpUpload] = useState(8),
     [phpPost, setPhpPost] = useState(8),
@@ -578,6 +580,7 @@ export function Operations({
     setFallback(next.routing ?? "index.php");
     const php = next.php ?? { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
     setPhpVersion(php.version);
+    setPhpVersions(Array.from(new Set([...(next.php_versions ?? ["8.3", "8.4"]), php.version])));
     setPhpMemory(php.memory_limit);
     setPhpUpload(php.upload_max_filesize);
     setPhpPost(php.post_max_size);
@@ -1590,8 +1593,9 @@ export function Operations({
             <div className="row">
               <label>{t("Versi PHP")}
                 <select aria-label={t("Versi PHP")} value={phpVersion} onChange={(event) => setPhpVersion(event.target.value as "8.3" | "8.4")}>
-                  <option value="8.3">8.3</option>
-                  <option value="8.4">8.4</option>
+                  {phpVersions.map((version) => (
+                    <option key={version} value={version}>{version}</option>
+                  ))}
                 </select>
               </label>
               <label>{t("memory_limit (MiB)")}

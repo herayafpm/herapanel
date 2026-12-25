@@ -3,6 +3,7 @@ pub mod github;
 pub mod hooks;
 pub mod modules;
 pub mod monitor;
+pub mod php;
 pub mod staging;
 use crate::web::{token, Db};
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
@@ -816,10 +817,19 @@ fn apply(
             {
                 return Err(INVALID);
             }
-            let changed=db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks) VALUES(?,?,?,?,?)
+            let php_version: String = db
+                .query_row(
+                    "SELECT version FROM php_versions WHERE enabled=1 ORDER BY version LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| ERR)?
+                .ok_or(INVALID)?;
+            let changed=db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,php_version) VALUES(?,?,?,?,?,?)
               ON CONFLICT(site) DO UPDATE SET cpu=excluded.cpu,ram=excluded.ram,tasks=excluded.tasks,
               state='queued',generation=generation+1,message=''
-              WHERE disk=excluded.disk AND state IN ('ready','failed','stopped')",params![id,cpu,ram,disk,tasks]).map_err(conflict)?;
+              WHERE disk=excluded.disk AND state IN ('ready','failed','stopped')",params![id,cpu,ram,disk,tasks,php_version]).map_err(conflict)?;
             if changed == 0 {
                 return Err((
                     Code::CONFLICT,

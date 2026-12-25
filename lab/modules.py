@@ -6,7 +6,7 @@ lock, runs one module at a time, checks each module's health before recording it
 interruption because the plan is recomputed from what is recorded. Disabling stops a module's own services and keeps all
 data; permanent removal is outside this tool.
 
-    python3 modules.py status | detect | plan | apply [--profile minimal|web|full] [--add ID]... [--remove ID]... [--dry-run]
+    python3 modules.py status | detect | plan | apply [--profile minimal|standard|full] [--add ID]... [--remove ID]... [--dry-run]
 """
 import argparse
 import copy
@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 import dbconnect
+import sysinfo
 import webserver
 
 HERE = Path(__file__).resolve().parent
@@ -66,6 +67,14 @@ def validate(catalog):
             provider = install.get('provided_by')
             if provider and provider not in modules:
                 raise PlanError(f'{mid}: provided_by tidak dikenal')
+        for field in ('enable_scripts', 'disable_scripts'):
+            for argv in m.get(field, []):
+                if not argv or not all(isinstance(a, str) for a in argv):
+                    raise PlanError(f'{mid}: {field} tidak valid')
+        for field in ('min_ram_mb', 'recommended_ram_mb'):
+            value = m.get(field, 0)
+            if type(value) is not int or value < 0:
+                raise PlanError(f'{mid}: {field} tidak valid')
         for check in m.get('check', []):
             if len(check) != 1 or next(iter(check)) not in ('service', 'socket', 'file', 'command', 'user'):
                 raise PlanError(f'{mid}: pemeriksaan kesehatan tidak valid')
@@ -96,7 +105,8 @@ def info(catalog, mid):
                 required=bool(m.get('required')), requires=m.get('requires', []), conflicts=m.get('conflicts', []),
                 available=m.get('available', True), availability=m.get('availability', ''), experimental=bool(m.get('experimental')),
                 disk_mb=m.get('disk_mb', 0), ports=m.get('ports', []), packages=(m.get('install') or {}).get('packages', []),
-                services=m.get('services', []), manual=m.get('manual', ''))
+                services=m.get('services', []), manual=m.get('manual', ''),
+                min_ram_mb=m.get('min_ram_mb', 0), recommended_ram_mb=m.get('recommended_ram_mb', 0))
 
 
 # ---- state ----
@@ -205,9 +215,10 @@ def with_web_server(catalog, choice):
     return view
 
 
-def plan(catalog, state, request, usage=None):
+def plan(catalog, state, request, usage=None, memory_mb=None):
     """Turn a request {profile, add, remove} into a reviewed plan. Never touches the system."""
     usage = usage or {}
+    memory_mb = sysinfo.memory_mb() if memory_mb is None else memory_mb
     profile, add, remove = request.get('profile'), list(request.get('add', [])), list(request.get('remove', []))
     asked = request.get('web_server')
     if asked is not None and asked not in WEB_SERVERS:
@@ -243,6 +254,16 @@ def plan(catalog, state, request, usage=None):
         if mid not in reasons:
             asker = next(w for w in wanted if mid in closure(catalog, [w]))
             reasons[mid] = f'dependensi {modules[asker]["name"]}'
+    warnings = []
+    for mid in needed:
+        if mid in {b['module'] for b in blocked}:
+            continue
+        m = modules[mid]
+        minimum, recommended = m.get('min_ram_mb', 0), m.get('recommended_ram_mb', 0)
+        if minimum and memory_mb and memory_mb < minimum:
+            blocked.append(dict(module=mid, reason=f'Membutuhkan RAM minimal {minimum} MiB (terdeteksi {memory_mb} MiB).'))
+        elif recommended and memory_mb and memory_mb < recommended:
+            warnings.append(f'RAM disarankan {recommended} MiB untuk {m["name"]} (terdeteksi {memory_mb} MiB).')
     removing = set(remove)
     for mid in remove:
         if modules[mid].get('required'):
@@ -283,8 +304,9 @@ def plan(catalog, state, request, usage=None):
                 ports=sorted({p for m in adding for p in modules[m].get('ports', [])}),
                 services=[s for m in adding for s in modules[m].get('services', [])],
                 profile=profile, web_server=choice,
-                warnings=sorted({modules[s['module']]['availability'] for s in steps
+                warnings=sorted(set(warnings) | {modules[s['module']]['availability'] for s in steps
                                  if modules[s['module']].get('experimental') and s['action'] != 'disable'}),
+                memory_mb=memory_mb,
                 summary=summarize(catalog, steps, blocked, manual))
 
 
@@ -332,6 +354,7 @@ def usage_from_db(db, config=Path('/etc/hera')):
             found.setdefault(mid, []).append(f'{n} {text}')
     sites = count('SELECT count(*) FROM deployments')
     note('mariadb', sites, 'situs terpasang memakai database.')
+    note('container', count("SELECT count(*) FROM sites WHERE mode='Container'"), 'situs mode Container masih ada.')
     note('git', count('SELECT count(*) FROM hooks WHERE enabled=1'), 'situs memakai deploy otomatis Git.')
     mailboxes = count('SELECT count(*) FROM mail_domains')
     note('mail', mailboxes, 'domain email aktif.')
@@ -377,14 +400,17 @@ def commands(catalog, step):
             out += [['systemctl', 'enable', '--now', s + '.service'] for s in install['services']]
     elif step['action'] == 'enable':
         out += [['systemctl', 'enable', '--now', s + '.service'] for s in m.get('services', []) if s != 'hera-db']
+        out += [list(a) for a in m.get('enable_scripts', [])]
     elif step['action'] == 'disable':
         out += [['systemctl', 'disable', '--now', s + '.service'] for s in m.get('services', [])]
+        out += [list(a) for a in m.get('disable_scripts', [])]
     return out
 
 
 def apply(catalog, state, the_plan, runner=None, check=None, dry_run=False, out=print, save=save_state, actor='cli'):
     """Run a plan one module at a time. Returns (ok, message). The state is saved after every module."""
-    runner = runner or (lambda argv: subprocess.run(argv, check=True, timeout=1800))
+    runner = runner or (lambda argv: subprocess.run(argv, check=True, timeout=1800,
+        env=dict(os.environ, DEBIAN_FRONTEND='noninteractive') if argv and argv[0] == 'apt-get' else None))
     check = check or (lambda mid: health(catalog, mid))
     if not the_plan['ok']:
         return False, 'Rencana ditahan: ' + the_plan['summary']
@@ -479,7 +505,7 @@ def process(db, catalog, state, usage):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='HeraPanel module planner and installer')
     parser.add_argument('command', choices=['status', 'detect', 'plan', 'apply'])
-    parser.add_argument('--profile', choices=['minimal', 'web', 'full'])
+    parser.add_argument('--profile', choices=['minimal', 'standard', 'full'])
     parser.add_argument('--web-server', choices=sorted(WEB_SERVERS))
     parser.add_argument('--add', action='append', default=[])
     parser.add_argument('--remove', action='append', default=[])

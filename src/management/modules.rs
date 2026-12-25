@@ -104,7 +104,7 @@ pub async fn configure(
                 let profile_ok = input
                     .profile
                     .as_deref()
-                    .is_none_or(|p| matches!(p, "minimal" | "web" | "full"));
+                    .is_none_or(|p| matches!(p, "minimal" | "standard" | "full"));
                 let server_ok = input
                     .web_server
                     .as_deref()

@@ -13,6 +13,7 @@ import ipblock
 import phpconfig
 import redirects
 import routing
+import sysinfo
 
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
@@ -31,11 +32,12 @@ def prepare_root(base, site, names, settings=None):
         (root / folder).mkdir(parents=True, exist_ok=True)
     (root / 'tmp').chmod(0o1777)
     modules = 'mysqlnd mysqli pdo pdo_mysql mbstring ctype fileinfo iconv tokenizer dom xml simplexml xmlreader xmlwriter exif'.split()
-    cache = '''zend_extension=/opcache.so
+    limits = sysinfo.php_limits()
+    cache = f'''zend_extension=/opcache.so
 opcache.enable=1
-opcache.memory_consumption=64
-opcache.interned_strings_buffer=8
-opcache.max_accelerated_files=10000
+opcache.memory_consumption={limits['opcache_mb']}
+opcache.interned_strings_buffer={limits['interned_mb']}
+opcache.max_accelerated_files={limits['max_files']}
 opcache.validate_timestamps=1
 opcache.revalidate_freq=2
 opcache.jit_buffer_size=0
@@ -57,7 +59,7 @@ error_log = /tmp/fpm.log
 listen = /run/fpm/php.sock
 listen.mode = 0666
 pm = ondemand
-pm.max_children = 3
+pm.max_children = {limits['max_children']}
 pm.process_idle_timeout = 15s
 pm.max_requests = 200
 request_terminate_timeout = 15s

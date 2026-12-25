@@ -55,6 +55,10 @@ CREATE VIEW IF NOT EXISTS actors AS
  SELECT u.id,u.name,u.role,u.digest FROM users u LEFT JOIN members m ON m.id=u.id
  WHERE u.role='admin' OR m.blocked=0;
 
+CREATE TABLE IF NOT EXISTS php_versions(
+ version TEXT PRIMARY KEY,
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+);
 CREATE TABLE IF NOT EXISTS deployments(
  site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE RESTRICT,
  cpu INTEGER NOT NULL CHECK(cpu BETWEEN 10 AND 200),
@@ -63,7 +67,8 @@ CREATE TABLE IF NOT EXISTS deployments(
  tasks INTEGER NOT NULL CHECK(tasks BETWEEN 32 AND 512),
  state TEXT NOT NULL DEFAULT 'queued',
  generation INTEGER NOT NULL DEFAULT 1,
- message TEXT NOT NULL DEFAULT ''
+ message TEXT NOT NULL DEFAULT '',
+ php_version TEXT NOT NULL DEFAULT '8.3'
 );
 CREATE TRIGGER IF NOT EXISTS deployment_freeze BEFORE UPDATE OF domain,owner,mode ON sites
 WHEN EXISTS(SELECT 1 FROM deployments WHERE site=old.id)

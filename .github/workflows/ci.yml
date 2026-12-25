@@ -55,6 +55,7 @@ jobs:
           python3 -B tests/phpmyadmin.py
           python3 -B tests/appscan.py
           python3 -B tests/routing.py
+          python3 -B tests/light.py
       - name: Uji domain email broker
         run: |
           python3 -B tests/mail-domains.py

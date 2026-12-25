@@ -8,12 +8,19 @@ server dengan perintah yang ditampilkan dashboard.
 
 | Profil | Dipasang | Opsional |
 | --- | --- | --- |
-| Minimal | modul wajib saja | MariaDB, Git |
-| Web Hosting | Minimal + MariaDB, Git | Mail, Roundcube, PowerDNS, Reseller |
-| Full Hosting | Web Hosting + Mail, Roundcube, PowerDNS, Reseller | — |
+| Minimal | modul wajib saja | MariaDB, Git, phpMyAdmin |
+| Standard (default) | Minimal + MariaDB, Git, phpMyAdmin | Container, Reseller |
+| Full Hosting | Standard + Mail, Roundcube, PowerDNS, Reseller | Container |
 
-Modul wajib (Core, Nginx, PHP, Isolasi, Backup, Monitoring) tidak bisa dinonaktifkan. Memilih profil menambah
-modulnya tanpa mencopot modul lain yang sudah ada.
+Profil **Standard** adalah profil dasar yang dipakai saat instalasi baru. Profil ini memasang panel, Nginx, PHP multi-versi
+(8.3 dan 8.4), isolasi Native, backup, monitoring, MariaDB bersama, Git deployment/GitHub, dan phpMyAdmin lokal.
+Podman/Container, email, PowerDNS, ClamAV, dan instance MariaDB khusus tidak dipasang otomatis dan ditambahkan
+belakangan.
+
+Modul wajib (Core, Nginx, PHP, Isolasi Native, Backup, Monitoring) tidak bisa dinonaktifkan. Memilih profil menambah
+modulnya tanpa mencopot modul lain yang sudah ada. Setiap modul memiliki batas RAM minimum (`min_ram_mb`) dan saran RAM
+(`recommended_ram_mb`); rencana yang melampaui RAM host ditolak untuk modul berat atau diberi peringatan. Contohnya
+Container membutuhkan minimal 4096 MiB dan email minimal 2048 MiB dengan saran 4096 MiB.
 
 ## Aturan rencana
 
@@ -24,14 +31,15 @@ modulnya tanpa mencopot modul lain yang sudah ada.
 - Modul tidak bisa dinonaktifkan selama modul aktif lain membutuhkannya atau masih dipakai (situs terpasang memakai database, domain email, akun reseller, hook Git aktif, zona PowerDNS).
 - Menonaktifkan menghentikan layanan modul dan **mempertahankan semua data**. Penghapusan permanen tidak ada di alat ini.
 - Rencana yang berisi modul bertanda manual (Core, Monitoring, PowerDNS) tidak dijalankan; pasang manual lalu `modules.py detect`.
+- Menonaktifkan modul menjalankan layanan berhenti dan skrip pembersihan modul (misalnya penanda phpMyAdmin dihapus) tanpa menghapus data.
 
 ## Menjalankan
 
 ```bash
 sudo python3 /opt/hera/lab/modules.py status
-sudo python3 /opt/hera/lab/modules.py plan  --profile web
-sudo python3 /opt/hera/lab/modules.py apply --profile web --dry-run
-sudo python3 /opt/hera/lab/modules.py apply --profile web
+sudo python3 /opt/hera/lab/modules.py plan  --profile standard
+sudo python3 /opt/hera/lab/modules.py apply --profile standard --dry-run
+sudo python3 /opt/hera/lab/modules.py apply --profile standard
 sudo python3 /opt/hera/lab/modules.py detect
 ```
 
@@ -46,9 +54,16 @@ pernah mengubah server. Satu permintaan rencana per admin menunggu jawaban pada 
 
 ## Status pengujian
 
-Teruji tanpa server: perencana, urutan, konflik, alasan penahan, penerapan dengan pelari palsu (gagal, lanjut, dry run,
-kunci, mode berkas), sisi agen dengan skema nyata (`tests/modules.py`), API panel asli (`tests/modules.cjs`).
+Teruji tanpa server: perencana, urutan, konflik, alasan penahan, gerbang RAM dan peringatan, profil `standard`, penerapan
+dengan pelari palsu (gagal, lanjut, dry run, kunci, mode berkas), sisi agen dengan skema nyata (`tests/modules.py`), API
+panel asli termasuk penolakan menonaktifkan versi PHP terpakai/terakhir (`tests/modules.cjs`).
 
-**Belum teruji di lab:** `apt-get`, `systemctl`, `deploy/install-mail-wsl.py` lewat Module Manager, pemeriksaan
-kesehatan pada layanan nyata. **Belum ada:** titik pulih yang diverifikasi sebelum perubahan berisiko, penggantian web
-server pada instalasi berjalan, dan penerapan langsung dari dashboard.
+Teruji di lab WSL: `detect`, `plan --profile standard`, serta `apply --remove phpmyadmin` dan `apply --add phpmyadmin`
+(penanda layanan dan tautan panel hilang lalu pulih) melalui `tests/wsl-phpmyadmin.py`. Penonaktifan/aktivasi kembali versi
+PHP lewat `/api/php_versions` dan siklus situs nyata diuji `tests/wsl-php-versions.py`; konfigurasi PHP 8.3/8.4 diuji
+`tests/wsl-php-config.py`.
+
+**Belum teruji di lab:** pemasangan paket `apt-get` melalui Module Manager (misalnya Container/Podman, email, PowerDNS),
+`deploy/install-mail-wsl.py` lewat Module Manager, dan penerapan modul selain phpMyAdmin di lab. **Belum ada:** titik
+pulih yang diverifikasi sebelum perubahan berisiko, penggantian web server pada instalasi berjalan, penerapan langsung
+dari dashboard, pengukuran profil RAM 1–2 GB pada VM nyata, dan installer VPS generik (baru `deploy/install-wsl.sh`).

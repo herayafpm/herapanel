@@ -20,17 +20,19 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 
 import dbconnect
+import sysinfo
 
-INTERVAL = 10
+_SETTINGS = sysinfo.monitor_settings()
+INTERVAL = _SETTINGS['interval']
 CHECK_EVERY = 60
 STALE_AFTER = 3 * INTERVAL          # three missed intervals mean "Kedaluwarsa"
 DISK_LIMIT = 85.0                   # percent used ...
-DISK_OPEN_AFTER = 60                # ... for 10 minutes of 10 s samples
-DISK_CLEAR_AFTER = 6
+DISK_OPEN_AFTER = max(1, round(600 / INTERVAL))   # ten minutes regardless of sampling interval
+DISK_CLEAR_AFTER = max(1, round(60 / INTERVAL))
 HTTP_OPEN_AFTER = 3                 # three failed checks in a row
 HTTP_CLEAR_AFTER = 2
 HTTP_TIMEOUT = 3
-HTTP_WORKERS = 4
+HTTP_WORKERS = _SETTINGS['http_workers']
 HTTP_ADDRESS = ('127.0.0.1', webserver.PUBLIC_PORT)  # local frontend for hera sites
 BUDGET = 256 * 1024 * 1024
 KEEP_MINUTES = 24 * 3600

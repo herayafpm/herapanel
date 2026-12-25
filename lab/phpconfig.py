@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sqlite3
 import stat
 import tempfile
 from pathlib import Path
@@ -23,8 +24,31 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def defaults():
-    return dict(version='8.3', memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
+def defaults(version='8.3'):
+    version = version if version in VERSIONS else '8.3'
+    return dict(version=version, memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
+
+
+def enabled_versions(db=None):
+    if db is not None:
+        try:
+            rows = db.execute("SELECT version FROM php_versions WHERE enabled=1 ORDER BY version").fetchall()
+            found = tuple(row[0] for row in rows if row[0] in VERSIONS)
+            if found:
+                return found
+        except sqlite3.Error:
+            pass
+    return VERSIONS
+
+
+def version_enabled(db, version):
+    if version not in VERSIONS:
+        return False
+    try:
+        row = db.execute("SELECT enabled FROM php_versions WHERE version=?", (version,)).fetchone()
+    except sqlite3.Error:
+        return True
+    return True if row is None else bool(row[0])
 
 
 def validate(settings):
@@ -45,12 +69,12 @@ def path_for(name):
     return ROOT / (name + '.php.json')
 
 
-def load(name):
+def load(name, fallback_version='8.3'):
     path = path_for(name)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return defaults()
+        return defaults(fallback_version)
     try:
         with os.fdopen(fd, 'r', encoding='utf-8') as source:
             info = os.fstat(source.fileno())
@@ -66,7 +90,7 @@ def load(name):
 def save(name, settings):
     path = path_for(name)
     settings = validate(settings)
-    if settings == defaults():
+    if settings == defaults(settings['version']):
         path.unlink(missing_ok=True)
     else:
         ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
