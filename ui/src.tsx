@@ -1,17 +1,21 @@
 import { t, stamp, useI18n } from "./i18n";
 import { Preferences } from "./preferences";
-import { Operations, tabs as siteTabs } from "./operations";
-import { MailSettings, type BackupStatus } from "./mail";
-import { Monitoring } from "./monitoring";
-import { Modules } from "./modules";
-import { DedicatedDb } from "./dedicated";
-import { DatabaseInventory } from "./database-inventory";
-import { Bandwidth } from "./bandwidth";
-import { PasswordSettings } from "./password";
-import { MfaSettings } from "./mfa";
-import React, { useState, useEffect, useRef } from "react";
+import { siteTabs } from "./siteTabs";
+import type { BackupStatus } from "./mail";
+import React, { Suspense, lazy, useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
+import { useEditorDraft } from "./editorDraft";
+import { clearTabState } from "./tabState";
+const Operations = lazy(() => import("./operations").then((m) => ({ default: m.Operations })));
+const MailSettings = lazy(() => import("./mail").then((m) => ({ default: m.MailSettings })));
+const Monitoring = lazy(() => import("./monitoring").then((m) => ({ default: m.Monitoring })));
+const Modules = lazy(() => import("./modules").then((m) => ({ default: m.Modules })));
+const DedicatedDb = lazy(() => import("./dedicated").then((m) => ({ default: m.DedicatedDb })));
+const DatabaseInventory = lazy(() => import("./database-inventory").then((m) => ({ default: m.DatabaseInventory })));
+const Bandwidth = lazy(() => import("./bandwidth").then((m) => ({ default: m.Bandwidth })));
+const PasswordSettings = lazy(() => import("./password").then((m) => ({ default: m.PasswordSettings })));
+const MfaSettings = lazy(() => import("./mfa").then((m) => ({ default: m.MfaSettings })));
 type Kind = "site" | "account" | "plan";
 type Page = Kind | "home" | "panel";
 type Item = {
@@ -699,6 +703,7 @@ function Dashboard({
       }
       set(next);
       if (data) {
+        clearTabState("hera.editor." + activeTabId);
         open(null);
         search("");
         notify(t("Perubahan tersimpan di panel lokal."));
@@ -1020,14 +1025,14 @@ function Dashboard({
   if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => openInTab({ name: "tools", site: site.id, tab: 2, ...panelCtx })} />;
   else if (bandwidthOpen && me.linux) subpage = <Bandwidth sites={contextSites} close={() => showBandwidth(false)} />;
   else if (dbAccount) subpage = <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />;
-  else if (tools) subpage = <Operations site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
+  else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
   else if (pickTab !== null) subpage = <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />;
   else if (modulesOpen) subpage = <Modules close={() => showModules(false)} />;
   else if (monitoring) subpage = <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />;
   else if (mail && me.mail) subpage = <MailSettings admin={admin} webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />;
   else if (mfaOpen) subpage = <MfaSettings enabled={!!me.mfa} close={() => { showMfa(false); request("me"); }} changed={() => request("me")} expired={() => { seq.current++; showMfa(false); passwordExit(false); }} />;
   else if (passwordOpen) subpage = <PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />;
-  else if (edit) subpage = <Editor key={edit.kind} edit={edit} me={me} busy={busy} error={error} close={() => form(null)} submit={(data) => request("manage", data)} />;
+  else if (edit) subpage = <Editor key={activeTabId + ":" + editorDraftContext(edit)} edit={edit} me={me} busy={busy} error={error} draftKey={"hera.editor." + activeTabId} draftContext={editorDraftContext(edit)} close={() => { clearTabState("hera.editor." + activeTabId); form(null); }} submit={(data) => request("manage", data)} />;
   function routeMeta(route: Route): { label: string; icon: string } {
     switch (route.name) {
       case "home": return { label: t("Ringkasan"), icon: "home" };
@@ -1146,7 +1151,9 @@ function Dashboard({
           </button>
         </div>
         {subpage ? (
-          <main className="workspace"><div className="workspace-inner">{subpage}</div></main>
+          <main className="workspace"><div className="workspace-inner">
+            <Suspense fallback={<div className="workspace-loading" role="status">{t("Memuat panel.")}</div>}>{subpage}</Suspense>
+          </div></main>
         ) : (
         <main>
         <div className="wrap">
@@ -1368,6 +1375,9 @@ function SitePicker({ sites, close, choose }: { sites: Item[]; close: () => void
     </section>
   );
 }
+function editorDraftContext(edit: Edit) {
+  return [edit.kind, edit.item?.id ?? "new", edit.deploy ? "deploy" : edit.remove ? (edit.now ? "remove-now" : "remove") : "save", edit.owner ?? ""].join(":");
+}
 function Editor({
   edit,
   me,
@@ -1375,6 +1385,8 @@ function Editor({
   error,
   close,
   submit,
+  draftKey,
+  draftContext,
 }: {
   edit: Edit;
   me: Session;
@@ -1382,6 +1394,8 @@ function Editor({
   error: string;
   close: () => void;
   submit: (data: object) => void;
+  draftKey: string;
+  draftContext: string;
 }) {
   const { kind, item: x, remove } = edit;
   const plans = me.plans.filter((p) => p.manager === (x?.manager ?? me.id));
@@ -1392,7 +1406,10 @@ function Editor({
     !remove &&
     ((kind === "account" && !plans.length) ||
       (kind === "site" && !owners.length));
-  const [owner, choose] = useState(x?.ownerId ?? edit.owner ?? owners[0]?.id);
+  const initialOwner = x?.ownerId ?? edit.owner ?? owners[0]?.id;
+  const draft = useEditorDraft(draftKey, draftContext, initialOwner);
+  const owner = owners.some((item) => item.id === draft.owner) ? draft.owner : initialOwner;
+  const choose = draft.choose;
   function send(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -1434,17 +1451,17 @@ function Editor({
   const active = owners.find((a) => a.id === owner);
   return (
     <section className="workspace-card editor-page">
-      <form onSubmit={send}>
+      <form ref={draft.form} onSubmit={send}>
         <h2>
           <span className="title-icon"><Icon name={edit.deploy ? "settings" : remove ? "x" : icons[kind]} /></span>
           <span>{edit.deploy ? t("Terapkan") : remove ? t("Hapus") : x ? t("Edit") : t("Tambah")} {t(titles[kind])}</span>
         </h2>
         {edit.deploy ? (<>
           <p>{x?.domain} · {x?.mode}</p>
-          <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" placeholder="50" defaultValue={x?.cpu ?? 50} required /></label>
-          <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" placeholder="512" defaultValue={x?.ram ?? 512} required /></label>
-          <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" placeholder="1" readOnly={!!x?.state} defaultValue={x?.volume ?? 1} required /></label>
-          <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" placeholder="128" defaultValue={x?.tasks ?? 128} required /></label>
+          <label>{t("CPU (%)")}<input type="number" name="cpu" min="10" max="200" placeholder="50" defaultValue={draft.value("cpu", String(x?.cpu ?? 50))} required /></label>
+          <label>{t("RAM (MiB)")}<input type="number" name="ram" min="256" max="2048" placeholder="512" defaultValue={draft.value("ram", String(x?.ram ?? 512))} required /></label>
+          <label>{t("Disk awal (GiB, perbesar di Kelola)")}<input type="number" name="disk" min="1" max="10" placeholder="1" readOnly={!!x?.state} defaultValue={draft.value("disk", String(x?.volume ?? 1))} required /></label>
+          <label>{t("Batas tugas")}<input type="number" name="tasks" min="32" max="512" placeholder="128" defaultValue={draft.value("tasks", String(x?.tasks ?? 128))} required /></label>
           <p>{t("Hanya untuk situs internal. Penerapan membuat layanan Linux lokal atau memulai ulang layanan situs ini. Domain dan mode dikunci setelah penerapan.")}</p>
         </>) : remove && kind === "site" ? (<>
           <p>
@@ -1474,7 +1491,7 @@ function Editor({
               {t("Domain")}
               <input
                 name="domain"
-                defaultValue={x?.domain}
+                defaultValue={draft.value("domain", x?.domain)}
                 required
                 placeholder={t("contoh.id")}
                 maxLength={253}
@@ -1502,7 +1519,7 @@ function Editor({
               {t("Isolasi")}
               <select
                 name="mode"
-                defaultValue={x?.mode ?? (me.role === "admin" ? "Native" : "Container")}
+                defaultValue={([draft.value("mode"), "Native", "Container"].includes(draft.value("mode") ?? "") ? draft.value("mode") : undefined) ?? x?.mode ?? (me.role === "admin" ? "Native" : "Container")}
                 disabled={me.role !== "admin"}
               >
                 <option>Container</option>
@@ -1520,7 +1537,7 @@ function Editor({
                 placeholder={t("Nama paket, misalnya Basic")}
                 required
                 maxLength={48}
-                defaultValue={x?.name}
+                defaultValue={draft.value("name", x?.name)}
               />
             </label>
             <label>
@@ -1531,7 +1548,7 @@ function Editor({
                 min="1"
                 max="100000"
                 placeholder="5"
-                defaultValue={x?.slots ?? 5}
+                defaultValue={draft.value("slots", String(x?.slots ?? 5))}
                 required
               />
             </label>
@@ -1543,7 +1560,7 @@ function Editor({
                 min="1"
                 max="1000000"
                 placeholder="20"
-                defaultValue={x?.disk ?? 20}
+                defaultValue={draft.value("disk", String(x?.disk ?? 20))}
                 required
               />
             </label>
@@ -1558,14 +1575,14 @@ function Editor({
                 placeholder={t("Nama akun, misalnya toko")}
                 required
                 pattern="[a-z0-9_]{3,24}"
-                defaultValue={x?.name}
+                defaultValue={draft.value("name", x?.name)}
               />
             </label>
             <p>{t("3–24 huruf kecil, angka atau garis bawah.")}</p>
             {me.role === "admin" && (
               <label>
                 {t("Peran")}
-                <select name="role" defaultValue={x?.role} disabled={!!x}>
+                <select name="role" defaultValue={draft.value("role", x?.role)} disabled={!!x}>
                   <option value="customer">{t("Customer")}</option>
                   <option value="reseller">{t("Reseller")}</option>
                 </select>
@@ -1573,7 +1590,7 @@ function Editor({
             )}
             <label>
               {t("Paket")}
-              <select name="plan" defaultValue={x?.plan}>
+              <select name="plan" defaultValue={draft.value("plan", x?.plan == null ? undefined : String(x.plan))}>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.slots} {t("situs ·")} {p.disk} {t("GB")}
@@ -1615,5 +1632,10 @@ function Editor({
       </form>
     </section>
   );
+}
+if (typeof navigator !== "undefined" && navigator.serviceWorker && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => { /* Service worker is optional; the panel still works without it. */ });
+  });
 }
 createRoot(document.querySelector("#root")!).render(<App />);

@@ -17,8 +17,8 @@ import sysinfo
 
 frontend = 'hera-nginx'
 address = '127.0.0.1:18787'
-FPM_BINARIES = {'8.3': '/usr/sbin/php-fpm8.3', '8.4': '/usr/sbin/php-fpm8.4'}
-PHP_EXTENSIONS = {'8.3': '/usr/lib/php/20230831', '8.4': '/usr/lib/php/20240924'}
+FPM_BINARIES = {'8.2': '/usr/sbin/php-fpm8.2', '8.3': '/usr/sbin/php-fpm8.3', '8.4': '/usr/sbin/php-fpm8.4', '8.5': '/usr/sbin/php-fpm8.5'}
+PHP_EXTENSIONS = {'8.2': '/usr/lib/php/20220829', '8.3': '/usr/lib/php/20230831', '8.4': '/usr/lib/php/20240924', '8.5': '/usr/lib/php/20250925'}
 # useradd fails when another process holds /etc/passwd, so agent threads take turns.
 account_lock = threading.Lock()
 
@@ -33,8 +33,8 @@ def prepare_root(base, site, names, settings=None):
     (root / 'tmp').chmod(0o1777)
     modules = 'mysqlnd mysqli pdo pdo_mysql mbstring ctype fileinfo iconv tokenizer dom xml simplexml xmlreader xmlwriter exif'.split()
     limits = sysinfo.php_limits()
-    cache = f'''zend_extension=/opcache.so
-opcache.enable=1
+    has_opcache = (Path(extensions) / 'opcache.so').is_file()
+    cache = (f'zend_extension=/opcache.so\n' if has_opcache else '') + f'''opcache.enable=1
 opcache.memory_consumption={limits['opcache_mb']}
 opcache.interned_strings_buffer={limits['interned_mb']}
 opcache.max_accelerated_files={limits['max_files']}
@@ -44,11 +44,12 @@ opcache.jit_buffer_size=0
 '''
     (root / 'etc/php.ini').write_text(cache + 'date.timezone=UTC\nlog_errors=On\nerror_log=/data/php-errors.log\n' +
         ''.join(f'extension=/{mod}.so\n' for mod in modules))
-    for module in [m + '.so' for m in modules + ['opcache']]:
+    extra_modules = ['opcache'] if has_opcache else []
+    for module in [m + '.so' for m in modules + extra_modules]:
         subprocess.run(['install', '-m644', extensions + '/' + module, root / module], check=True)
     (root / 'app/check.php').write_bytes(Path(__file__).with_name('check.php').read_bytes())
     (root / 'app/front.php').write_bytes(Path(__file__).with_name('front.php').read_bytes())
-    libs = subprocess.check_output(['ldd', fpm, *(str(root / (m + '.so')) for m in modules + ['opcache'])], text=True)
+    libs = subprocess.check_output(['ldd', fpm, *(str(root / (m + '.so')) for m in modules + extra_modules)], text=True)
     paths = [part for part in libs.split() if part.startswith('/') and not part.endswith(':')]
     for path in [fpm, '/usr/share/zoneinfo/UTC', *set(paths)]:
         subprocess.run(['install', '-D', '-m755', path, root / path[1:]], check=True)

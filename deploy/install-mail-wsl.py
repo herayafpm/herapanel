@@ -136,12 +136,14 @@ def main():
         run('debconf-set-selections', text=True, input=
             'postfix postfix/main_mailer_type select No configuration\n'
             'roundcube-core roundcube/dbconfig-install boolean false\n')
+        env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+        # Install Postfix first so its system user exists before spamass-milter's postinst runs.
         run('apt-get', 'install', '-y', '--no-install-recommends', 'postfix', 'dovecot-core',
             'dovecot-imapd', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved',
             'roundcube-core', 'roundcube-sqlite3', 'roundcube-plugins',
             'php8.3-fpm', 'php8.3-sqlite3', 'php8.3-intl', 'php8.3-xml', 'php8.3-mbstring', 'restic', 'python3-boto3',
-            'spamassassin', 'spamd', 'spamass-milter',
-            env=dict(os.environ, DEBIAN_FRONTEND='noninteractive'))
+            'spamassassin', 'spamd', env=env)
+        run('apt-get', 'install', '-y', '--no-install-recommends', 'spamass-milter', env=env)
     os.umask(0o077)
     mail = system_user('hera-mail', STATE / 'mail')
     web = system_user('hera-webmail', STATE / 'webmail')

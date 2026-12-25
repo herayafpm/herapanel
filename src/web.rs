@@ -1,6 +1,6 @@
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
-    extract::State,
+    extract::{Path as AxumPath, State},
     http::{header, HeaderMap, HeaderValue, StatusCode as Code},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -18,6 +18,36 @@ use std::{
     time::Instant,
 };
 
+include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
+
+fn asset_content_type(path: &str) -> &'static str {
+    if path.ends_with(".js") {
+        "text/javascript"
+    } else if path.ends_with(".webmanifest") || path.ends_with(".json") {
+        "application/manifest+json"
+    } else if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else if path.ends_with(".css") {
+        "text/css"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn asset_response(path: &str) -> Response {
+    match UI_ASSETS.iter().find(|(name, _)| *name == path) {
+        Some((_, bytes)) => Response::builder()
+            .status(Code::OK)
+            .header(header::CONTENT_TYPE, asset_content_type(path))
+            .body(axum::body::Body::from(*bytes))
+            .unwrap_or_else(|_| Code::INTERNAL_SERVER_ERROR.into_response()),
+        None => (Code::NOT_FOUND, "Not found").into_response(),
+    }
+}
+
+/// Failed login attempts per account name within the last minute.
 /// Failed login attempts per account name within the last minute.
 pub(crate) type Failures = HashMap<String, VecDeque<Instant>>;
 pub(crate) type Db = Arc<Mutex<(Connection, Failures)>>;
@@ -240,7 +270,7 @@ fn migrate_php_schema(db: &Connection) -> Result<(), String> {
         .map_err(|e| format!("migrasi versi PHP situs: {e}"))?;
     }
     db.execute_batch(
-        "INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.3',1),('8.4',1);",
+        "INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.2',1),('8.3',1),('8.4',1),('8.5',1);",
     )
     .map_err(|e| format!("migrasi versi PHP: {e}"))?;
     Ok(())
@@ -720,7 +750,7 @@ async fn protect(
         .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     r.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     r
 }
 pub fn serve() -> Result<(), String> {
@@ -743,6 +773,15 @@ pub fn serve() -> Result<(), String> {
                             include_str!("../ui/app.js"),
                         )
                     }),
+                )
+                .route(
+                    "/manifest.webmanifest",
+                    get(|| async { asset_response("manifest.webmanifest") }),
+                )
+                .route("/sw.js", get(|| async { asset_response("sw.js") }))
+                .route(
+                    "/assets/{*path}",
+                    get(|AxumPath(path): AxumPath<String>| async move { asset_response(&path) }),
                 )
                 .route("/api/login", post(login))
                 .route("/api/login/mfa", post(crate::mfa::login_mfa))

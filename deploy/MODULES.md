@@ -13,7 +13,7 @@ server dengan perintah yang ditampilkan dashboard.
 | Full Hosting | Standard + Mail, Roundcube, PowerDNS, Reseller | Container |
 
 Profil **Standard** adalah profil dasar yang dipakai saat instalasi baru. Profil ini memasang panel, Nginx, PHP multi-versi
-(8.3 dan 8.4), isolasi Native, backup, monitoring, MariaDB bersama, Git deployment/GitHub, dan phpMyAdmin lokal.
+(8.2, 8.3, 8.4, dan 8.5), isolasi Native, backup, monitoring, MariaDB bersama, Git deployment/GitHub, dan phpMyAdmin lokal.
 Podman/Container, email, PowerDNS, ClamAV, dan instance MariaDB khusus tidak dipasang otomatis dan ditambahkan
 belakangan.
 
@@ -43,7 +43,7 @@ sudo python3 /opt/hera/lab/modules.py apply --profile standard
 sudo python3 /opt/hera/lab/modules.py detect
 ```
 
-Di VPS Ubuntu 24.04 baru, `deploy/install-vps.sh` memasang prasyarat (termasuk PPA `ondrej/php` untuk PHP 8.4) dan menjalankan profil `standard` sekaligus; lihat [referensi instalasi](../docs/REFERENSI.md#instalasi-vps-ubuntu-2404).
+Di VPS Ubuntu 24.04 baru, `deploy/install-vps.sh` memasang prasyarat (termasuk PPA `ondrej/php` untuk PHP 8.2/8.4/8.5) dan menjalankan profil `standard` sekaligus; lihat [referensi instalasi](../docs/REFERENSI.md#instalasi-vps-ubuntu-2404).
 
 `apply` memakai kunci (satu proses sekaligus), memasang satu modul per langkah, memeriksa kesehatannya sebelum mencatat,
 dan menyimpan status (`/var/lib/hera-agent/modules.json`, 0600) setelah tiap modul. Bila gagal ia berhenti di modul itu;
@@ -62,14 +62,17 @@ panel asli termasuk penolakan menonaktifkan versi PHP terpakai/terakhir (`tests/
 
 Teruji di lab WSL: `detect`, `plan --profile standard`, serta `apply --remove phpmyadmin` dan `apply --add phpmyadmin`
 (penanda layanan dan tautan panel hilang lalu pulih) melalui `tests/wsl-phpmyadmin.py`. Penonaktifan/aktivasi kembali versi
-PHP lewat `/api/php_versions` dan siklus situs nyata diuji `tests/wsl-php-versions.py`; konfigurasi PHP 8.3/8.4 diuji
-`tests/wsl-php-config.py`.
+PHP lewat `/api/php_versions` dan siklus situs nyata diuji `tests/wsl-php-versions.py`; konfigurasi PHP 8.2-8.5 diuji
+`tests/wsl-php-config.py` dan `tests/wsl-php-versions.py`.
 
 Teruji di VPS Ubuntu 24.04.5 1 vCPU/4 GB: `deploy/install-vps.sh` memasang profil `standard` dari VPS bersih,
-dijalankan ulang tanpa menimpa database, dan toggle `apply --remove phpmyadmin`/`apply --add phpmyadmin` menghentikan lalu
-memulihkan layanan. Smoke test VPS juga mendeply situs Native, berpindah PHP 8.3→8.4, dan login phpMyAdmin.
+dijalankan ulang tanpa menimpa database, toggle `apply --remove phpmyadmin`/`apply --add phpmyadmin` bekerja, deploy situs
+Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, ACME Let's Encrypt nyata, serta HTTPS lokal. Modul
+`mail` + `roundcube` dipasang lewat Module Manager setelah memperbaiki urutan paket `postfix` sebelum `spamass-milter`;
+keduanya sehat dan layanan aktif setelah reboot. Modul `container` ditolak gate RAM (3915 < 4096 MiB). PowerDNS tetap
+langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` mencatatnya sehat.
 
-**Belum teruji di lab/VPS:** pemasangan paket `apt-get` melalui Module Manager untuk Container/Podman, email, PowerDNS
-dan Roundcube, `deploy/install-mail-wsl.py` lewat Module Manager, serta modul selain phpMyAdmin. **Belum ada:** titik
-pulih yang diverifikasi sebelum perubahan berisiko, penggantian web server pada instalasi berjalan, penerapan langsung
-dari dashboard, dan pengukuran profil RAM 1–2 GB pada VM nyata.
+**Belum teruji di lab/VPS:** pemasangan Container/Podman di host >=4096 MiB, penerapan PowerDNS otomatis dari dashboard,
+serta modul OpenLiteSpeed/Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
+penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore ke host terpisah, PWA yang
+dipasang di perangkat fisik, dan pengukuran profil RAM 1-2 GB pada VM nyata.

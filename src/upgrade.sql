@@ -21,4 +21,4 @@ INSERT OR IGNORE INTO mail_domains(domain,owner)
  AND NOT EXISTS(SELECT 1 FROM mail_domains);
 RELEASE bootstrap;
 -- Installed PHP runtime versions and whether new sites may select them.
-INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.3',1),('8.4',1);
+INSERT OR IGNORE INTO php_versions(version,enabled) VALUES('8.2',1),('8.3',1),('8.4',1),('8.5',1);

@@ -24,8 +24,10 @@ printf '%s\n' \
 apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 \
     git restic certbot python3-certbot-dns-cloudflare e2fsprogs \
     nginx mariadb-server mariadb-client \
+    php8.2-fpm php8.2-cli php8.2-opcache php8.2-mysql php8.2-mbstring php8.2-xml php8.2-curl php8.2-zip \
     php8.3-fpm php8.3-cli php8.3-opcache php8.3-mysql php8.3-mbstring php8.3-xml php8.3-curl php8.3-zip \
     php8.4-fpm php8.4-cli php8.4-opcache php8.4-mysql php8.4-mbstring php8.4-xml php8.4-curl php8.4-zip \
+    php8.5-fpm php8.5-cli php8.5-mysql php8.5-mbstring php8.5-xml php8.5-curl php8.5-zip \
     phpmyadmin
 # The shared MariaDB instance uses its own unit, datadir and Unix socket.
 systemctl disable --now mariadb.service >/dev/null 2>&1 || true

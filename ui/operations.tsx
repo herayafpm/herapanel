@@ -4,6 +4,8 @@ import { GitHook } from "./webhook";
 import { GitHubConnect } from "./github";
 import { Staging } from "./staging";
 import { CloudflareDns } from "./cloudflare";
+import { readTabState, writeTabState } from "./tabState";
+import { siteTabs as tabs } from "./siteTabs";
 import React, { useEffect, useRef, useState } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView } from "@codemirror/view";
@@ -42,7 +44,7 @@ type UploadProgress = { name: string; offset: number; size: number; phase: "uplo
 type TransferKind = "file_copy" | "file_move" | "file_zip" | "file_unzip";
 type LogKind = "access" | "error" | "php";
 type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; summary?: { requests: number; bytes: number; errors: number; truncated: boolean } };
-type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
+type PhpConfig = { version: string; memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
 type SftpKey = { fingerprint: string; type: string; comment: string };
 type SftpHostKey = { fingerprint: string; type: string; comment: string };
 type SftpAccount = { username: string; suffix: string; password: boolean; read_only: boolean; keys: SftpKey[] };
@@ -62,7 +64,6 @@ function isGzipArchive(name: string) {
   const lower = name.toLowerCase();
   return lower.endsWith(".gz") && !lower.endsWith(".tar.gz");
 }
-export const tabs = ["File Manager", "Git", "Backup", "Volume", "DNS & HTTPS", "Pengalihan", "Cron", "Keamanan", "Log", "PHP", "SFTP", "Routing & scan"];
 const tabIcons = ["file", "code", "backup", "box", "dns", "arrow", "clock", "shield", "monitor", "settings", "key", "search"];
 function encode(data: Uint8Array) {
   if (data.length > 262144) throw Error(t("Ukuran maksimum 256 KiB."));
@@ -97,6 +98,49 @@ function Code({
   }, []);
   return <div ref={ref} className="codebox" />;
 }
+type OpsDraft = {
+  path: string;
+  search: string;
+  showhidden: boolean;
+  filekind: "all" | "folder" | "file";
+  fileorder: "name-asc" | "name-desc" | "size-asc" | "size-desc" | "modified-asc" | "modified-desc";
+  searchquery: string;
+  searchhidden: boolean;
+  redirectfrom: string;
+  redirectto: string;
+  redirectstatus: number;
+  aliasinput: string;
+  certpem: string;
+  cronschedule: string;
+  croncommand: string;
+  protectpath: string;
+  protectuser: string;
+  blockip: string;
+  sftpsuffix: string;
+};
+const DEFAULT_OPS_DRAFT: OpsDraft = {
+  path: "", search: "", showhidden: true, filekind: "all", fileorder: "name-asc",
+  searchquery: "", searchhidden: true, redirectfrom: "", redirectto: "", redirectstatus: 301,
+  aliasinput: "", certpem: "", cronschedule: "", croncommand: "",
+  protectpath: "", protectuser: "", blockip: "", sftpsuffix: "",
+};
+function readOpsDraft(key: string): OpsDraft {
+  const raw = readTabState<OpsDraft>(key);
+  const text = (name: keyof OpsDraft, max = 512) => typeof raw[name] === "string" ? raw[name] : "";
+  const flag = (name: keyof OpsDraft, fallback: boolean) => typeof raw[name] === "boolean" ? raw[name] : fallback;
+  const kind = raw.filekind === "folder" || raw.filekind === "file" ? raw.filekind : "all";
+  const order = ["name-asc", "name-desc", "size-asc", "size-desc", "modified-asc", "modified-desc"].includes(raw.fileorder ?? "") ? raw.fileorder! : "name-asc";
+  const status = Number(raw.redirectstatus);
+  return {
+    path: text("path").slice(0, 512), search: text("search").slice(0, 255), showhidden: flag("showhidden", true),
+    filekind: kind, fileorder: order, searchquery: text("searchquery").slice(0, 255),
+    searchhidden: flag("searchhidden", true), redirectfrom: text("redirectfrom"), redirectto: text("redirectto"),
+    redirectstatus: Number.isInteger(status) && status >= 300 && status <= 399 ? status : 301,
+    aliasinput: text("aliasinput"), certpem: text("certpem", 70000), cronschedule: text("cronschedule"),
+    croncommand: text("croncommand", 1024), protectpath: text("protectpath"), protectuser: text("protectuser"),
+    blockip: text("blockip"), sftpsuffix: text("sftpsuffix"),
+  };
+}
 export function Operations({
   site,
   admin,
@@ -104,6 +148,7 @@ export function Operations({
   refresh,
   initialTab = 0,
   onTabChange,
+  tabId,
 }: {
   site: Site;
   admin: boolean;
@@ -111,7 +156,10 @@ export function Operations({
   refresh: () => void;
   initialTab?: number;
   onTabChange?: (tab: number) => void;
+  tabId: string;
 }) {
+  const storageKey = "hera.ops." + tabId + "." + site.id;
+  const [saved] = useState(() => readOpsDraft(storageKey));
   const [tab, select] = useState(initialTab),
     [busy, wait] = useState(false),
     [msg, notify] = useState(""),
@@ -122,20 +170,20 @@ export function Operations({
     [restoreFileSnapshot, selectRestoreFile] = useState<Info["snapshots"][number]>(),
     [restoreCopySnapshot, selectRestoreCopy] = useState<Info["snapshots"][number]>(),
     [restoreFilePath, setRestoreFilePath] = useState(""),
-    [path, cd] = useState(""),
+    [path, cd] = useState(saved.path),
     [entries, show] = useState<Entry[]>([]),
     [trash, showTrash] = useState<TrashEntry[] | null>(null),
     [trashReview, setTrashReview] = useState<{ kind: "folder"; name: string } | { kind: "permanent"; entry: TrashEntry } | null>(null),
     [usage, showUsage] = useState<DiskUsage | null>(null),
     [searchingFiles, setSearchingFiles] = useState(false),
-    [searchQuery, setSearchQuery] = useState(""),
-    [searchHidden, setSearchHidden] = useState(true),
+    [searchQuery, setSearchQuery] = useState(saved.searchquery),
+    [searchHidden, setSearchHidden] = useState(saved.searchhidden),
     [searchResult, setSearchResult] = useState<FileSearch | null>(null),
     [free, available] = useState(0),
-    [search, filter] = useState(""),
-    [fileKind, setFileKind] = useState<"all" | "folder" | "file">("all"),
-    [showHidden, setShowHidden] = useState(true),
-    [fileOrder, setFileOrder] = useState<"name-asc" | "name-desc" | "size-asc" | "size-desc" | "modified-asc" | "modified-desc">("name-asc"),
+    [search, filter] = useState(saved.search),
+    [fileKind, setFileKind] = useState<"all" | "folder" | "file">(saved.filekind),
+    [showHidden, setShowHidden] = useState(saved.showhidden),
+    [fileOrder, setFileOrder] = useState<"name-asc" | "name-desc" | "size-asc" | "size-desc" | "modified-asc" | "modified-desc">(saved.fileorder),
     [filename, name] = useState(""),
     [text, edit] = useState(""),
     [version, revision] = useState(""),
@@ -148,34 +196,34 @@ export function Operations({
     [destination, setDestination] = useState(""),
     [branch, setBranch] = useState("main"),
     [commit, review] = useState(""),
-    [redirectFrom, setRedirectFrom] = useState(""),
-    [redirectTo, setRedirectTo] = useState(""),
-    [redirectStatus, setRedirectStatus] = useState(301),
+    [redirectFrom, setRedirectFrom] = useState(saved.redirectfrom),
+    [redirectTo, setRedirectTo] = useState(saved.redirectto),
+    [redirectStatus, setRedirectStatus] = useState(saved.redirectstatus),
     [aliases, setAliases] = useState<string[]>([]),
-    [aliasInput, setAliasInput] = useState(""),
-    [certPem, setCertPem] = useState(""),
+    [aliasInput, setAliasInput] = useState(saved.aliasinput),
+    [certPem, setCertPem] = useState(saved.certpem),
     [keyPem, setKeyPem] = useState(""),
     [cronJobs, setCronJobs] = useState<CronJob[]>([]),
-    [cronSchedule, setCronSchedule] = useState(""),
-    [cronCommand, setCronCommand] = useState(""),
+    [cronSchedule, setCronSchedule] = useState(saved.cronschedule),
+    [cronCommand, setCronCommand] = useState(saved.croncommand),
     [protectPaths, setProtectPaths] = useState<string[]>([]),
     [protectUsers, setProtectUsers] = useState<ProtectUser[]>([]),
-    [protectPath, setProtectPath] = useState(""),
-    [protectUser, setProtectUser] = useState(""),
+    [protectPath, setProtectPath] = useState(saved.protectpath),
+    [protectUser, setProtectUser] = useState(saved.protectuser),
     [protectPassword, setProtectPassword] = useState(""),
     [blockedIps, setBlockedIps] = useState<string[]>([]),
-    [blockIp, setBlockIp] = useState(""),
+    [blockIp, setBlockIp] = useState(saved.blockip),
     [logKind, setLogKind] = useState<LogKind>("access"),
     [logData, setLogData] = useState<LogData | null>(null),
-    [phpVersion, setPhpVersion] = useState<"8.3" | "8.4">("8.3"),
-    [phpVersions, setPhpVersions] = useState<string[]>(["8.3", "8.4"]),
+    [phpVersion, setPhpVersion] = useState<string>("8.3"),
+    [phpVersions, setPhpVersions] = useState<string[]>(["8.2", "8.3", "8.4", "8.5"]),
     [phpMemory, setPhpMemory] = useState(64),
     [phpUpload, setPhpUpload] = useState(8),
     [phpPost, setPhpPost] = useState(8),
     [phpMax, setPhpMax] = useState(30),
     [sftpAccounts, setSftpAccounts] = useState<SftpAccount[] | null>(null),
     [sftpEditing, setSftpEditing] = useState(""),
-    [sftpSuffix, setSftpSuffix] = useState(""),
+    [sftpSuffix, setSftpSuffix] = useState(saved.sftpsuffix),
     [sftpPassword, setSftpPassword] = useState(""),
     [sftpKey, setSftpKey] = useState(""),
     [sftpKeyOnly, setSftpKeyOnly] = useState(false),
@@ -190,6 +238,17 @@ export function Operations({
   const uploadStop = useRef<"pause" | "cancel" | null>(null);
   const uploadPhase = useRef<"idle" | "uploading" | "finishing">("idle");
   const draftBase = useRef("");
+  useEffect(() => {
+    writeTabState(storageKey, {
+      path, search, showhidden: showHidden, filekind: fileKind, fileorder: fileOrder,
+      searchquery: searchQuery, searchhidden: searchHidden,
+      redirectfrom: redirectFrom, redirectto: redirectTo, redirectstatus: redirectStatus,
+      aliasinput: aliasInput, certpem: certPem, cronschedule: cronSchedule, croncommand: cronCommand,
+      protectpath: protectPath, protectuser: protectUser, blockip: blockIp, sftpsuffix: sftpSuffix,
+    } satisfies OpsDraft);
+  }, [storageKey, path, search, showHidden, fileKind, fileOrder, searchQuery, searchHidden,
+    redirectFrom, redirectTo, redirectStatus, aliasInput, certPem, cronSchedule, cronCommand,
+    protectPath, protectUser, blockIp, sftpSuffix]);
   useEffect(() => {
     if (transfer || permission || creatingFolder || trashReview || searchingFiles) { notify(""); fail(""); }
   }, [transfer, permission, creatingFolder, trashReview, searchingFiles]);
@@ -406,6 +465,15 @@ export function Operations({
   async function restoreOrList() {
     const draft = readDraft();
     if (!draft) {
+      const targetPath = readOpsDraft(storageKey).path;
+      if (targetPath) {
+        try {
+          await list(targetPath);
+          return;
+        } catch {
+          filter("");
+        }
+      }
       await list("");
       return;
     }
@@ -588,7 +656,7 @@ export function Operations({
     setFallback(next.routing ?? "index.php");
     const php = next.php ?? { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
     setPhpVersion(php.version);
-    setPhpVersions(Array.from(new Set([...(next.php_versions ?? ["8.3", "8.4"]), php.version])));
+    setPhpVersions(Array.from(new Set([...(next.php_versions ?? ["8.2", "8.3", "8.4", "8.5"]), php.version])));
     setPhpMemory(php.memory_limit);
     setPhpUpload(php.upload_max_filesize);
     setPhpPost(php.post_max_size);
@@ -1612,10 +1680,10 @@ export function Operations({
         {tab === 9 && (
           <>
             <h3>{t("Konfigurasi PHP")}</h3>
-            <p>{t("Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi 8.3 dan 8.4 dapat dipilih.")}</p>
+            <p>{t("Nilai diterapkan ke pool PHP-FPM situs. Menyimpan memulai ulang layanan atau container situs sesaat; versi 8.2, 8.3, 8.4, dan 8.5 dapat dipilih.")}</p>
             <div className="row">
               <label>{t("Versi PHP")}
-                <select aria-label={t("Versi PHP")} value={phpVersion} onChange={(event) => setPhpVersion(event.target.value as "8.3" | "8.4")}>
+                <select aria-label={t("Versi PHP")} value={phpVersion} onChange={(event) => setPhpVersion(event.target.value)}>
                   {phpVersions.map((version) => (
                     <option key={version} value={version}>{version}</option>
                   ))}

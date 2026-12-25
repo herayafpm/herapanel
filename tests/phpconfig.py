@@ -22,26 +22,29 @@ def rejected(value):
 
 assert phpconfig.defaults() == dict(version='8.3', memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
 assert phpconfig.defaults('8.4') == dict(version='8.4', memory_limit=64, upload_max_filesize=8, post_max_size=8, max_execution_time=30)
+assert phpconfig.defaults('8.2')['version'] == '8.2' and phpconfig.defaults('8.5')['version'] == '8.5'
 assert phpconfig.defaults('9.9')['version'] == '8.3'
 db = sqlite3.connect(':memory:')
 db.execute('CREATE TABLE php_versions(version TEXT PRIMARY KEY, enabled INTEGER NOT NULL)')
-db.execute("INSERT INTO php_versions VALUES('8.3',1),('8.4',0)")
+db.execute("INSERT INTO php_versions VALUES('8.2',0),('8.3',1),('8.4',0),('8.5',0)")
 assert phpconfig.enabled_versions(db) == ('8.3',)
 assert phpconfig.version_enabled(db, '8.3') and not phpconfig.version_enabled(db, '8.4')
-assert not phpconfig.version_enabled(db, '8.2')
+assert not phpconfig.version_enabled(db, '8.2') and not phpconfig.version_enabled(db, '8.5')
 empty = sqlite3.connect(':memory:')
 assert phpconfig.enabled_versions(empty) == phpconfig.VERSIONS
 assert phpconfig.version_enabled(empty, '8.4')
 good = dict(version='8.3', memory_limit=128, upload_max_filesize=16, post_max_size=20, max_execution_time=60)
 assert phpconfig.validate(good) == good
 assert phpconfig.validate(dict(good, version='8.4'))['version'] == '8.4'
+assert phpconfig.validate(dict(good, version='8.2'))['version'] == '8.2'
+assert phpconfig.validate(dict(good, version='8.5'))['version'] == '8.5'
 lines = phpconfig.fpm_lines(good)
 assert 'php_admin_value[memory_limit] = 128M\n' in lines
 assert 'php_admin_value[upload_max_filesize] = 16M\n' in lines
 assert 'php_admin_value[post_max_size] = 20M\n' in lines
 assert 'php_admin_value[max_execution_time] = 60\n' in lines
 for bad in [
-    None, {}, dict(good, extra=1), dict(good, version='8.2'), dict(good, version=8.4),
+    None, {}, dict(good, extra=1), dict(good, version='8.1'), dict(good, version=8.4),
     dict(good, memory_limit=True), dict(good, memory_limit='64'),
     dict(good, memory_limit=31), dict(good, memory_limit=1025),
     dict(good, upload_max_filesize=0), dict(good, upload_max_filesize=513),

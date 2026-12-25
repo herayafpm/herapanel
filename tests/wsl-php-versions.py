@@ -47,9 +47,9 @@ def main():
     admin = login('admin')
     try:
         versions = api('POST', 'php_versions', {'action': 'get'}, admin)['versions']
-        assert [(v['version'], v['enabled']) for v in versions] == [('8.4', True), ('8.3', True)], versions
+        assert [(v['version'], v['enabled']) for v in versions] == [('8.5', True), ('8.4', True), ('8.3', True), ('8.2', True)], versions
         api('POST', 'php_versions', {'action': 'get'}, login('aksara'), expected=403)
-        api('POST', 'php_versions', {'action': 'set', 'version': '8.2', 'enabled': False}, admin, expected=400)
+        api('POST', 'php_versions', {'action': 'set', 'version': '8.1', 'enabled': False}, admin, expected=400)
 
         # 8.4 has no sites on the lab yet, so it can be disabled and refuses new site configuration.
         versions = api('POST', 'php_versions', {'action': 'set', 'version': '8.4', 'enabled': False}, admin)['versions']
@@ -62,7 +62,7 @@ def main():
 
         # Moving one site to 8.4 updates usage and blocks disabling while the site still uses it.
         assert op(admin, 3, 'php_config', default('8.4'))['php']['version'] == '8.4'
-        assert op(admin, 3, 'info', {})['php_versions'] == ['8.3', '8.4']
+        assert op(admin, 3, 'info', {})['php_versions'] == ['8.2', '8.3', '8.4', '8.5']
         versions = api('POST', 'php_versions', {'action': 'get'}, admin)['versions']
         assert next(v for v in versions if v['version'] == '8.4')['sites'] >= 1, versions
         blocked = api('POST', 'php_versions', {'action': 'set', 'version': '8.4', 'enabled': False}, admin, expected=409)
@@ -78,7 +78,8 @@ def main():
     finally:
         try:
             api('POST', 'php_versions', {'action': 'set', 'version': '8.4', 'enabled': True}, admin)
-            api('POST', 'php_versions', {'action': 'set', 'version': '8.3', 'enabled': True}, admin)
+            for version in ('8.2', '8.3', '8.4', '8.5'):
+                api('POST', 'php_versions', {'action': 'set', 'version': version, 'enabled': True}, admin)
             op(admin, 3, 'php_config', default('8.3'))
         except Exception as error:
             print('php versions cleanup error', error)

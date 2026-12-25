@@ -92,13 +92,15 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     const phpAnonymous = await fetch(origin + "/api/php_versions", { method: "POST", headers: { "content-type": "application/json", "x-hera": "1" }, body: JSON.stringify({ action: "get" }) });
     assert.equal(phpAnonymous.status, 401);
     let versions = (await php({ action: "get" })).versions;
-    assert.deepEqual(versions.map((v) => [v.version, v.enabled, v.sites]), [["8.4", true, 0], ["8.3", true, 0]]);
+    assert.deepEqual(versions.map((v) => [v.version, v.enabled, v.sites]), [["8.5", true, 0], ["8.4", true, 0], ["8.3", true, 0], ["8.2", true, 0]]);
     await php({ action: "nope" }, 400);
     await php({ action: "set" }, 400);
-    await php({ action: "set", version: "8.2", enabled: false }, 400);
+    await php({ action: "set", version: "8.1", enabled: false }, 400);
     await php({ action: "set", version: "8.4", enabled: false, extra: 1 }, 422);
     versions = (await php({ action: "set", version: "8.4", enabled: false })).versions;
     assert.equal(versions.find((v) => v.version === "8.4").enabled, false);
+    // Leave only 8.3 active, then the last active version cannot be disabled.
+    for (const version of ["8.5", "8.2"]) versions = (await php({ action: "set", version, enabled: false })).versions;
     const last = await php({ action: "set", version: "8.3", enabled: false }, 409);
     assert.match(last, /Minimal satu versi PHP harus aktif/);
     versions = (await php({ action: "set", version: "8.4", enabled: true })).versions;
@@ -106,11 +108,11 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     sql("INSERT INTO deployments(site,cpu,ram,disk,tasks,state,php_version) VALUES(1,100,256,1,32,'ready','8.4')");
     const used = await php({ action: "set", version: "8.4", enabled: false }, 409);
     assert.match(used, /Masih ada situs yang memakai versi PHP ini/);
-    assert.deepEqual((await php({ action: "get" })).versions.map((v) => [v.version, v.sites]), [["8.4", 1], ["8.3", 0]]);
+    assert.deepEqual((await php({ action: "get" })).versions.map((v) => [v.version, v.sites]), [["8.5", 0], ["8.4", 1], ["8.3", 0], ["8.2", 0]]);
     sql("DELETE FROM deployments WHERE site=1");
     versions = (await php({ action: "set", version: "8.4", enabled: false })).versions;
     assert.equal(versions.find((v) => v.version === "8.4").enabled, false);
-    await php({ action: "set", version: "8.4", enabled: true });
+    for (const version of ["8.2", "8.3", "8.4", "8.5"]) await php({ action: "set", version, enabled: true });
     console.log("modules api OK");
   } finally {
     panel.kill();

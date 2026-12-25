@@ -14,6 +14,19 @@ VPS Ubuntu 24.04.5 x86-64, 1 vCPU, RAM 3915 MiB, swap 0, disk 48 GB, systemd dan
 
 Smoke test API dan layanan nyata lulus: login admin, `/api/php_versions` (8.3 dan 8.4 aktif), modul Standard sehat tanpa Container/Mail/PowerDNS terpasang, deploy situs Native `selaras.example` (loop ext4, unit systemd, soket PHP-FPM) sampai `ready` dan HTTP 200, pindah PHP 8.3→8.4 lalu kembali, serta login phpMyAdmin lewat cookie dengan pengguna database situs. Toggle modul `apply --remove phpmyadmin` lalu `--add phpmyadmin` menghentikan layanan, menghapus penanda, dan memulihkan layanan. Setelah satu situs berjalan, RAM terpakai sekitar 562 MiB dari 3915 MiB (sekitar 3352 MiB tersedia); ini pengukuran sesaat, bukan uji beban. Reboot VPS, profil RAM 1–2 GB, modul email/Container/PowerDNS, TLS nyata, dan restore host terpisah belum diuji pada VPS ini. Sudo tanpa sandi sementara hanya untuk pengujian.
 
+## Hasil VPS 26 Desember 2026 (lanjutan)
+
+VPS uji yang sama (Ubuntu 24.04.5, RAM 3915 MiB) dipakai untuk validasi lanjutan:
+
+- **PHP 8.2-8.5**: paket PPA 8.2 dan 8.5 dipasang, migrasi panel menambah baris `php_versions`, dan situs uji `hera.203.0.113.10.nip.io` dipindah lewat API `/api/ops` `php_config` ke PHP 8.5.13, 8.2.36, lalu kembali ke 8.3.37; probe HTTP mengembalikan versi yang sesuai.
+- **Module Manager Email + Roundcube**: `modules.py apply --add mail --add roundcube` awalnya gagal karena `spamass-milter` dikonfigurasi sebelum pengguna `postfix` ada dan proses yatim tertinggal. Installer diperbaiki agar memasang `postfix` lebih dulu, proses yatim dibersihkan, lalu pemasangan ulang berhasil; layanan `hera-mail-postfix`, `hera-mail-dovecot`, `hera-webmail`, `hera-mail-admin`, `spamd`, dan `spamass-milter` aktif dan modul tercatat sehat.
+- **Container**: rencana `--add container` ditolak gate RAM katalog (butuh minimal 4096 MiB; host terdeteksi 3915 MiB). Modul tidak dipasang.
+- **PowerDNS**: katalog menandai PowerDNS sebagai langkah manual. Paket `pdns-server` + backend SQLite dipasang manual, API 127.0.0.1:8081 diaktifkan dengan kunci root-only, lalu `modules.py detect` mencatat modul sehat. Ini bukan pemasangan otomatis dari Module Manager.
+- **ACME/TLS nyata**: sertifikat produksi Let's Encrypt diterbitkan via HTTP-01 untuk `hera.203.0.113.10.nip.io` (`--cert-name hp_panel_5`), diunggah lewat `/api/ops` `cert_upload`, terpasang 0640 root:hera-nginx; HTTPS lokal 127.0.0.1:18443 dengan SNI domain mengembalikan 200 dan verifikasi sertifikat 0; `certbot renew --dry-run` lulus.
+- **Reboot VPS**: setelah `systemctl reboot`, layanan panel, agen, monitor, database, situs, phpMyAdmin, mail, webmail, admin mail, spamd, dan spamass-milter kembali aktif; panel/manifest/situs HTTP/situs HTTPS/webmail/phpMyAdmin merespons 200. Panel dan seluruh data uji (termasuk situs 5, modul mail, PowerDNS, dan sertifikat) tetap berada di VPS uji.
+
+Yang tetap belum tervalidasi: profil RAM 1-2 GB pada VM nyata, pemasangan Container di host >=4096 MiB, restore ke host terpisah, PWA yang dipasang di perangkat fisik, dan audit independen. Sudo tanpa sandi sementara masih dipakai untuk pengujian.
+
 ## Pembaruan validasi lokal 25 Desember 2026
 
 Profil dasar (`Standard`: panel, Nginx, PHP multi-versi 8.3/8.4, isolasi Native, MariaDB bersama, Git/GitHub, phpMyAdmin, backup, monitoring) dan gerbang RAM modul ditambahkan. Pengukuran langsung pada VM/VPS dengan RAM 1 GB dan 2 GB belum dilakukan; VPS uji sebelumnya memakai 4 GB. Sebelum mengklaim dukungan 1–2 GB, siapkan VM Ubuntu 24.04 dengan RAM tersebut dan jalankan `tests/wsl-panel.py`, `tests/wsl-ops.py`, `tests/wsl-gateway.py`, `tests/wsl-php-config.py`, `tests/wsl-php-versions.py`, dan `tests/wsl-phpmyadmin.py` sambil memantau `MemAvailable`, swap, dan OOM.

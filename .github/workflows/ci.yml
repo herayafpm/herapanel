@@ -21,7 +21,8 @@ jobs:
       - name: Bundle UI sinkron dengan source
         run: |
           npm --prefix ui run build
-          git diff --exit-code ui/app.js
+          git diff --exit-code ui/app.js ui/assets
+          test -z "$(git ls-files --others --exclude-standard ui/app.js ui/assets)"
       - name: Uji bahasa dan tema
         run: node tests/i18n.mjs
       - name: Uji integrasi API

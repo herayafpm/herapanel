@@ -4,7 +4,7 @@ Prosedur ini untuk lab Ubuntu tepercaya, bukan deployment produksi. Panel dan ag
 
 ## Build dari working tree yang akan dipasang
 
-Di PowerShell dari root repositori, periksa perubahan dan bangun UI. Perintah ini memasang dependensi yang terkunci jika belum tersedia dan memperbarui `ui/app.js` di working tree.
+Di PowerShell dari root repositori, periksa perubahan dan bangun UI. Perintah ini memasang dependensi yang terkunci jika belum tersedia dan memperbarui `ui/app.js` beserta chunk/aset di `ui/assets/` pada working tree.
 
 ```powershell
 git status --short

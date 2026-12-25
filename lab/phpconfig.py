@@ -16,7 +16,7 @@ FIELDS = {
     'post_max_size': (1, 512),
     'max_execution_time': (10, 300),
 }
-VERSIONS = ('8.3', '8.4')
+VERSIONS = ('8.2', '8.3', '8.4', '8.5')
 
 
 def require(ok, message):

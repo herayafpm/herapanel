@@ -48,7 +48,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let extraDatabases = [];
   let backupSchedule = { hours: 0, next: 0, keep: 0 };
   let routing = "index.php";
-  let phpVersions = [{ version: "8.4", enabled: true, sites: 0 }, { version: "8.3", enabled: true, sites: 2 }];
+  let phpVersions = [{ version: "8.5", enabled: true, sites: 0 }, { version: "8.4", enabled: true, sites: 0 }, { version: "8.3", enabled: true, sites: 2 }, { version: "8.2", enabled: true, sites: 0 }];
   const phpRequests = [];
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
@@ -69,7 +69,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     holdFinish = true; markFinish = () => { clearTimeout(timer); resolve(); };
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, serviceWorkers: "block" });
+    const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("https://panel.test/**", async (route) => {
       const pathname = new URL(route.request().url()).pathname;
@@ -278,10 +279,12 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
           return route.fulfill({ json: { state: "linked", repository: "test-user/private-repo", branch: "main" } });
         }
       }
-      if (pathname === "/" || pathname === "/app.js") return route.fulfill({
-        status: 200, contentType: pathname === "/" ? "text/html" : "text/javascript",
-        body: fs.readFileSync(path.join(root, pathname === "/" ? "index.html" : "app.js")),
-      });
+      const staticFiles = { "/": "index.html", "/app.js": "app.js", "/manifest.webmanifest": "assets/manifest.webmanifest", "/sw.js": "assets/sw.js" };
+      if (pathname === "/" || pathname === "/app.js" || pathname === "/manifest.webmanifest" || pathname === "/sw.js" || pathname.startsWith("/assets/")) {
+        const file = staticFiles[pathname] ?? "assets/" + pathname.slice("/assets/".length);
+        const types = { ".html": "text/html", ".js": "text/javascript", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml" };
+        return route.fulfill({ status: 200, contentType: types[path.extname(file)] || "application/octet-stream", body: fs.readFileSync(path.join(root, file)) });
+      }
       return route.fulfill({ status: 404, body: "Not found" });
     });
     await page.goto("https://panel.test/");
@@ -289,6 +292,21 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByText("6.0 / 8.0 MiB", { exact: true }).waitFor();
     await page.getByText("2 / 2", { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, "#/home");
+    assert.equal(await page.locator('script[type="module"]').getAttribute("src"), "/app.js");
+    assert.equal(await page.locator('link[rel="manifest"]').getAttribute("href"), "/manifest.webmanifest");
+    const manifest = await page.evaluate(() => fetch("/manifest.webmanifest").then((response) => response.json()));
+    assert.equal(manifest.name, "HeraPanel");
+    assert.equal(manifest.display, "standalone");
+    assert.ok(manifest.icons.some((icon) => icon.sizes === "192x192" && icon.type === "image/png"));
+    assert.ok(manifest.icons.some((icon) => icon.purpose === "maskable"));
+    for (const icon of manifest.icons) {
+      const asset = await page.evaluate((src) => fetch(src).then((response) => ({ status: response.status, type: response.headers.get("content-type") })), icon.src);
+      assert.equal(asset.status, 200, "PWA icon " + icon.src);
+      assert.equal(asset.type, "image/png");
+    }
+    const worker = await page.evaluate(() => fetch("/sw.js").then(async (response) => ({ status: response.status, text: await response.text() })));
+    assert.equal(worker.status, 200);
+    assert.match(worker.text, /addEventListener\("fetch"/);
     assert.equal(await page.locator(".category-shortcuts a").count(), 5);
     assert.deepEqual(await page.locator(".category-shortcuts a").allTextContents(), ["Situs dan domain", "File dan deployment", "Akun dan paket", "Server dan layanan", "Preferensi akun"]);
     await page.getByRole("button", { name: "Atur urutan kelompok", exact: true }).click();
@@ -338,9 +356,21 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
     await page.waitForFunction(() => location.hash.startsWith("#/edit/site"));
     assert.equal(await page.getByLabel("Pemilik").inputValue(), "2");
+    await page.getByLabel("Domain").fill("draft.example");
+    await page.getByRole("tab", { name: "Situs web", exact: true }).click();
+    await page.getByRole("heading", { name: "Situs web", exact: true }).waitFor();
+    await page.locator(".menu-tab").filter({ hasText: "Tambah situs" }).getByRole("tab").click();
+    await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
+    assert.equal(await page.getByLabel("Domain").inputValue(), "draft.example", "editor draft survives tab switch");
+    assert.equal(await page.getByLabel("Pemilik").inputValue(), "2");
     await page.locator(".editor-page").getByRole("button", { name: "Batal" }).click();
     await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
     await page.waitForFunction(() => location.hash === "#/panel/2");
+    await page.getByRole("button", { name: "Tambah situs", exact: true }).click();
+    await page.locator(".editor-page").getByRole("heading", { name: "Tambah situs" }).waitFor();
+    assert.equal(await page.getByLabel("Domain").inputValue(), "", "cancelling the editor clears its draft");
+    await page.locator(".editor-page").getByRole("button", { name: "Batal" }).click();
+    await page.getByRole("heading", { name: "Panel pelanggan", exact: true }).waitFor();
     await page.locator(".brand-button").click();
     await page.waitForFunction(() => location.hash === "#/home");
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
@@ -509,6 +539,13 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByLabel("Cari di folder").fill("www");
     await page.getByRole("button", { name: "▸ www" }).click();
     await page.waitForFunction(() => document.querySelector('input[aria-label="Cari di folder"]')?.value === "");
+    await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "www", exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Situs web", exact: true }).click();
+    await page.getByRole("heading", { name: "Situs web", exact: true }).waitFor();
+    await page.locator(".menu-tab").filter({ hasText: "one.example" }).getByRole("tab").click();
+    await page.getByRole("heading", { name: "File Manager" }).waitFor();
+    await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "www", exact: true }).waitFor();
+    assert.equal(opsRequests.filter((entry) => entry.kind === "list").at(-1).payload.path, "www", "active folder survives tab switch");
     await page.getByRole("navigation", { name: "Lokasi folder" }).getByRole("button", { name: "Direktori utama" }).click();
     await page.getByRole("button", { name: "▸ www" }).waitFor();
     await page.getByLabel("Jenis berkas").selectOption("all");
@@ -882,6 +919,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "logs").at(-1).payload, { log: "php" });
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "PHP", exact: true }).click();
     await page.getByRole("heading", { name: "Konfigurasi PHP", exact: true }).waitFor();
+    assert.deepEqual(await page.getByLabel("Versi PHP", { exact: true }).locator("option").allTextContents(), ["8.5", "8.4", "8.3", "8.2"]);
     await page.getByLabel("Versi PHP", { exact: true }).selectOption("8.4");
     await page.getByLabel("memory_limit (MiB)", { exact: true }).fill("128");
     await page.getByLabel("upload_max_filesize (MiB)", { exact: true }).fill("16");

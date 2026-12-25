@@ -1141,7 +1141,7 @@ pub async fn operations(
         }
         if input.kind == "php_config" {
             let valid = input.payload.as_object().is_some_and(|p| p.len() == 5
-                && p.get("version").and_then(Value::as_str).is_some_and(|version| matches!(version, "8.3" | "8.4"))
+                && p.get("version").and_then(Value::as_str).is_some_and(|version| matches!(version, "8.2" | "8.3" | "8.4" | "8.5"))
                 && p.get("memory_limit").and_then(Value::as_i64).is_some_and(|value| (32..=1024).contains(&value))
                 && p.get("upload_max_filesize").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))
                 && p.get("post_max_size").and_then(Value::as_i64).is_some_and(|value| (1..=512).contains(&value))
