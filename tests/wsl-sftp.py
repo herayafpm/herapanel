@@ -102,6 +102,7 @@ def main():
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': 'a' * 13, 'password': password}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base, 'password': '', 'password_disabled': True, 'key': 'x' * 4097}), owner, expected=400)
+        api('POST', 'ops', dict(site=SITE, kind='sftp_save', payload={'suffix': base, 'password': password, 'read_only': 'yes'}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_delete', payload={'suffix': 'x', 'extra': 1}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x' * 4097}), owner, expected=400)
         api('POST', 'ops', dict(site=SITE, kind='sftp_key_add', payload={'suffix': base, 'key': 'x', 'extra': 1}), owner, expected=400)
@@ -115,7 +116,7 @@ def main():
         content = base64.b64encode(b'site-content').decode()
         assert 'version' in op(admin, SITE, 'write', {'path': existing, 'content': content})
         created = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': password})
-        assert created['accounts'] == [{'username': username, 'suffix': base, 'password': True, 'keys': []}], created
+        assert created['accounts'] == [{'username': username, 'suffix': base, 'password': True, 'read_only': False, 'keys': []}], created
         baseline_host_fp = created['host_key']['fingerprint']
         assert re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}', baseline_host_fp) and created['host_key']['type'] == 'ssh-ed25519'
         host_key = Path('/etc/ssh/hera-sftp_host_ed25519_key')
@@ -187,10 +188,22 @@ def main():
         # Five accounts is the limit; the first is created key-only with a public key.
         for index, item in enumerate(other_suffixes):
             if index == 0:
-                saved = op(owner, SITE, 'sftp_save', {'suffix': item, 'password': '', 'password_disabled': True, 'key': public_line})
-                assert next(account for account in saved['accounts'] if account['suffix'] == item)['password'] is False
-                assert next(account for account in saved['accounts'] if account['suffix'] == item)['keys']
+                payload = {'suffix': item, 'password': '', 'password_disabled': True, 'key': public_line, 'read_only': True}
+                saved = op(owner, SITE, 'sftp_save', payload)
+                limited = next(account for account in saved['accounts'] if account['suffix'] == item)
+                assert limited['password'] is False and limited['read_only'] is True and limited['keys']
                 sftp_key_run('hs_3_' + item, key_file, ['pwd'], folder)
+                sftp_key_run('hs_3_' + item, key_file, [f'get {existing} ro-got.txt'], folder)
+                assert (folder / 'ro-got.txt').read_text() == 'site-content'
+                ro_put = 'sftp-readonly-' + suffix + '.txt'
+                denied = sftp_key_run('hs_3_' + item, key_file, [f'put {folder / "up.txt"} {ro_put}'], folder)
+                assert 'Permission denied' in denied.stderr, denied.stderr
+                assert 'error' in op(admin, SITE, 'read', {'path': ro_put})
+                writable = op(owner, SITE, 'sftp_save', {'suffix': item, 'password': '', 'password_disabled': True, 'read_only': False})
+                assert next(account for account in writable['accounts'] if account['suffix'] == item)['read_only'] is False
+                sftp_key_run('hs_3_' + item, key_file, [f'put {folder / "up.txt"} {ro_put}'], folder)
+                assert op(admin, SITE, 'read', {'path': ro_put})['content'] == base64.b64encode(b'upload-via-sftp').decode()
+                op(admin, SITE, 'file_trash', {'path': ro_put})
             else:
                 op(owner, SITE, 'sftp_save', {'suffix': item, 'password': 'Sandi-Sftp-789!'})
         assert len(op(owner, SITE, 'sftp_accounts', {})['accounts']) == 5
@@ -205,6 +218,15 @@ def main():
         assert stat.S_IMODE(host_key.stat().st_mode) == 0o600 and stat.S_IMODE(host_pub.stat().st_mode) == 0o644
         sftp_run(username, new_password, ['pwd'], folder)
         sftp_key_run(username, key_file, ['pwd'], folder)
+        # Password accounts can be switched read-only without replacing the password.
+        limited_base = op(owner, SITE, 'sftp_save', {'suffix': base, 'password': '', 'read_only': True})
+        assert limited_base['accounts'][0]['read_only'] is True and limited_base['accounts'][0]['password'] is True
+        sftp_run(username, new_password, [f'get {existing} ro-base.txt'], folder)
+        assert (folder / 'ro-base.txt').read_text() == 'site-content'
+        base_put = 'sftp-readonly-base-' + suffix + '.txt'
+        denied = sftp_run(username, new_password, [f'put {folder / "up.txt"} {base_put}'], folder)
+        assert 'Permission denied' in denied.stderr, denied.stderr
+        assert 'error' in op(admin, SITE, 'read', {'path': base_put})
         removed = op(owner, SITE, 'sftp_delete', {'suffix': base})
         assert removed['accounts'] == [] and not auth_file.exists()
         assert not os.path.ismount('/var/lib/hera-sftp/hp_panel_3/home')

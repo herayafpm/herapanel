@@ -92,34 +92,43 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sftpauth.load(name) == []
     assert sftpauth.load_keys(name) == {}
     assert sftpauth.load_disabled(name) == []
+    assert sftpauth.load_read_only(name) == []
     assert sftpauth.write_state(name, ['web', 'app']) == ['app', 'web']
     path = sftpauth.state_path(name)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_uid == os.geteuid()
     assert sftpauth.load(name) == ['app', 'web'] and sftpauth.load_keys(name) == {}
     assert sftpauth.list_accounts(name) == [
-        {'username': 'hs_7_app', 'suffix': 'app', 'password': True, 'keys': []},
-        {'username': 'hs_7_web', 'suffix': 'web', 'password': True, 'keys': []}]
-    # Keys and password-disabled flags round-trip and follow the remaining accounts.
-    sftpauth.write_state(name, ['app', 'web'], {'app': [ED_LINE], 'web': [ED_LINE]}, ['app'])
+        {'username': 'hs_7_app', 'suffix': 'app', 'password': True, 'read_only': False, 'keys': []},
+        {'username': 'hs_7_web', 'suffix': 'web', 'password': True, 'read_only': False, 'keys': []}]
+    # Keys, password-disabled and read-only flags round-trip and follow the remaining accounts.
+    sftpauth.write_state(name, ['app', 'web'], {'app': [ED_LINE], 'web': [ED_LINE]}, ['app'], ['web'])
     assert sftpauth.load_keys(name) == {'app': [ED_LINE], 'web': [ED_LINE]}
     assert sftpauth.load_disabled(name) == ['app']
+    assert sftpauth.load_read_only(name) == ['web']
     assert sftpauth.list_accounts(name)[0] == {
-        'username': 'hs_7_app', 'suffix': 'app', 'password': False, 'keys': [sftpauth.key_summary(parsed)]}
+        'username': 'hs_7_app', 'suffix': 'app', 'password': False, 'read_only': False, 'keys': [sftpauth.key_summary(parsed)]}
+    assert sftpauth.list_accounts(name)[1]['read_only'] is True
     sftpauth.write_state(name, ['app', 'web'])
     assert sftpauth.write_state(name, ['app']) == ['app']
     assert sftpauth.load_keys(name) == {'app': [ED_LINE]} and sftpauth.load_disabled(name) == ['app']
-    assert sftpauth.write_state(name, ['web']) == ['web']
+    assert sftpauth.load_read_only(name) == []
+    assert sftpauth.write_state(name, ['web'], read_only=['web']) == ['web']
     assert sftpauth.load_keys(name) == {} and sftpauth.load_disabled(name) == []
-    # Legacy list documents stay readable; new writes carry accounts, keys and disabled flags.
+    assert sftpauth.load_read_only(name) == ['web']
+    # Legacy list documents stay readable; new writes carry accounts, keys and disabled/read-only flags.
     path.write_text(json.dumps(['web']))
     assert sftpauth.load(name) == ['web'] and sftpauth.load_keys(name) == {} and sftpauth.load_disabled(name) == []
-    path.write_text(json.dumps({'accounts': ['web'], 'keys': {}, 'password_disabled': []}))
+    assert sftpauth.load_read_only(name) == []
+    path.write_text(json.dumps({'accounts': ['web'], 'keys': {}, 'password_disabled': [], 'read_only': []}))
     assert sftpauth.load(name) == ['web']
     for bad in [json.dumps({'accounts': ['web'], 'keys': {'gone': [ED_LINE]}}),
                 json.dumps({'accounts': ['web'], 'keys': {'web': ['bad']}}),
                 json.dumps({'accounts': ['web'], 'password_disabled': ['gone']}),
                 json.dumps({'accounts': ['web'], 'password_disabled': ['web', 'web']}),
                 json.dumps({'accounts': ['web'], 'password_disabled': 'web'}),
+                json.dumps({'accounts': ['web'], 'read_only': ['gone']}),
+                json.dumps({'accounts': ['web'], 'read_only': ['web', 'web']}),
+                json.dumps({'accounts': ['web'], 'read_only': 'web'}),
                 json.dumps({'keys': {}}), json.dumps({'accounts': ['web'], 'extra': 1})]:
         path.write_text(bad)
         rejected(sftpauth.load, name)
@@ -220,7 +229,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'Match User hs_10_ops\n    ChrootDirectory /var/lib/hera-sftp/hp_panel_10\n' in config
     assert 'hp_panel_9' not in config
     assert 'ForceCommand internal-sftp' in config and 'AllowTcpForwarding no' in config
+    restricted = sftpauth.render_config({'hp_panel_7': ['web', 'app']}, key, {'hp_panel_7': ['web']})
+    assert 'Match User hs_7_app\n    ChrootDirectory /var/lib/hera-sftp/hp_panel_7\n    ForceCommand internal-sftp\n' in restricted
+    assert 'Match User hs_7_web\n    ChrootDirectory /var/lib/hera-sftp/hp_panel_7\n    ForceCommand internal-sftp -R\n' in restricted
     rejected(sftpauth.render_config, {'hp_panel_7': ['../bad']}, key)
+    rejected(sftpauth.render_config, {'hp_panel_7': ['web']}, key, {'hp_panel_7': ['gone']})
     # Dedicated host key generation, rotation and rollback on failed sshd synchronization.
     saved_host = (sftpauth.HOST_KEY, sftpauth.HOST_KEY_PUB, sftpauth.SSHD, sftpauth.sync_sshd)
     try:

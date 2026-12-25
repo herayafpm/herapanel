@@ -1162,11 +1162,12 @@ pub async fn operations(
         }
         if input.kind == "sftp_accounts" && !input.payload.as_object().is_some_and(|p| p.is_empty()) {return Err(INVALID);}
         if input.kind == "sftp_save" {
-            let valid = input.payload.as_object().is_some_and(|p| (2..=4).contains(&p.len())
-                && p.keys().all(|key| matches!(key.as_str(), "suffix" | "password" | "password_disabled" | "key"))
+            let valid = input.payload.as_object().is_some_and(|p| (2..=5).contains(&p.len())
+                && p.keys().all(|key| matches!(key.as_str(), "suffix" | "password" | "password_disabled" | "read_only" | "key"))
                 && p.get("suffix").and_then(Value::as_str).is_some_and(|suffix| (1..=12).contains(&suffix.len()))
                 && p.get("password").and_then(Value::as_str).is_some_and(|password| password.len() <= 128)
                 && p.get("password_disabled").is_none_or(Value::is_boolean)
+                && p.get("read_only").is_none_or(Value::is_boolean)
                 && p.get("key").is_none_or(|key| key.as_str().is_some_and(|value| (1..=4096).contains(&value.len()))));
             if !valid { return Err(INVALID); }
         }

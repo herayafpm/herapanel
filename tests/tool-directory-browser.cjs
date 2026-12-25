@@ -196,10 +196,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
             const suffix = request.payload.suffix;
             let account = sftpAccounts.find((item) => item.suffix === suffix);
             if (!account) {
-              account = { username: `hs_${body.site}_${suffix}`, suffix, password: true, keys: [] };
+              account = { username: `hs_${body.site}_${suffix}`, suffix, password: true, read_only: false, keys: [] };
               sftpAccounts.push(account);
             }
             if (typeof request.payload.password_disabled === "boolean") account.password = !request.payload.password_disabled;
+            if (typeof request.payload.read_only === "boolean") account.read_only = request.payload.read_only;
             if (request.payload.key) account.keys.push(keySummary(request.payload.key));
             sftpAccounts.sort((left, right) => left.suffix.localeCompare(right.suffix));
           } else if (body.kind === "sftp_delete") {
@@ -821,7 +822,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("button", { name: "Tambah akun SFTP", exact: true }).click();
     await page.getByText("Akun SFTP ditambahkan.").waitFor();
     await page.getByText("hs_1_app", { exact: true }).waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "Sandi-Sftp-123!" });
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "Sandi-Sftp-123!", read_only: false });
     await page.getByRole("button", { name: "Edit hs_1_app" }).click();
     await page.getByRole("heading", { name: "Kunci publik SSH", exact: true }).waitFor();
     await page.getByText("Belum ada kunci SSH.").waitFor();
@@ -838,9 +839,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.equal(removedKey.suffix, "app");
     assert.match(removedKey.fingerprint, /^SHA256:[A-Za-z0-9+/]{43}$/);
     await page.getByText("Belum ada kunci SSH.").waitFor();
+    await page.getByRole("checkbox", { name: "Akun hanya baca (tanpa unggah, ubah, hapus, atau ganti nama)", exact: true }).check();
     await page.getByRole("button", { name: "Simpan perubahan", exact: true }).click();
     await page.getByText("Akun SFTP diperbarui.").waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "" });
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "app", password: "", read_only: true });
+    await page.locator(".fileline").filter({ hasText: "hs_1_app" }).filter({ hasText: "Hanya baca" }).waitFor();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Hapus hs_1_app" }).click();
     await page.getByText("Akun SFTP dihapus.").waitFor();
@@ -852,7 +855,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByLabel("Kunci publik SSH", { exact: true }).fill(keyOnlyPublic);
     await page.getByRole("button", { name: "Tambah akun SFTP", exact: true }).click();
     await page.getByText("Akun SFTP ditambahkan.", { exact: true }).waitFor();
-    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "keyonly", password: "", password_disabled: true, key: keyOnlyPublic });
+    assert.deepEqual(opsRequests.filter((entry) => entry.kind === "sftp_save").at(-1).payload, { suffix: "keyonly", password: "", password_disabled: true, read_only: false, key: keyOnlyPublic });
     await page.locator(".fileline").filter({ hasText: "hs_1_keyonly" }).filter({ hasText: "Tanpa sandi" }).waitFor();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Hapus hs_1_keyonly" }).click();

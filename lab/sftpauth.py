@@ -186,7 +186,7 @@ def _load_document(site_name):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return [], {}, []
+        return [], {}, [], []
     except OSError:
         raise ValueError('Berkas akun SFTP tidak aman.') from None
     try:
@@ -199,13 +199,14 @@ def _load_document(site_name):
         try:
             value = json.loads(raw)
             if isinstance(value, list):
-                return validate_state(value), {}, []
+                return validate_state(value), {}, [], []
             require(isinstance(value, dict) and 'accounts' in value
-                    and set(value) <= {'accounts', 'keys', 'password_disabled'}, 'Berkas akun SFTP tidak valid.')
+                    and set(value) <= {'accounts', 'keys', 'password_disabled', 'read_only'}, 'Berkas akun SFTP tidak valid.')
             accounts = validate_state(value['accounts'])
             keys = validate_keys(value.get('keys', {}), accounts)
             disabled = validate_disabled(value.get('password_disabled', []), accounts)
-            return accounts, keys, disabled
+            read_only = validate_disabled(value.get('read_only', []), accounts)
+            return accounts, keys, disabled, read_only
         except (ValueError, json.JSONDecodeError):
             raise ValueError('Berkas akun SFTP tidak valid.') from None
     except UnicodeDecodeError:
@@ -226,18 +227,24 @@ def load_disabled(site_name):
     return _load_document(site_name)[2]
 
 
-def write_state(site_name, suffixes, keys=None, disabled=None):
+def load_read_only(site_name):
+    return _load_document(site_name)[3]
+
+
+def write_state(site_name, suffixes, keys=None, disabled=None, read_only=None):
     path = state_path(site_name)
     suffixes = validate_state(suffixes)
     try:
-        _, existing_keys, existing_disabled = _load_document(site_name)
+        _, existing_keys, existing_disabled, existing_read_only = _load_document(site_name)
     except ValueError:
-        existing_keys, existing_disabled = {}, []
+        existing_keys, existing_disabled, existing_read_only = {}, [], []
     stored_keys = existing_keys if keys is None else keys
     stored_disabled = existing_disabled if disabled is None else disabled
+    stored_read_only = existing_read_only if read_only is None else read_only
     stored_keys = {suffix: value for suffix, value in stored_keys.items() if suffix in suffixes}
     stored_keys = validate_keys(stored_keys, suffixes)
     stored_disabled = validate_disabled([suffix for suffix in stored_disabled if suffix in suffixes], suffixes)
+    stored_read_only = validate_disabled([suffix for suffix in stored_read_only if suffix in suffixes], suffixes)
     if not suffixes:
         path.unlink(missing_ok=True)
         return []
@@ -246,6 +253,8 @@ def write_state(site_name, suffixes, keys=None, disabled=None):
         document['keys'] = stored_keys
     if stored_disabled:
         document['password_disabled'] = stored_disabled
+    if stored_read_only:
+        document['read_only'] = stored_read_only
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=ROOT)
     try:
@@ -265,9 +274,9 @@ def write_state(site_name, suffixes, keys=None, disabled=None):
 
 
 def list_accounts(site_name):
-    accounts, keys, disabled = _load_document(site_name)
+    accounts, keys, disabled, read_only = _load_document(site_name)
     return [dict(username=username_for(site_name, suffix), suffix=suffix,
-                 password=suffix not in disabled,
+                 password=suffix not in disabled, read_only=suffix in read_only,
                  keys=[key_summary(parse_public_key(line)) for line in keys.get(suffix, [])])
             for suffix in accounts]
 
@@ -452,9 +461,10 @@ def rotate_host_key(data=None):
     return host_key_info()
 
 
-def render_config(states, host_key=None):
+def render_config(states, host_key=None, read_only=None):
     host_key = Path(host_key) if host_key else HOST_KEY
     require(host_key.is_file(), 'Kunci host SSH belum tersedia.')
+    read_only = read_only or {}
     lines = [
         'Port 2222',
         'ListenAddress 127.0.0.1',
@@ -477,17 +487,23 @@ def render_config(states, host_key=None):
         suffixes = validate_state(states[site_name])
         if not suffixes:
             continue
-        users = ','.join(username_for(site_name, suffix) for suffix in suffixes)
-        lines += [
-            f'Match User {users}',
-            f'    ChrootDirectory {JAIL_ROOT / site_name}',
-            '    ForceCommand internal-sftp',
-            '    AllowTcpForwarding no',
-            '    AllowAgentForwarding no',
-            '    X11Forwarding no',
-            '    PermitTTY no',
-            '    PermitTunnel no',
-        ]
+        flags = set(validate_disabled(read_only.get(site_name, []), suffixes))
+        writable = [suffix for suffix in suffixes if suffix not in flags]
+        restricted = [suffix for suffix in suffixes if suffix in flags]
+        for group, command in ((writable, 'internal-sftp'), (restricted, 'internal-sftp -R')):
+            if not group:
+                continue
+            users = ','.join(username_for(site_name, suffix) for suffix in group)
+            lines += [
+                f'Match User {users}',
+                f'    ChrootDirectory {JAIL_ROOT / site_name}',
+                f'    ForceCommand {command}',
+                '    AllowTcpForwarding no',
+                '    AllowAgentForwarding no',
+                '    X11Forwarding no',
+                '    PermitTTY no',
+                '    PermitTunnel no',
+            ]
     return '\n'.join(lines) + '\n'
 
 
@@ -495,6 +511,7 @@ def unit_text():
     return f"""[Unit]
 Description=Hera lab SFTP service
 After=network.target
+StartLimitIntervalSec=0
 [Service]
 RuntimeDirectory=hera-sftp sshd
 RuntimeDirectoryMode=0755
@@ -585,18 +602,19 @@ def remove_site_authorized(site_name):
 def sync_sshd():
     require(SSHD.is_file(), 'Layanan SFTP (openssh-server) belum dipasang di server.')
     ensure_host_key()
-    states, keys = {}, {}
+    states, keys, read_only = {}, {}, {}
     for path in sorted(ROOT.glob('hp_panel_*.sftp.json')):
         site_name = path.name[:-len('.sftp.json')]
         if NAME.fullmatch(site_name) is None:
             continue
-        suffixes = load(site_name)
-        site_keys = load_keys(site_name)
-        if suffixes:
-            states[site_name] = suffixes
+        accounts, site_keys, _, site_read_only = _load_document(site_name)
+        if accounts:
+            states[site_name] = accounts
             if site_keys:
                 keys[site_name] = site_keys
-    body = render_config(states)
+            if site_read_only:
+                read_only[site_name] = site_read_only
+    body = render_config(states, read_only=read_only)
     privsep = Path('/run/sshd')
     privsep.mkdir(mode=0o755, exist_ok=True)
     os.chown(privsep, 0, 0)
@@ -667,16 +685,19 @@ def sync_sshd():
 
 def save(site_name, data):
     site_name = check_site(site_name)
-    require(isinstance(data, dict) and {'suffix', 'password'} <= set(data) <= {'suffix', 'password', 'password_disabled', 'key'},
+    require(isinstance(data, dict) and {'suffix', 'password'} <= set(data)
+            <= {'suffix', 'password', 'password_disabled', 'read_only', 'key'},
             'Permintaan akun SFTP tidak valid.')
     suffix = data['suffix']
     require(isinstance(suffix, str) and SUFFIX.fullmatch(suffix) is not None,
             'Akhiran akun SFTP 1–12 huruf kecil, angka atau garis bawah dan diawali huruf.')
-    accounts, keys, disabled = _load_document(site_name)
+    accounts, keys, disabled, read_only_flags = _load_document(site_name)
     created = suffix not in accounts
     require(not created or len(accounts) < MAX_ACCOUNTS, 'Maksimal 5 akun SFTP per situs.')
     password_disabled = data.get('password_disabled', False if created else suffix in disabled)
     require(isinstance(password_disabled, bool), 'Permintaan akun SFTP tidak valid.')
+    read_only = data.get('read_only', False if created else suffix in read_only_flags)
+    require(isinstance(read_only, bool), 'Permintaan akun SFTP tidak valid.')
     key_info = parse_public_key(data['key']) if 'key' in data else None
     entries = keys.get(suffix, [])
     if key_info is not None:
@@ -698,6 +719,12 @@ def save(site_name, data):
     else:
         updated_disabled.discard(suffix)
     new_disabled = sorted(updated_disabled)
+    updated_read_only = set(read_only_flags)
+    if read_only:
+        updated_read_only.add(suffix)
+    else:
+        updated_read_only.discard(suffix)
+    new_read_only = sorted(updated_read_only)
     site = site_identity(site_name)
     username = username_for(site_name, suffix)
     ensure_jail(site_name)
@@ -713,19 +740,20 @@ def save(site_name, data):
         new_user = True
     else:
         require(existing.pw_uid == site.pw_uid, 'Akun SFTP dengan nama itu sudah ada dengan identitas lain.')
-    state_changed = created or key_info is not None or password_disabled != (suffix in disabled)
+    state_changed = (created or key_info is not None or password_disabled != (suffix in disabled)
+                     or read_only != (suffix in read_only_flags))
     try:
         if password is not None:
             run('chpasswd', input=f'{username}:{password}\n')
         if password_disabled:
             run('usermod', '-L', username)
         if state_changed:
-            write_state(site_name, accounts + ([suffix] if created else []), updated_keys, new_disabled)
+            write_state(site_name, accounts + ([suffix] if created else []), updated_keys, new_disabled, new_read_only)
         sync_sshd()
     except Exception:
         if state_changed:
             try:
-                write_state(site_name, accounts, keys, disabled)
+                write_state(site_name, accounts, keys, disabled, read_only_flags)
             except Exception:
                 pass
         if new_user:
@@ -769,7 +797,7 @@ def add_key(site_name, data):
     require(isinstance(suffix, str) and SUFFIX.fullmatch(suffix) is not None,
             'Akhiran akun SFTP 1–12 huruf kecil, angka atau garis bawah dan diawali huruf.')
     info = parse_public_key(data['key'])
-    accounts, keys, disabled = _load_document(site_name)
+    accounts, keys, disabled, read_only = _load_document(site_name)
     require(suffix in accounts, 'Akun SFTP tidak ditemukan.')
     entries = keys.get(suffix, [])
     require(len(entries) < MAX_KEYS, 'Maksimal 5 kunci SSH per akun SFTP.')
@@ -777,13 +805,13 @@ def add_key(site_name, data):
             'Kunci publik SSH duplikat.')
     updated = dict(keys)
     updated[suffix] = entries + [info['line']]
-    write_state(site_name, accounts, updated, disabled)
+    write_state(site_name, accounts, updated, disabled, read_only)
     username = username_for(site_name, suffix)
     try:
         sync_sshd()
     except Exception:
         try:
-            write_state(site_name, accounts, keys, disabled)
+            write_state(site_name, accounts, keys, disabled, read_only)
             sync_sshd()
         except Exception:
             try:
@@ -806,7 +834,7 @@ def delete_key(site_name, data):
     fingerprint = data['fingerprint']
     require(isinstance(fingerprint, str) and FINGERPRINT.fullmatch(fingerprint) is not None,
             'Permintaan kunci SSH tidak valid.')
-    accounts, keys, disabled = _load_document(site_name)
+    accounts, keys, disabled, read_only = _load_document(site_name)
     require(suffix in accounts, 'Akun SFTP tidak ditemukan.')
     entries = keys.get(suffix, [])
     match = [line for line in entries if parse_public_key(line)['fingerprint'] == fingerprint]
@@ -819,13 +847,13 @@ def delete_key(site_name, data):
         updated[suffix] = remaining
     else:
         updated.pop(suffix, None)
-    write_state(site_name, accounts, updated, disabled)
+    write_state(site_name, accounts, updated, disabled, read_only)
     username = username_for(site_name, suffix)
     try:
         sync_sshd()
     except Exception:
         try:
-            write_state(site_name, accounts, keys, disabled)
+            write_state(site_name, accounts, keys, disabled, read_only)
             sync_sshd()
         except Exception:
             try:

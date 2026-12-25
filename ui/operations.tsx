@@ -42,7 +42,7 @@ type LogData = { kind: LogKind; text: string; size: number; truncated: boolean; 
 type PhpConfig = { version: "8.3" | "8.4"; memory_limit: number; upload_max_filesize: number; post_max_size: number; max_execution_time: number };
 type SftpKey = { fingerprint: string; type: string; comment: string };
 type SftpHostKey = { fingerprint: string; type: string; comment: string };
-type SftpAccount = { username: string; suffix: string; password: boolean; keys: SftpKey[] };
+type SftpAccount = { username: string; suffix: string; password: boolean; read_only: boolean; keys: SftpKey[] };
 type AppInfo = { app: string; managed: boolean; installed: boolean; version: string | null; release_version: string | null; update_available: boolean; missing: string[] };
 function transferLabel(kind: TransferKind, folder?: boolean) {
   if (kind === "file_zip") return t("Buat arsip");
@@ -174,6 +174,7 @@ export function Operations({
     [sftpKey, setSftpKey] = useState(""),
     [sftpKeyOnly, setSftpKeyOnly] = useState(false),
     [sftpPasswordDisabled, setSftpPasswordDisabled] = useState(false),
+    [sftpReadOnly, setSftpReadOnly] = useState(false),
     [sftpHostKey, setSftpHostKey] = useState<SftpHostKey | null>(null),
     [appInfo, setAppInfo] = useState<AppInfo | null>(null),
     [size, setSize] = useState(site.volume || 1),
@@ -426,12 +427,13 @@ export function Operations({
     setSftpKey("");
     setSftpKeyOnly(false);
     setSftpPasswordDisabled(false);
+    setSftpReadOnly(false);
   }
   function parseSftp(result: any): { accounts: SftpAccount[]; hostKey: SftpHostKey | null } {
     if (!result || !Array.isArray(result.accounts) || result.accounts.length > 5 || result.accounts.some((account: any) =>
       !account || typeof account.suffix !== "string" || !/^[a-z][a-z0-9_]{0,11}$/.test(account.suffix)
       || typeof account.username !== "string" || account.username !== "hs_" + site.id + "_" + account.suffix
-      || typeof account.password !== "boolean"
+      || typeof account.password !== "boolean" || typeof account.read_only !== "boolean"
       || !Array.isArray(account.keys) || account.keys.length > 5 || account.keys.some((key: any) =>
         !key || typeof key.fingerprint !== "string" || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(key.fingerprint)
         || typeof key.type !== "string" || !key.type || typeof key.comment !== "string")))
@@ -479,7 +481,7 @@ export function Operations({
   }
   function saveSftp() {
     action(async () => {
-      const payload: Record<string, any> = { suffix: sftpSuffix, password: sftpPassword };
+      const payload: Record<string, any> = { suffix: sftpSuffix, password: sftpPassword, read_only: sftpReadOnly };
       if (sftpEditing && (sftpPasswordDisabled || !editingSftp?.password)) {
         payload.password = sftpPasswordDisabled ? "" : sftpPassword;
         payload.password_disabled = sftpPasswordDisabled;
@@ -1571,7 +1573,7 @@ export function Operations({
         {tab === 10 && (
           <>
             <h3>{t("Akun SFTP")}</h3>
-            <p>{t("Akun SFTP tambahan memakai UID situs yang sama, dibatasi chroot ke folder situs, dan hanya dapat memakai SFTP tanpa shell. Layanan OpenSSH SFTP lokal harus aktif; maksimal 5 akun per situs. Kata sandi minimal 12 karakter dan tidak ditampilkan setelah disimpan. Kunci publik SSH dapat ditambahkan ke akun untuk masuk tanpa sandi; akun dapat dibuat atau diubah menjadi tanpa sandi bila memiliki kunci SSH.")}</p>
+            <p>{t("Akun SFTP tambahan memakai UID situs yang sama, dibatasi chroot ke folder situs, dan hanya dapat memakai SFTP tanpa shell. Layanan OpenSSH SFTP lokal harus aktif; maksimal 5 akun per situs. Kata sandi minimal 12 karakter dan tidak ditampilkan setelah disimpan. Kunci publik SSH dapat ditambahkan ke akun untuk masuk tanpa sandi; akun dapat dibuat atau diubah menjadi tanpa sandi bila memiliki kunci SSH. Akun hanya baca dapat membaca dan mengunduh berkas, tetapi tidak dapat mengunggah, mengubah, menghapus, atau mengganti nama.")}</p>
             <div className="row between">
               <p>{t("Kunci host SSH SFTP:")} {sftpHostKey ? <><code>{sftpHostKey.type}</code> · <code>{sftpHostKey.fingerprint}</code></> : t("Belum tersedia.")}</p>
               {admin && <button type="button" onClick={rotateSftpHostKey} disabled={busy}>{t("Rotasi kunci host")}</button>}
@@ -1580,8 +1582,8 @@ export function Operations({
             {sftpAccounts && !sftpAccounts.length && <p>{t("Belum ada akun SFTP tambahan.")}</p>}
             {(sftpAccounts ?? []).map((account) => (
               <div className="fileline" key={account.username}>
-                <span><b>{account.username}</b> · {t("Hanya SFTP")}{!account.password ? " · " + t("Tanpa sandi") : ""}</span>
-                <button type="button" aria-label={t("Edit ") + account.username} onClick={() => { setSftpEditing(account.suffix); setSftpSuffix(account.suffix); setSftpPassword(""); setSftpKey(""); setSftpKeyOnly(false); setSftpPasswordDisabled(!account.password); fail(""); notify(""); }}>{t("Edit")}</button>
+                <span><b>{account.username}</b> · {t("Hanya SFTP")}{!account.password ? " · " + t("Tanpa sandi") : ""}{account.read_only ? " · " + t("Hanya baca") : ""}</span>
+                <button type="button" aria-label={t("Edit ") + account.username} onClick={() => { setSftpEditing(account.suffix); setSftpSuffix(account.suffix); setSftpPassword(""); setSftpKey(""); setSftpKeyOnly(false); setSftpPasswordDisabled(!account.password); setSftpReadOnly(account.read_only); fail(""); notify(""); }}>{t("Edit")}</button>
                 <button type="button" className="danger" aria-label={t("Hapus ") + account.username} onClick={() => deleteSftp(account)}>{t("Hapus")}</button>
               </div>
             ))}
@@ -1600,6 +1602,9 @@ export function Operations({
                     if (event.target.checked) setSftpPassword("");
                   }
                 }} /> {sftpEditing ? t("Nonaktifkan autentikasi kata sandi (wajib memiliki kunci SSH)") : t("Buat akun tanpa kata sandi (gunakan kunci SSH)")}
+              </label>
+              <label>
+                <input type="checkbox" checked={sftpReadOnly} onChange={(event) => setSftpReadOnly(event.target.checked)} /> {t("Akun hanya baca (tanpa unggah, ubah, hapus, atau ganti nama)")}
               </label>
               {sftpPasswordVisible && <>
                 <label>{sftpEditing ? t("Kata sandi baru (opsional)") : t("Kata sandi")}<input type="password" autoComplete="new-password" required={sftpPasswordRequired} minLength={12} maxLength={128} value={sftpPassword} onChange={(event) => setSftpPassword(event.target.value)} /></label>
