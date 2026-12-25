@@ -29,14 +29,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert next(row for row in entries if row['name'] == 'file.txt')['mode'] == 0o644
     sitefiles.files('file_chmod', {'path': 'www', 'mode': '0750'})
     assert stat.S_IMODE(Path('www').stat().st_mode) == 0o750
-    for mode in ('0700', '0755', '0770', '0775'):
+    for mode in ('0700', '0755', '0770', '0775', '1777', '2770', '2775'):
         sitefiles.files('file_chmod', {'path': 'www', 'mode': mode})
         assert stat.S_IMODE(Path('www').stat().st_mode) == int(mode, 8)
-    for mode in ('0600', '0640', '0644', '0660', '0664', '0700', '0750', '0755', '0770', '0775'):
+    for mode in ('0600', '0640', '0644', '0660', '0664', '0700', '0750', '0755', '0770', '0775',
+                 '2640', '2644', '2755'):
         sitefiles.files('file_chmod', {'path': 'www/file.txt', 'mode': mode})
         assert stat.S_IMODE(Path('www/file.txt').stat().st_mode) == int(mode, 8)
     rejected('www', '0644')
     rejected('www', '0777')
+    rejected('www', '4777')
     rejected('www/file.txt', '0777')
     rejected('www/file.txt', '4755')
     rejected('www/file.txt', 644)
@@ -49,5 +51,5 @@ with tempfile.TemporaryDirectory() as temp:
     rejected('linkdir/file.txt', '0600')
     os.link('www/file.txt', 'www/hard')
     rejected('www/file.txt', '0600')
-    assert stat.S_IMODE(Path('www/file.txt').stat().st_mode) == 0o775
+    assert stat.S_IMODE(Path('www/file.txt').stat().st_mode) == 0o2755
 print('sitefiles permissions OK')

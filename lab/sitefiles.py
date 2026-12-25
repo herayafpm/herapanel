@@ -1024,10 +1024,11 @@ def permissions(args):
         try:
             info = os.fstat(fd)
             if stat.S_ISDIR(info.st_mode):
-                allowed = ('0700', '0750', '0755', '0770', '0775')
+                allowed = ('0700', '0750', '0755', '0770', '0775', '1777', '2770', '2775')
             else:
                 require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Hanya berkas biasa atau folder.')
-                allowed = ('0600', '0640', '0644', '0660', '0664', '0700', '0750', '0755', '0770', '0775')
+                allowed = ('0600', '0640', '0644', '0660', '0664', '0700', '0750', '0755', '0770', '0775',
+                           '2640', '2644', '2755')
             require(mode in allowed, 'Izin tidak tersedia.')
             os.fchmod(fd, int(mode, 8))
             return {}
