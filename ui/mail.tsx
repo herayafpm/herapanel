@@ -27,7 +27,8 @@ type MailData = { antispam?: Antispam; cleanupLimit?:number; cleanupDays?:number
 type MailReply = MailData | { error: string } | null;
 type SieveRule = { field: "from" | "to" | "subject"; op: "contains" | "is"; value: string; action: "folder" | "discard"; target: string };
 type SieveVacation = { enabled: boolean; subject: string; message: string; days: number };
-type SieveData = { rules: SieveRule[]; vacation: SieveVacation; active: string; script_active: boolean; previous: string; scripts: string[] };
+type SieveAntispam = { enabled: boolean; action: "junk" | "discard"; whitelist: string[]; blacklist: string[] };
+type SieveData = { rules: SieveRule[]; vacation: SieveVacation; antispam: SieveAntispam; active: string; script_active: boolean; previous: string; scripts: string[] };
 type SieveReply = MailData & { sieve?: SieveData };
 type Antispam = { enabled: boolean; required_score: number; whitelist: string[]; blacklist: string[]; rewrite_subject: boolean };
 
@@ -622,6 +623,10 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
   const [data, setData] = useState<SieveData>();
   const [rules, setRules] = useState<SieveRule[]>([]);
   const [vacation, setVacation] = useState<SieveVacation>({ enabled: false, subject: "", message: "", days: 7 });
+  const [spamEnabled, setSpamEnabled] = useState(false);
+  const [spamAction, setSpamAction] = useState<"junk" | "discard">("junk");
+  const [spamWhitelist, setSpamWhitelist] = useState("");
+  const [spamBlacklist, setSpamBlacklist] = useState("");
   const [field, setField] = useState<SieveRule["field"]>("subject");
   const [op, setOp] = useState<SieveRule["op"]>("contains");
   const [value, setValue] = useState("");
@@ -635,10 +640,16 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
     if (!reply) throw Error(t("Sesi panel berakhir."));
     if ("error" in reply) throw Error(reply.error);
     const sieve = (reply as SieveReply).sieve;
-    if (!sieve) throw Error(t("Respons filter tidak valid."));
+    if (!sieve || !sieve.antispam || typeof sieve.antispam.enabled !== "boolean"
+      || !["junk", "discard"].includes(sieve.antispam.action)
+      || !Array.isArray(sieve.antispam.whitelist) || !Array.isArray(sieve.antispam.blacklist)) throw Error(t("Respons filter tidak valid."));
     setData(sieve);
     setRules(sieve.rules);
     setVacation(sieve.vacation);
+    setSpamEnabled(sieve.antispam.enabled);
+    setSpamAction(sieve.antispam.action);
+    setSpamWhitelist(sieve.antispam.whitelist.join("\n"));
+    setSpamBlacklist(sieve.antispam.blacklist.join("\n"));
   }
   async function load() {
     wait(true);
@@ -655,8 +666,10 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
     wait(true);
     fail("");
     notify("");
+    const splitLines = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const antispam = { enabled: spamEnabled, action: spamAction, whitelist: splitLines(spamWhitelist), blacklist: splitLines(spamBlacklist) };
     try {
-      const reply = await request({ action: "sieve_save", address, rules: nextRules, vacation: nextVacation });
+      const reply = await request({ action: "sieve_save", address, rules: nextRules, vacation: nextVacation, antispam });
       accept(reply);
       if (clear) notify(t("Filter panel dikosongkan."));
       else notify(t("Filter email tersimpan."));
@@ -728,6 +741,21 @@ function SieveFilters({ address, request }: { address: string; request: (body?: 
               setValue(""); setTarget(""); clean();
             }}>{t("Tambah aturan")}</button>
           </div>
+          <h4>{t("Penyaringan spam mailbox")}</h4>
+          <label><input type="checkbox" checked={spamEnabled} onChange={(event) => { setSpamEnabled(event.target.checked); clean(); }} /> {t("Aktifkan pemindahan spam berdasarkan header X-Spam-Flag")}</label>
+          <label>{t("Tindakan spam")}
+            <select value={spamAction} onChange={(event) => { setSpamAction(event.target.value as "junk" | "discard"); clean(); }}>
+              <option value="junk">{t("Pindahkan ke Junk")}</option>
+              <option value="discard">{t("Buang")}</option>
+            </select>
+          </label>
+          <label>{t("Daftar putih spam mailbox")}
+            <textarea rows={2} value={spamWhitelist} onChange={(event) => { setSpamWhitelist(event.target.value); clean(); }} />
+          </label>
+          <label>{t("Daftar hitam spam mailbox")}
+            <textarea rows={2} value={spamBlacklist} onChange={(event) => { setSpamBlacklist(event.target.value); clean(); }} />
+          </label>
+          <p>{t("Satu alamat atau pola *@domain per baris. Daftar putih mengabaikan header X-Spam-Flag; daftar hitam selalu memakai tindakan spam. Maksimal 50 alamat per daftar.")}</p>
           <h4>{t("Balasan otomatis")}</h4>
           <p>{t("Sieve mengirim balasan paling cepat sesuai interval hari yang dipilih untuk setiap pengirim. Balasan otomatis berhenti setelah aturan filter yang cocok dengan tindakan berhenti.")}</p>
           <label><input type="checkbox" checked={vacation.enabled} onChange={(event) => { setVacation({ ...vacation, enabled: event.target.checked }); clean(); }} /> {t("Aktifkan balasan otomatis")}</label>

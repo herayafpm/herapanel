@@ -50,7 +50,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let sftpAccounts = [];
   let sftpHostKey = { fingerprint: "SHA256:" + "H".repeat(43), type: "ssh-ed25519", comment: "hera-sftp host key" };
   let phpInfo = { version: "8.3", memory_limit: 64, upload_max_filesize: 8, post_max_size: 8, max_execution_time: 30 };
-  let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, active: "", script_active: false, previous: "", scripts: [] };
+  let sieveState = { rules: [], vacation: { enabled: false, subject: "", message: "", days: 7 }, antispam: { enabled: false, action: "junk", whitelist: [], blacklist: [] }, active: "", script_active: false, previous: "", scripts: [] };
   const sieveRequests = [];
   const antispamRequests = [];
   let usagePath = "";
@@ -102,8 +102,9 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         if (body.action === "sieve_save") {
           sieveRequests.push(body);
-          const active = body.rules.length || body.vacation.enabled;
-          sieveState = { rules: body.rules, vacation: body.vacation, active: active ? "hera-panel" : "", script_active: active, previous: active ? "roundcube" : "", scripts: active ? ["hera-panel", "roundcube"] : ["roundcube"] };
+          const antispam = body.antispam || sieveState.antispam;
+          const active = body.rules.length || body.vacation.enabled || antispam.enabled;
+          sieveState = { rules: body.rules, vacation: body.vacation, antispam, active: active ? "hera-panel" : "", script_active: active, previous: active ? "roundcube" : "", scripts: active ? ["hera-panel", "roundcube"] : ["roundcube"] };
           return route.fulfill({ json: { ...mailData, sieve: sieveState } });
         }
         return route.fulfill({ json: mailData });
@@ -932,6 +933,7 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
       action: "sieve_save", address: "alice@aksara.mail.test",
       rules: [{ field: "subject", op: "contains", value: "promo", action: "folder", target: "Promo" }],
       vacation: { enabled: true, subject: "Cuti", message: "Sedang cuti.", days: 7 },
+      antispam: { enabled: false, action: "junk", whitelist: [], blacklist: [] },
     });
     await mailboxRow.getByText("Script Sieve panel aktif.").waitFor();
     await mailboxRow.getByRole("button", { name: "Kosongkan filter", exact: true }).click();
@@ -939,7 +941,23 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(sieveRequests.at(-1), {
       action: "sieve_save", address: "alice@aksara.mail.test", rules: [],
       vacation: { enabled: false, subject: "", message: "", days: 7 },
+      antispam: { enabled: false, action: "junk", whitelist: [], blacklist: [] },
     });
+    await mailboxRow.getByText("Belum ada script Sieve aktif.").waitFor();
+    await mailboxRow.getByLabel("Aktifkan pemindahan spam berdasarkan header X-Spam-Flag", { exact: true }).check();
+    await mailboxRow.getByLabel("Daftar putih spam mailbox", { exact: true }).fill("friend@example.test");
+    await mailboxRow.getByLabel("Daftar hitam spam mailbox", { exact: true }).fill("spam@example.test");
+    await mailboxRow.getByRole("button", { name: "Simpan filter", exact: true }).click();
+    await mailboxRow.getByText("Filter email tersimpan.", { exact: true }).waitFor();
+    assert.deepEqual(sieveRequests.at(-1), {
+      action: "sieve_save", address: "alice@aksara.mail.test", rules: [],
+      vacation: { enabled: false, subject: "", message: "", days: 7 },
+      antispam: { enabled: true, action: "junk", whitelist: ["friend@example.test"], blacklist: ["spam@example.test"] },
+    });
+    await mailboxRow.getByText("Script Sieve panel aktif.").waitFor();
+    await mailboxRow.getByLabel("Aktifkan pemindahan spam berdasarkan header X-Spam-Flag", { exact: true }).uncheck();
+    await mailboxRow.getByRole("button", { name: "Simpan filter", exact: true }).click();
+    await mailboxRow.getByText("Filter email tersimpan.", { exact: true }).waitFor();
     await mailboxRow.getByText("Belum ada script Sieve aktif.").waitFor();
     await mailPanel.getByRole("button", { name: "Tutup", exact: true }).click();
     await page.getByRole("button", { name: "+ Tambah situs" }).click();

@@ -920,6 +920,15 @@ export function Operations({
                       <option value="0755">{t("0755 · semua dapat membaca dan menjalankan")}</option>
                       <option value="0770">{t("0770 · pemilik dan grup baca/tulis/jalankan")}</option>
                       <option value="0775">{t("0775 · pemilik dan grup baca/tulis/jalankan, lainnya baca/jalankan")}</option>
+                      {permission.folder ? <>
+                        <option value="1777">{t("1777 · sticky, semua dapat menulis")}</option>
+                        <option value="2770">{t("2770 · setgid, grup mewarisi grup folder")}</option>
+                        <option value="2775">{t("2775 · setgid, grup mewarisi grup folder dan semua membaca")}</option>
+                      </> : <>
+                        <option value="2640">{t("2640 · setgid, grup dapat membaca")}</option>
+                        <option value="2644">{t("2644 · setgid, semua dapat membaca")}</option>
+                        <option value="2755">{t("2755 · setgid, semua dapat membaca dan menjalankan")}</option>
+                      </>}
                     </select>
                   </label>
                   <div className="row"><button type="button" onClick={() => { setPermission(null); fail(""); }}>{t("Batal")}</button>
@@ -1370,7 +1379,7 @@ export function Operations({
             <label>{t("Subdomain")}<input value={aliasInput} maxLength={253} onChange={(event) => setAliasInput(event.target.value)} /></label>
             <button type="button" disabled={busy || !aliasInput.trim()} onClick={addAlias}>{t("Tambah subdomain")}</button>
             <h3>{t("Pasang sertifikat manual")}</h3>
-            <p>{t("Tempel rantai sertifikat PEM dan kunci privat yang cocok untuk domain situs. Sertifikat harus cocok dengan domain dan belum kedaluwarsa. Menyimpan mengganti sertifikat aktif situs ini; kunci privat dikirim ke agen melalui antrean lokal, dihapus saat pekerjaan diambil, dan tidak dicatat di audit.")}</p>
+            <p>{t("Tempel rantai sertifikat PEM dan kunci privat yang cocok untuk domain situs dan semua alias. Sertifikat harus mencakup setiap domain/alias dan belum kedaluwarsa. Menyimpan mengganti sertifikat aktif situs ini; kunci privat dikirim ke agen melalui antrean lokal, dihapus saat pekerjaan diambil, dan tidak dicatat di audit.")}</p>
             <label>{t("Sertifikat (PEM)")}
               <textarea rows={4} spellCheck={false} value={certPem} onChange={(event) => setCertPem(event.target.value)} />
             </label>
