@@ -1446,8 +1446,6 @@ export const en: Record<string, string> = {
   "Ganti ke mode gelap": "Switch to dark mode",
   "Ganti ke mode terang": "Switch to light mode",
   "Panel pelanggan": "Customer panel",
-  "Riwayat menu": "Menu history",
-  "Maju": "Forward",
   "PHP": "PHP",
   "Menyiapkan panel dan data akun.": "Preparing the panel and account data.",
   "Situs pelanggan": "Customer sites",
@@ -1489,4 +1487,6 @@ export const en: Record<string, string> = {
   "Nama akun, misalnya toko": "Account name, e.g. shop",
   "Nama paket, misalnya Basic": "Plan name, e.g. Basic",
   "Ketik ulang domain": "Type the domain again",
+  "Tab menu": "Menu tabs",
+  "Tab baru": "New tab",
 };

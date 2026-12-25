@@ -163,6 +163,31 @@ function routeDepth(route: Route): number {
 function routePage(page: Page, customer: boolean): Page {
   return customer && (page === "account" || page === "plan" || page === "panel") ? "home" : page;
 }
+type MenuTab = { id: string; hash: string };
+type TabSnapshot = {
+  page: Page;
+  panelAccount: number | null;
+  toolsId: number | null;
+  toolTab: number;
+  pickTab: number | null;
+  dbAccountId: number | null;
+  databaseInventory: boolean;
+  bandwidthOpen: boolean;
+  modulesOpen: boolean;
+  monitoring: boolean;
+  mail: boolean;
+  passwordOpen: boolean;
+  mfaOpen: boolean;
+  edit: Edit | null;
+};
+const MAX_TABS = 20;
+function routeAllowed(route: Route, me: Session): boolean {
+  if (me.role === "customer" && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || route.name === "db-account" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
+  if (route.name === "mail" && !me.mail) return false;
+  if (route.name === "modules" && !(me.role === "admin" && me.linux)) return false;
+  if (route.name === "tools" && !me.linux) return false;
+  return true;
+}
 const api = async (path: string, body?: object) => {
   const res = await fetch(
     "/api/" + path,
@@ -353,7 +378,7 @@ function Dashboard({
     if (n === "site" || n === "account" || n === "plan") return routePage(n, roleCustomer);
     if (initialRoute.panel) return roleCustomer ? "home" : "panel";
     if (initialRoute.from) return routePage(initialRoute.from, roleCustomer);
-    if (n === "tools") return initialSite ? "site" : "home";
+    if (n === "tools") return initialSite ? "home" : "home";
     return "home";
   })();
   const [tools, manageSite] = useState<Item | null>(initialSite);
@@ -377,12 +402,29 @@ function Dashboard({
   const [passwordOpen, showPassword] = useState(initialRoute.name === "password");
   const [mfaOpen, showMfa] = useState(initialRoute.name === "mfa");
   const [panelAccount, setPanelAccount] = useState<number | null>(initialRoute.name === "panel" ? initialRoute.account ?? null : initialRoute.panel ?? null);
-  const [historyHashes, setHistoryHashes] = useState<string[]>(() => {
+  const tabInit = useRef<{ tabs: MenuTab[]; active: string } | null>(null);
+  if (!tabInit.current) {
+    const rawHash = typeof window === "undefined" ? "#/home" : window.location.hash.startsWith("#/") ? window.location.hash : "#/home";
+    let stored: MenuTab[] = [];
     try {
-      const stored = JSON.parse(localStorage.getItem("hera.menu.history") || "[]");
-      return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === "string" && item.startsWith("#/")).slice(0, 8) : [];
-    } catch { return []; }
-  });
+      const parsed = JSON.parse(localStorage.getItem("hera.menu.tabs") || "[]");
+      if (Array.isArray(parsed)) stored = parsed.filter((item): item is MenuTab => !!item && typeof item.id === "string" && typeof item.hash === "string" && item.hash.startsWith("#/") && routeAllowed(routeFromHash(item.hash), me)).slice(0, MAX_TABS);
+    } catch { stored = []; }
+    let active = stored.find((tab) => tab.hash === rawHash);
+    if (!stored.length) {
+      const id = "tab-" + Date.now().toString(36);
+      active = { id, hash: rawHash };
+      stored = [active];
+    } else if (!active) {
+      active = { id: "tab-" + Date.now().toString(36), hash: rawHash };
+      stored = [...stored, active].slice(-MAX_TABS);
+    }
+    tabInit.current = { tabs: stored, active: active.id };
+  }
+  const [tabs, setTabs] = useState<MenuTab[]>(tabInit.current.tabs);
+  const [activeTabId, setActiveTabId] = useState<string>(tabInit.current.active);
+  const tabSnapshots = useRef(new Map<string, TabSnapshot>());
+  const pushNextHistory = useRef(false);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -493,7 +535,7 @@ function Dashboard({
     else if (route.name === "site" || route.name === "account" || route.name === "plan") basePage = routePage(route.name, roleCustomer);
     else if (route.panel) basePage = routePage("panel", roleCustomer);
     else if (route.from) basePage = routePage(route.from, roleCustomer);
-    else if (route.name === "tools") basePage = "site";
+    else if (route.name === "tools") basePage = "home";
     jump(basePage);
     setPanelAccount(route.panel ?? (route.name === "panel" ? route.account ?? null : null));
     if (route.name === "tools") {
@@ -520,20 +562,120 @@ function Dashboard({
     fail("");
     scrollTo(0, 0);
   }
-  function nav(p: Page) {
-    resetViews();
-    const targetPage = routePage(p, customer);
-    jump(targetPage);
+  function captureTabState(): TabSnapshot {
+    return {
+      page, panelAccount, toolsId: tools?.id ?? null, toolTab, pickTab, dbAccountId: dbAccount?.id ?? null,
+      databaseInventory, bandwidthOpen, modulesOpen, monitoring, mail, passwordOpen, mfaOpen, edit,
+    };
+  }
+  function restoreTabState(snapshot: TabSnapshot) {
+    manageSite(snapshot.toolsId ? me.sites.find((item) => item.id === snapshot.toolsId) ?? null : null);
+    setToolTab(snapshot.toolTab);
+    setPickTab(snapshot.pickTab);
+    openDb(snapshot.dbAccountId ? me.accounts.find((item) => item.id === snapshot.dbAccountId) ?? null : null);
+    showDatabaseInventory(snapshot.databaseInventory);
+    showBandwidth(snapshot.bandwidthOpen);
+    showModules(snapshot.modulesOpen);
+    showMonitoring(snapshot.monitoring);
+    showMail(snapshot.mail && !!me.mail);
+    showPassword(snapshot.passwordOpen);
+    showMfa(snapshot.mfaOpen);
+    open(snapshot.edit);
+    setPanelAccount(snapshot.panelAccount);
+    jump(snapshot.page);
+  }
+  function tabId() {
+    return "tab-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+  function activateTab(id: string) {
+    if (id === activeTabId) return;
+    const target = tabs.find((tab) => tab.id === id);
+    if (!target) return;
+    tabSnapshots.current.set(activeTabId, captureTabState());
+    pushNextHistory.current = true;
+    setActiveTabId(id);
+    const snapshot = tabSnapshots.current.get(id);
+    if (snapshot) restoreTabState(snapshot);
+    else applyRoute(routeFromHash(target.hash));
     search("");
     notify("");
     fail("");
-    document.body.classList.remove("open");
     scrollTo(0, 0);
   }
-  function openHistory(hash: string) {
-    if (!hash || hash === activeHash) return;
-    window.history.pushState(null, "", hash);
-    applyRoute(routeFromHash(hash));
+  function openInTab(route: Route) {
+    const hash = hashForRoute(route);
+    if (hash === activeHash) return;
+    const existing = tabs.find((tab) => tab.hash === hash);
+    if (existing) { activateTab(existing.id); return; }
+    tabSnapshots.current.set(activeTabId, captureTabState());
+    pushNextHistory.current = true;
+    const id = tabId();
+    let next = [...tabs, { id, hash }];
+    if (next.length > MAX_TABS) {
+      const dropIndex = next.findIndex((tab) => tab.id !== activeTabId);
+      if (dropIndex >= 0) {
+        tabSnapshots.current.delete(next[dropIndex].id);
+        next = next.filter((_, index) => index !== dropIndex);
+      }
+    }
+    setTabs(next);
+    setActiveTabId(id);
+    applyRoute(route);
+    search("");
+    notify("");
+    fail("");
+    scrollTo(0, 0);
+  }
+  function newTab() {
+    tabSnapshots.current.set(activeTabId, captureTabState());
+    pushNextHistory.current = true;
+    const id = tabId();
+    const next = [...tabs, { id, hash: "#/home" }].slice(-MAX_TABS);
+    setTabs(next);
+    setActiveTabId(id);
+    applyRoute({ name: "home" });
+    search("");
+    notify("");
+    fail("");
+    scrollTo(0, 0);
+  }
+  function closeTab(id: string) {
+    const index = tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const remaining = tabs.filter((tab) => tab.id !== id);
+    tabSnapshots.current.delete(id);
+    if (id !== activeTabId) { setTabs(remaining); return; }
+    pushNextHistory.current = true;
+    if (!remaining.length) {
+      const fresh = { id: tabId(), hash: "#/home" };
+      setTabs([fresh]);
+      setActiveTabId(fresh.id);
+      applyRoute({ name: "home" });
+      search("");
+      notify("");
+      fail("");
+      scrollTo(0, 0);
+      return;
+    }
+    const neighbor = remaining[Math.max(0, Math.min(index - 1, remaining.length - 1))];
+    setTabs(remaining);
+    setActiveTabId(neighbor.id);
+    const snapshot = tabSnapshots.current.get(neighbor.id);
+    if (snapshot) restoreTabState(snapshot);
+    else applyRoute(routeFromHash(neighbor.hash));
+    search("");
+    notify("");
+    fail("");
+    scrollTo(0, 0);
+  }
+  function nav(p: Page) {
+    const targetPage = routePage(p, customer);
+    const route: Route = targetPage === "panel"
+      ? { name: "panel", account: panelOwner?.id }
+      : targetPage === "home" || targetPage === "site" || targetPage === "account" || targetPage === "plan"
+        ? { name: targetPage }
+        : { name: "home" };
+    openInTab(route);
   }
   function form(v: Edit | null) {
     open(v);
@@ -600,21 +742,52 @@ function Dashboard({
     const current = window.location.hash;
     if (current !== target) {
       const previous = routeFromHash(current);
-      if (firstSync.current || routeDepth(route) < routeDepth(previous)) window.history.replaceState(null, "", target);
-      else window.history.pushState(null, "", target);
+      const normalized = hashForRoute(previous) !== current;
+      if (firstSync.current || normalized) window.history.replaceState(null, "", target);
+      else if (pushNextHistory.current || routeDepth(route) >= routeDepth(previous)) window.history.pushState(null, "", target);
+      else window.history.replaceState(null, "", target);
     }
     firstSync.current = false;
-    setHistoryHashes((previous) => {
-      if (previous[0] === target) return previous;
-      const next = [target, ...previous.filter((hash) => hash !== target)].slice(0, 8);
-      try { localStorage.setItem("hera.menu.history", JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
+    pushNextHistory.current = false;
+    setTabs((previous) => {
+      let changed = false;
+      const next = previous.map((tab) => {
+        if (tab.id === activeTabId && tab.hash !== target) { changed = true; return { ...tab, hash: target }; }
+        return tab;
+      });
+      return changed ? next : previous;
     });
-  }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, me.id, me.mail]);
+  }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, activeTabId, me.id, me.mail]);
+  useEffect(() => {
+    try { localStorage.setItem("hera.menu.tabs", JSON.stringify(tabs)); } catch { /* ignore */ }
+  }, [tabs]);
+  useEffect(() => {
+    const allowed = tabs.filter((tab) => routeAllowed(routeFromHash(tab.hash), me));
+    if (allowed.length === tabs.length) return;
+    const next = allowed.length ? allowed : [{ id: tabId(), hash: activeHash }];
+    for (const tab of tabs) if (!next.some((item) => item.id === tab.id)) tabSnapshots.current.delete(tab.id);
+    setTabs(next);
+    if (!next.some((tab) => tab.id === activeTabId)) {
+      setActiveTabId(next[0].id);
+      const snapshot = tabSnapshots.current.get(next[0].id);
+      if (snapshot) restoreTabState(snapshot); else applyRoute(routeFromHash(next[0].hash));
+    }
+  }, [me.role, me.mail, me.linux]);
   useEffect(() => {
     const onLocation = () => {
       if (window.location.hash.startsWith("#tools-")) return;
-      applyRoute(routeFromHash(window.location.hash));
+      const hash = window.location.hash || "#/home";
+      const match = tabs.find((tab) => tab.hash === hash);
+      if (match && match.id !== activeTabId) {
+        tabSnapshots.current.set(activeTabId, captureTabState());
+        setActiveTabId(match.id);
+        const snapshot = tabSnapshots.current.get(match.id);
+        if (snapshot) restoreTabState(snapshot);
+        else applyRoute(routeFromHash(match.hash));
+        scrollTo(0, 0);
+        return;
+      }
+      applyRoute(routeFromHash(hash));
     };
     window.addEventListener("popstate", onLocation);
     window.addEventListener("hashchange", onLocation);
@@ -622,7 +795,7 @@ function Dashboard({
       window.removeEventListener("popstate", onLocation);
       window.removeEventListener("hashchange", onLocation);
     };
-  }, [me]);
+  }, [me, tabs, activeTabId]);
   const add = (k: Kind) => {
     const preset: Edit = { kind: k };
     if (k === "site" && panelMode && panelOwner) preset.owner = panelOwner.id;
@@ -630,15 +803,15 @@ function Dashboard({
   };
   const heading = page === "home" ? homeTitle : page === "panel" ? t("Panel pelanggan") : t(labels[page]);
   const q = filter.trim().toLowerCase();
+  const panelCtx = panelMode && panelOwner ? { panel: panelOwner.id } : {};
   const readySites = contextSites.filter((site) => site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase);
   function openSiteTool(tab: number) {
     if (!readySites.length) {
       fail(t("Belum ada situs yang siap dikelola."));
     } else if (readySites.length === 1) {
-      setToolTab(tab);
-      manageSite(readySites[0]);
+      openInTab({ name: "tools", site: readySites[0].id, tab, ...panelCtx });
     } else {
-      setPickTab(tab);
+      openInTab({ name: "picker", tab, ...panelCtx });
     }
   }
   const siteItems: ToolItem[] = [
@@ -655,14 +828,14 @@ function Dashboard({
     { name: t("Volume"), icon: "box", run: () => openSiteTool(3) },
   ] : [];
   const serviceItems: ToolItem[] = [
-    ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => showDatabaseInventory(true) },
-      { name: t("Bandwidth situs"), icon: "monitor", run: () => showBandwidth(true) }] : []),
+    ...(me.linux ? [{ name: t("Database situs"), icon: "database", run: () => openInTab({ name: "database", ...panelCtx }) },
+      { name: t("Bandwidth situs"), icon: "monitor", run: () => openInTab({ name: "bandwidth", ...panelCtx }) }] : []),
     ...(admin && me.linux ? [{ name: t("PHP"), icon: "settings", run: () => openSiteTool(9) },
       { name: t("SFTP"), icon: "key", run: () => openSiteTool(10) },
       { name: t("Log"), icon: "monitor", run: () => openSiteTool(8) }] : []),
-    { name: t("Monitoring"), icon: "monitor", run: () => showMonitoring(true) },
-    ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => showModules(true) }] : []),
-    ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => showMail(true) }] : []),
+    { name: t("Monitoring"), icon: "monitor", run: () => openInTab({ name: "monitoring", ...panelCtx }) },
+    ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => openInTab({ name: "modules", ...panelCtx }) }] : []),
+    ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => openInTab({ name: "mail", ...panelCtx }) }] : []),
   ];
   const baseGroups = [
     { id: "sites", icon: "globe", name: t("Situs dan domain"), items: [
@@ -676,8 +849,8 @@ function Dashboard({
     ] }] : []),
     { id: "services", icon: "server", name: t("Server dan layanan"), items: serviceItems },
     { id: "preferences", icon: "shield", name: t("Preferensi akun"), items: [
-      { name: t("Ubah kata sandi"), icon: "shield", run: () => showPassword(true) },
-      { name: t("Verifikasi dua faktor"), icon: "shield", run: () => showMfa(true) },
+      { name: t("Ubah kata sandi"), icon: "shield", run: () => openInTab({ name: "password", ...panelCtx }) },
+      { name: t("Verifikasi dua faktor"), icon: "shield", run: () => openInTab({ name: "mfa", ...panelCtx }) },
     ] },
   ];
   const panelGroups = [
@@ -786,8 +959,8 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>manageSite(x)}>{t("Kelola")}</button>}
-                {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openDb(x)}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
+                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>openInTab({ name: "tools", site: x.id, tab: 0, ...panelCtx })}>{t("Kelola")}</button>}
+                {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openInTab({ name: "db-account", account: x.id, ...(page === "account" ? { from: "account" } : {}), ...panelCtx })}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di server")}</button>}
                 {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
@@ -829,7 +1002,7 @@ function Dashboard({
     );
   };
   let subpage: React.ReactNode = null;
-  if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => { showDatabaseInventory(false); setToolTab(2); manageSite(site); }} />;
+  if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => openInTab({ name: "tools", site: site.id, tab: 2, ...panelCtx })} />;
   else if (bandwidthOpen && me.linux) subpage = <Bandwidth sites={contextSites} close={() => showBandwidth(false)} />;
   else if (dbAccount) subpage = <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />;
   else if (tools) subpage = <Operations site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
@@ -874,17 +1047,6 @@ function Dashboard({
     }
     return { label: t("Ringkasan"), icon: "home" };
   }
-  const seenHistory = new Set<string>();
-  const visibleHistory = historyHashes.map((hash) => ({ hash, route: routeFromHash(hash) })).filter(({ route }) => {
-    if (customer && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
-    if (route.name === "mail" && !me.mail) return false;
-    if (route.name === "tools" && !me.linux) return false;
-    return true;
-  }).map(({ hash, route }) => ({ hash, meta: routeMeta(route) })).filter(({ meta }) => {
-    if (seenHistory.has(meta.label)) return false;
-    seenHistory.add(meta.label);
-    return true;
-  });
   return (
     <div className="app-shell">
       <div className="app-main">
@@ -901,8 +1063,13 @@ function Dashboard({
               placeholder={t("Cari alat atau situs")}
               value={filter}
               onChange={(e) => {
-                search(e.target.value);
-                if (page !== "home" || subpage) { resetViews(); jump("home"); }
+                const value = e.target.value;
+                if (page !== "home" || subpage) {
+                  openInTab({ name: "home" });
+                  search(value);
+                } else {
+                  search(value);
+                }
               }}
             />
             <kbd>{t("Ctrl K")}</kbd>
@@ -918,7 +1085,7 @@ function Dashboard({
             <span className="demo">{t("Lokal")}</span>
             <Preferences />
             {me.mail && failures > 0 && (
-              <button type="button" className="secondary header-alert" title={t("Email internal")} onClick={() => showMail(true)}>
+              <button type="button" className="secondary header-alert" title={t("Email internal")} onClick={() => openInTab({ name: "mail", ...panelCtx })}>
                 <Icon name="mail" /><span>{failures} {t("backup S3 gagal")}</span>
               </button>
             )}
@@ -927,30 +1094,41 @@ function Dashboard({
             </button>
           </div>
         </header>
-        <div className="history-bar" aria-label={t("Riwayat menu")}>
-          <div className="history-arrows">
-            <button type="button" className="history-arrow history-back" aria-label={t("Kembali")} title={t("Kembali")} onClick={() => window.history.back()}>
-              <Icon name="arrow" />
-            </button>
-            <button type="button" className="history-arrow" aria-label={t("Maju")} title={t("Maju")} onClick={() => window.history.forward()}>
-              <Icon name="arrow" />
-            </button>
+        <div className="tab-bar" role="tablist" aria-label={t("Tab menu")}>
+          <div className="tab-scroll">
+            {tabs.map((tab) => {
+              const meta = routeMeta(routeFromHash(tab.hash));
+              const active = tab.id === activeTabId;
+              return (
+                <div key={tab.id} className={"menu-tab" + (active ? " on" : "")}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    className="tab-main"
+                    title={meta.label}
+                    onClick={() => activateTab(tab.id)}
+                  >
+                    <Icon name={meta.icon} />
+                    <span>{meta.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tab-close"
+                    title={t("Tutup")}
+                    aria-label={t("Tutup") + " " + meta.label}
+                    onClick={() => closeTab(tab.id)}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          <div className="history-chips">
-            {visibleHistory.map(({ hash, meta }) => (
-              <button
-                key={hash}
-                type="button"
-                className={"history-chip" + (hash === activeHash ? " on" : "")}
-                title={meta.label}
-                aria-current={hash === activeHash ? "page" : undefined}
-                onClick={() => openHistory(hash)}
-              >
-                <Icon name={meta.icon} />
-                <span>{meta.label}</span>
-              </button>
-            ))}
-          </div>
+          <button type="button" className="tab-add" aria-label={t("Tab baru")} title={t("Tab baru")} onClick={newTab}>
+            <Icon name="plus" />
+          </button>
         </div>
         {subpage ? (
           <main className="workspace"><div className="workspace-inner">{subpage}</div></main>
@@ -1019,7 +1197,7 @@ function Dashboard({
                   {ordering && !q && <p>{t("Gunakan tombol Naik dan Turun untuk mengubah urutan kelompok alat. Urutan disimpan di peramban ini.")}</p>}
                 </div>
                 {!q && <div className="category-shortcuts" aria-label={t("Kategori alat")}>
-                  {groups.map((group) => <a key={group.id} href={`#tools-${group.id}`}>{group.name}</a>)}
+                  {groups.map((group) => <a key={group.id} href={`#tools-${group.id}`} onClick={(e) => { e.preventDefault(); document.getElementById(`tools-${group.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>{group.name}</a>)}
                 </div>}
                 {groups.map((group, groupIndex) => (
                   <section id={`tools-${group.id}`} className="tool-group card" key={group.id}>

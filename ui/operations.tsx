@@ -426,6 +426,12 @@ export function Operations({
   useEffect(() => {
     action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
   }, []);
+  useEffect(() => {
+    if (initialTab === tab) return;
+    reset();
+    select(initialTab);
+    action(initialTab === 0 ? () => restoreOrList() : initialTab === 8 ? () => loadLog("access") : initialTab === 10 ? () => loadSftp() : reload);
+  }, [initialTab]);
   const editingSftp = sftpEditing ? (sftpAccounts ?? []).find((account) => account.suffix === sftpEditing) : undefined;
   function resetSftpForm() {
     setSftpEditing("");
