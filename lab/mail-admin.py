@@ -1018,13 +1018,57 @@ def validate_vacation(value):
     return dict(enabled=enabled, subject=subject, message=message, days=days)
 
 
-def sieve_script(rules, vacation):
+def sieve_antispam_defaults():
+    return dict(enabled=False, action='junk', whitelist=[], blacklist=[])
+
+
+def validate_sieve_antispam(value):
+    require(isinstance(value, dict) and set(value) == {'enabled', 'action', 'whitelist', 'blacklist'},
+            'Pengaturan antispam mailbox tidak valid.')
+    require(type(value['enabled']) is bool, 'Pengaturan antispam mailbox tidak valid.')
+    require(value['action'] in ('junk', 'discard'), 'Tindakan spam mailbox harus junk atau discard.')
+    whitelist = antispam_list(value['whitelist'], 'daftar putih')
+    blacklist = antispam_list(value['blacklist'], 'daftar hitam')
+    require(not (set(whitelist) & set(blacklist)), 'Alamat tidak boleh ada di daftar putih dan hitam sekaligus.')
+    return dict(enabled=value['enabled'], action=value['action'], whitelist=whitelist, blacklist=blacklist)
+
+
+def sieve_addresses(entries):
+    tests = []
+    for entry in entries:
+        if entry.startswith('*@'):
+            tests.append(f'address :domain :is "from" {sieve_quote(entry[2:])}')
+        else:
+            tests.append(f'address :is "from" {sieve_quote(entry)}')
+    return tests
+
+
+def sieve_spam_block(antispam):
+    if not antispam['enabled']:
+        return ''
+    action = 'fileinto "Junk"; stop;' if antispam['action'] == 'junk' else 'discard; stop;'
+    block = ''
+    whitelist = sieve_addresses(antispam['whitelist'])
+    if whitelist:
+        block += ('if allof(header :is "X-Spam-Flag" "YES", not anyof(' + ', '.join(whitelist)
+                  + ')) {\n  ' + action + '\n}\n')
+    else:
+        block += 'if header :is "X-Spam-Flag" "YES" {\n  ' + action + '\n}\n'
+    blacklist = sieve_addresses(antispam['blacklist'])
+    if blacklist:
+        block += 'if anyof(' + ', '.join(blacklist) + ') {\n  ' + action + '\n}\n'
+    return block
+
+
+def sieve_script(rules, vacation, antispam=None):
+    antispam = validate_sieve_antispam(antispam) if antispam is not None else sieve_antispam_defaults()
     extensions = []
-    if any(rule['action'] == 'folder' for rule in rules):
+    if any(rule['action'] == 'folder' for rule in rules) or (antispam['enabled'] and antispam['action'] == 'junk'):
         extensions.append('fileinto')
     if vacation['enabled']:
         extensions.append('vacation')
     script = ('require [' + ', '.join(sieve_quote(name) for name in extensions) + '];\n') if extensions else ''
+    script += sieve_spam_block(antispam)
     for rule in rules:
         condition = f"header :{rule['op']} {sieve_quote(rule['field'])} {sieve_quote(rule['value'])}"
         if rule['action'] == 'folder':
@@ -1049,14 +1093,15 @@ def sieve_defaults():
 def sieve_read(key):
     path = sieve_state_path(key)
     if not path.exists():
-        return dict(rules=[], vacation=sieve_defaults(), previous='')
+        return dict(rules=[], vacation=sieve_defaults(), previous='', antispam=sieve_antispam_defaults())
     state = json.loads(path.read_text())
-    require(isinstance(state, dict) and set(state) <= {'rules', 'vacation', 'previous'}, 'Berkas filter tidak valid.')
+    require(isinstance(state, dict) and set(state) <= {'rules', 'vacation', 'previous', 'antispam'}, 'Berkas filter tidak valid.')
     previous = state.get('previous', '')
     require(isinstance(previous, str) and (previous == '' or SIEVE_NAME.fullmatch(previous) is not None),
             'Berkas filter tidak valid.')
     return dict(rules=validate_sieve_rules(state.get('rules', [])),
-                vacation=validate_vacation(state.get('vacation', sieve_defaults())), previous=previous)
+                vacation=validate_vacation(state.get('vacation', sieve_defaults())), previous=previous,
+                antispam=validate_sieve_antispam(state.get('antispam', sieve_antispam_defaults())))
 
 
 def sieve_list(key):
@@ -1075,18 +1120,27 @@ def sieve_list(key):
 def sieve_info(key):
     state = sieve_read(key)
     scripts, active = sieve_list(key)
-    return dict(rules=state['rules'], vacation=state['vacation'], active=active,
-                script_active=active == SIEVE_SCRIPT,
+    return dict(rules=state['rules'], vacation=state['vacation'], antispam=state['antispam'],
+                active=active, script_active=active == SIEVE_SCRIPT,
                 previous=state['previous'] if active == SIEVE_SCRIPT else '', scripts=scripts)
 
 
+def sieve_ensure_junk(key):
+    folders = run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'mailbox', 'list', '-u', key).decode().splitlines()
+    if 'Junk' not in folders:
+        run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'mailbox', 'create', '-u', key, 'Junk')
+
+
 def sieve_save(data, actor, key):
-    require(set(data) <= {'action', 'address', 'rules', 'vacation'} and 'rules' in data and 'vacation' in data,
+    require(set(data) <= {'action', 'address', 'rules', 'vacation', 'antispam'} and 'rules' in data and 'vacation' in data,
             'Permintaan filter tidak valid.')
     rules = validate_sieve_rules(data['rules'])
     vacation = validate_vacation(data['vacation'])
-    script = sieve_script(rules, vacation)
     state = sieve_read(key)
+    antispam = validate_sieve_antispam(data['antispam']) if 'antispam' in data else state['antispam']
+    if antispam['enabled'] and antispam['action'] == 'junk':
+        sieve_ensure_junk(key)
+    script = sieve_script(rules, vacation, antispam)
     scripts, active = sieve_list(key)
     path = sieve_state_path(key)
     if script:
@@ -1097,7 +1151,7 @@ def sieve_save(data, actor, key):
         run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'put', '-u', key, SIEVE_SCRIPT,
             input=script.encode())
         previous = state['previous'] if active == SIEVE_SCRIPT else (active if SIEVE_NAME.fullmatch(active) else '')
-        write(path, json.dumps(dict(rules=rules, vacation=vacation, previous=previous)), 0o600)
+        write(path, json.dumps(dict(rules=rules, vacation=vacation, previous=previous, antispam=antispam)), 0o600)
         if active != SIEVE_SCRIPT:
             run('doveadm', '-c', str(CONFIG / 'dovecot.conf'), 'sieve', 'activate', '-u', key, SIEVE_SCRIPT)
     else:

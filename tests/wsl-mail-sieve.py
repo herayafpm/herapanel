@@ -52,6 +52,7 @@ def main():
     api('POST', 'mail', dict(action='sieve_get', address=address), other, expected=403)
     initial = api('POST', 'mail', dict(action='sieve_get', address=address), owner)
     assert initial['sieve'] == dict(rules=[], vacation=dict(enabled=False, subject='', message='', days=7),
+                                    antispam=dict(enabled=False, action='junk', whitelist=[], blacklist=[]),
                                     active='', script_active=False, previous='', scripts=[]), initial['sieve']
     defaults = initial['sieve']['vacation']
     rejected = api('POST', 'mail', dict(action='sieve_save', address=address,

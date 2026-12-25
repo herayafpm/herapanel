@@ -79,6 +79,12 @@ with tempfile.TemporaryDirectory() as tmp:
             assert candidate.is_file() and candidate.read_text().startswith('require')
             return b''
         assert args[0] == 'doveadm'
+        if args[3] == 'mailbox':
+            assert args[4] in ('list', 'create') and args[6] == 'alice@aksara.mail.test'
+            if args[4] == 'list':
+                return ('INBOX\n' + ('Junk\n' if state.get('junk') else '')).encode()
+            state['junk'] = True
+            return b''
         command = args[4]
         key = args[6]
         assert key == 'alice@aksara.mail.test'
@@ -103,8 +109,21 @@ with tempfile.TemporaryDirectory() as tmp:
     m.run = fake_run
     key = 'alice@aksara.mail.test'
     initial = m.sieve_info(key)
-    assert initial == {'rules': [], 'vacation': m.sieve_defaults(), 'active': '', 'script_active': False,
-                       'previous': '', 'scripts': []}, initial
+    assert initial == {'rules': [], 'vacation': m.sieve_defaults(), 'antispam': m.sieve_antispam_defaults(),
+                       'active': '', 'script_active': False, 'previous': '', 'scripts': []}, initial
+    default_script = m.sieve_script([], m.sieve_defaults())
+    spam = dict(enabled=True, action='junk', whitelist=['friend@example.test'], blacklist=['*@bad.test', 'spam@example.test'])
+    script = m.sieve_script([], m.sieve_defaults(), spam)
+    assert script.startswith('require ["fileinto"];\n')
+    assert 'if allof(header :is "X-Spam-Flag" "YES", not anyof(address :is "from" "friend@example.test")) {\n  fileinto "Junk"; stop;\n}\n' in script
+    assert 'if anyof(address :domain :is "from" "bad.test", address :is "from" "spam@example.test") {\n  fileinto "Junk"; stop;\n}\n' in script
+    discard = dict(spam, action='discard', whitelist=[], blacklist=['spam@example.test'])
+    script = m.sieve_script([], m.sieve_defaults(), discard)
+    assert not script.startswith('require') and 'discard; stop;' in script
+    for bad in [None, {}, dict(spam, extra=1), dict(spam, enabled=1), dict(spam, action='redirect'),
+                dict(spam, whitelist='friend@example.test'), dict(spam, whitelist=['friend@example.test'] * 2),
+                dict(spam, whitelist=['bad']), dict(spam, whitelist=['friend@example.test'], blacklist=['friend@example.test'])]:
+        rejected(m.validate_sieve_antispam, bad)
     # Saving an empty configuration keeps an empty state and creates no script.
     empty = m.sieve_change(dict(action='sieve_save', rules=[], vacation=m.sieve_defaults()), 7, key)
     assert empty['active'] == '' and empty['script_active'] is False
@@ -135,8 +154,21 @@ with tempfile.TemporaryDirectory() as tmp:
     cleared = m.sieve_change(dict(action='sieve_save', rules=[], vacation=m.sieve_defaults()), 7, key)
     assert cleared['active'] == '' and cleared['scripts'] == []
 
+    # Per-mailbox spam actions are part of the panel script and survive clearing user filters.
+    saved = m.sieve_change(dict(action='sieve_save', rules=[], vacation=m.sieve_defaults(), antispam=spam), 7, key)
+    assert saved['antispam'] == spam and saved['script_active'] is True and saved['previous'] == ''
+    assert state['scripts'][m.SIEVE_SCRIPT] == m.sieve_script([], m.sieve_defaults(), spam)
+    cleared = m.sieve_change(dict(action='sieve_save', rules=[], vacation=m.sieve_defaults()), 7, key)
+    assert cleared['antispam'] == spam and cleared['script_active'] is True
+    disabled = m.sieve_change(dict(action='sieve_save', rules=[], vacation=m.sieve_defaults(),
+                                   antispam=m.sieve_antispam_defaults()), 7, key)
+    assert disabled['antispam'] == m.sieve_antispam_defaults() and disabled['script_active'] is False
+    assert not m.sieve_state_path(key).exists()
+
     for bad in [dict(action='sieve_save', rules=normalized, vacation=vacation, extra=1),
-                dict(action='sieve_save', rules=[], vacation=bad), dict(action='sieve_save', extra=1)]:
+                dict(action='sieve_save', rules=[], vacation=bad), dict(action='sieve_save', extra=1),
+                dict(action='sieve_save', rules=[], vacation=m.sieve_defaults(), antispam=dict(spam, action='redirect')),
+                dict(action='sieve_save', rules=[], vacation=m.sieve_defaults(), antispam=dict(spam, whitelist=['x']))]:
         rejected(lambda payload: m.sieve_save(payload, 7, key), bad)
 
 print('mail sieve OK')

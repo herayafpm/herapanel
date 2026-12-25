@@ -36,7 +36,8 @@ const lookups = new Set(["situs", "akun", "paket", "Bahasa", "Otomatis", "Terang
   "Alamat daftar antispam tidak valid.", "Alamat duplikat pada daftar antispam.", "Skor spam harus antara 1 dan 20.",
   "Alamat tidak boleh ada di daftar putih dan hitam sekaligus.", "Berkas pengaturan antispam tidak aman.",
   "Berkas pengaturan antispam terlalu besar.", "Berkas pengaturan antispam tidak valid.",
-  "Antispam belum dipasang di server.", "Konfigurasi Postfix tidak ditemukan.", "Layanan antispam gagal dimuat ulang."]);
+  "Antispam belum dipasang di server.", "Konfigurasi Postfix tidak ditemukan.", "Layanan antispam gagal dimuat ulang.",
+  "Pengaturan antispam mailbox tidak valid.", "Tindakan spam mailbox harus junk atau discard."]);
 const serverMessages = new Set();
 // Messages the panel and the agent store or return and the dashboard then shows.
 for (const f of ["src/management.rs", "src/management/monitor.rs", "src/management/hooks.rs", "src/management/github.rs", "src/management/dedicated.rs", "src/web.rs", "src/mfa.rs", "lab/webhook.py", "lab/dbmove.py", "src/management/modules.rs", "lab/cron.py", "lab/dirprotect.py", "lab/ipblock.py", "lab/sitelogs.py", "lab/bwhistory.py", "lab/aliases.py", "lab/dbextra.py", "lab/appmanager.py", "lab/phpconfig.py", "lab/certupload.py", "lab/sftpauth.py"]) {

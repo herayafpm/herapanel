@@ -78,6 +78,13 @@ def main():
     spam_subject = f'Antispam-{suffix}'
     ham_subject = f'Ham-{suffix}'
     admin, owner, other = login('admin'), login('selaras'), login('aksara')
+    mailbox = f'antispam-{suffix}@selaras.mail.test'
+    mailbox_password = secrets.token_urlsafe(22)
+    junk_subject = f'Junk-{suffix}'
+    inbox_subject = f'Inbox-{suffix}'
+    whitelist_subject = f'White-{suffix}'
+    local_black_subject = f'Black-{suffix}'
+    direct_sender = f'direct-{suffix}@example.test'
     initial = None
     try:
         listing = api('GET', 'mail', None, admin)
@@ -110,7 +117,50 @@ def main():
         raw = headers(mail.ALICE, ham_subject)
         assert f'Subject: {ham_subject}' in raw and '[SPAM]' not in raw, raw
         assert 'X-Spam-Flag: YES' not in raw and 'X-Spam-Status: No' in raw, raw
-        print('PASS local antispam: admin settings, real Postfix milter, blacklist tagging and whitelist', flush=True)
+        # Per-mailbox spam settings use the panel Sieve script: move to Junk, whitelist bypass, blacklist and discard.
+        api('POST', 'mail', dict(action='mailbox', address=mailbox, quota=20, password=mailbox_password), admin)
+        mail.PASSWORDS[mailbox] = mailbox_password
+        sieve_defaults = dict(rules=[], vacation=dict(enabled=False, subject='', message='', days=7))
+        spam_defaults = dict(enabled=False, action='junk', whitelist=[], blacklist=[])
+        initial_sieve = api('POST', 'mail', dict(action='sieve_get', address=mailbox), owner)['sieve']
+        assert initial_sieve['antispam'] == spam_defaults and initial_sieve['script_active'] is False, initial_sieve
+        junk = dict(enabled=True, action='junk', whitelist=[], blacklist=[])
+        saved = api('POST', 'mail', dict(action='sieve_save', address=mailbox, antispam=junk, **sieve_defaults), owner)
+        assert saved['sieve']['antispam'] == junk and saved['sieve']['script_active'] is True, saved['sieve']
+        send_external(spam_sender, mailbox, junk_subject)
+        with mail.imap(mailbox) as user:
+            assert user.select('Junk')[0] == 'OK'
+            mail.wait_for(user, junk_subject)
+            assert user.select('INBOX')[0] == 'OK'
+            assert not mail.ids(user, junk_subject)
+        send_external(ham_sender, mailbox, inbox_subject)
+        with mail.imap(mailbox) as user:
+            mail.wait_for(user, inbox_subject)
+        whitelisted = dict(junk, whitelist=[spam_sender])
+        api('POST', 'mail', dict(action='sieve_save', address=mailbox, antispam=whitelisted, **sieve_defaults), owner)
+        send_external(spam_sender, mailbox, whitelist_subject)
+        with mail.imap(mailbox) as user:
+            mail.wait_for(user, whitelist_subject)
+            assert user.select('Junk')[0] == 'OK'
+            assert not mail.ids(user, whitelist_subject)
+        blacklisted = dict(junk, whitelist=[spam_sender], blacklist=[direct_sender])
+        api('POST', 'mail', dict(action='sieve_save', address=mailbox, antispam=blacklisted, **sieve_defaults), owner)
+        send_external(direct_sender, mailbox, local_black_subject)
+        with mail.imap(mailbox) as user:
+            assert user.select('Junk')[0] == 'OK'
+            mail.wait_for(user, local_black_subject)
+            assert user.select('INBOX')[0] == 'OK'
+            assert not mail.ids(user, local_black_subject)
+        discard = dict(junk, action='discard', blacklist=[direct_sender])
+        dropped_subject = f'Drop-{suffix}'
+        api('POST', 'mail', dict(action='sieve_save', address=mailbox, antispam=discard, **sieve_defaults), owner)
+        send_external(direct_sender, mailbox, dropped_subject)
+        time.sleep(2)
+        with mail.imap(mailbox) as user:
+            assert not mail.ids(user, dropped_subject)
+            assert user.select('Junk')[0] == 'OK'
+            assert not mail.ids(user, dropped_subject)
+        print('PASS local antispam: admin settings, Postfix milter, per-mailbox Junk/whitelist/blacklist/discard', flush=True)
     finally:
         if initial is not None:
             try:
