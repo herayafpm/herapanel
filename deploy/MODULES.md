@@ -8,8 +8,8 @@ server dengan perintah yang ditampilkan dashboard.
 
 | Profil | Dipasang | Opsional |
 | --- | --- | --- |
-| Minimal | modul wajib saja | MariaDB, Git, WordPress, Laravel |
-| Web Hosting | Minimal + MariaDB, Git, WordPress, Laravel | Mail, Roundcube, PowerDNS, Reseller |
+| Minimal | modul wajib saja | MariaDB, Git |
+| Web Hosting | Minimal + MariaDB, Git | Mail, Roundcube, PowerDNS, Reseller |
 | Full Hosting | Web Hosting + Mail, Roundcube, PowerDNS, Reseller | — |
 
 Modul wajib (Core, Nginx, PHP, Isolasi, Backup, Monitoring) tidak bisa dinonaktifkan. Memilih profil menambah
@@ -21,9 +21,9 @@ modulnya tanpa mencopot modul lain yang sudah ada.
 - Modul yang `available: false` ditahan beserta alasannya; modul `experimental` (OpenLiteSpeed) boleh direncanakan tetapi membawa peringatan.
 - Web server dipilih dengan `--web-server nginx|openlitespeed` saat instalasi baru ([OPENLITESPEED.md](OPENLITESPEED.md)). Pilihan itu mengganti modul wajib dan dependensinya. Pergantian pada instalasi yang sudah berjalan ditolak.
 - Konflik (Nginx vs OpenLiteSpeed) menahan rencana.
-- Modul tidak bisa dinonaktifkan selama modul aktif lain membutuhkannya atau masih dipakai (situs WordPress, domain email, akun reseller, hook Git aktif, zona PowerDNS).
+- Modul tidak bisa dinonaktifkan selama modul aktif lain membutuhkannya atau masih dipakai (situs terpasang memakai database, domain email, akun reseller, hook Git aktif, zona PowerDNS).
 - Menonaktifkan menghentikan layanan modul dan **mempertahankan semua data**. Penghapusan permanen tidak ada di alat ini.
-- Rencana yang berisi modul bertanda manual (Core, Monitoring, WordPress, Laravel, PowerDNS) tidak dijalankan; pasang manual lalu `modules.py detect`.
+- Rencana yang berisi modul bertanda manual (Core, Monitoring, PowerDNS) tidak dijalankan; pasang manual lalu `modules.py detect`.
 
 ## Menjalankan
 

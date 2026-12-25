@@ -54,9 +54,9 @@ Percobaan verifikasi yang gagal dibatasi per akun. Jika seluruh kode pemulihan h
 
 ![Daftar situs dengan data contoh](screenshots/situs.png)
 
-1. Pilih **Tambah situs** atau buka **Situs web**. Isi domain tanpa protokol atau path, pilih pemilik, aplikasi, dan mode yang tersedia.
-2. Menyimpan situs mencatat permintaan di panel. Pada instalasi Linux yang sudah disiapkan, admin memilih **Terapkan di server** untuk menjalankan provisioning dan menunggu status siap.
-3. Buka **Kelola** pada situs siap untuk operasi file, Git, backup, volume dan DNS. Setiap alat memiliki halaman kerja sendiri, dengan menu situs di samping. **Kuota** mengatur sumber daya sesuai batas paket dan host.
+1. Pilih **Tambah situs** atau buka **Situs web**. Isi domain tanpa protokol atau path, pilih pemilik dan mode isolasi yang tersedia. Semua situs memakai tipe PHP generik dengan dokumen root `www/` dan titik masuk bawaan `www/index.php`.
+2. Menyimpan situs mencatat permintaan di panel. Pada instalasi Linux yang sudah disiapkan, admin memilih **Terapkan di server** untuk menjalankan provisioning dan menunggu status siap. Situs baru mendapat halaman `www/index.php` bawaan; situs lama tetap dilayani sebagai kode PHP biasa di `www/`.
+3. Buka **Kelola** pada situs siap untuk operasi file, Git, backup, volume, routing PHP, scan aplikasi dan DNS. Setiap alat memiliki halaman kerja sendiri, dengan menu situs di samping. Tab **Routing & scan** mengatur fallback front controller dan menjalankan scan aplikasi read-only. **Kuota** mengatur sumber daya sesuai batas paket dan host.
 4. Untuk menghentikan atau menghapus situs, baca terlebih dahulu [prosedur penghapusan](../deploy/PENGHAPUSAN.md), termasuk masa tunggu, pembatalan, dan backup akhir.
 
 ## File Manager
@@ -160,7 +160,7 @@ Perintah berjalan di host sebagai pengguna Linux situs, **di luar sandbox PHP** 
 
 ## Keamanan situs
 
-Buka **Keamanan situs** untuk situs yang siap. Aturan dirender pada frontend Nginx dan OpenLiteSpeed; konfigurasi OpenLiteSpeed lolos `openlitespeed -t`, diuji runtime HTTP pada container Docker (`tests/wsl-ols-runtime.py`), dan aplikasi PHP pada soket PHP-FPM situs nyata berhasil diakses lewat OpenLiteSpeed Docker termasuk alias, autentikasi folder dan penolakan rute lain (`tests/wsl-ols-php.py`). Layanan OpenLiteSpeed produksi di VPS/systemd nyata, aset WordPress dan login staging lewat OLS belum diuji.
+Buka **Keamanan situs** untuk situs yang siap. Aturan dirender pada frontend Nginx dan OpenLiteSpeed; konfigurasi OpenLiteSpeed lolos `openlitespeed -t`, diuji runtime HTTP pada container Docker (`tests/wsl-ols-runtime.py`), dan aplikasi PHP pada soket PHP-FPM situs nyata berhasil diakses lewat OpenLiteSpeed Docker termasuk gateway PHP generik, fallback, alias, autentikasi folder dan 404 (`tests/wsl-ols-php.py`). Layanan OpenLiteSpeed produksi di VPS/systemd nyata dan login staging lewat OLS belum diuji.
 
 **Perlindungan folder** meminta HTTP Basic sebelum jalur yang dipilih dapat diakses. Jalur `/` melindungi halaman utama; jalur lain seperti `/anggota` melindungi folder tersebut beserta isinya. Tambahkan pengguna (1–32 huruf kecil, angka, titik, `-` atau `_`) dan kata sandi 8–128 byte. Daftar maksimum 30 jalur dan 20 pengguna. Pengguna lama mempertahankan kata sandinya bila kolom sandi baru dikosongkan. Panel menyimpan hash SHA-512 crypt di `/var/lib/hera-agent/hp_panel_ID.protect.htpasswd` (grup `hera-nginx`) dan aturan root 0600 di `/etc/hera/hp_panel_ID.protect`. Situs staging belum mendukung perlindungan folder.
 
@@ -212,9 +212,11 @@ Akun juga dapat dibuat tanpa kata sandi dengan kunci publik sejak awal, atau kat
 
 Layanan OpenSSH terpisah (`hera-sftp.service`) mendengarkan hanya di `127.0.0.1:2222` dengan konfigurasi `/etc/ssh/hera-sftp_config`, host key khusus SFTP `/etc/ssh/hera-sftp_host_ed25519_key` (root 0600), `PubkeyAuthentication yes`, `AuthorizedKeysFile` di direktori kunci tersebut, algoritma `Ciphers`/`MACs`/`KexAlgorithms`/`HostKeyAlgorithms` yang dibatasi, dan chroot per situs di `/var/lib/hera-sftp/`. Admin dapat menekan **Rotasi kunci host** di tab SFTP; kunci baru dibuat, layanan dimulai ulang, dan bila gagal kunci lama dikembalikan. Setelah rotasi, klien harus menerima sidik jari host key baru. Diperlukan paket `openssh-server` yang terpasang di server; agen menulis konfigurasi, mount jail, unit layanan, dan memuat ulang layanan saat akun, kunci, atau host key berubah. Saat situs dibersihkan, akun SFTP, kunci, dan jail-nya ikut dihapus sebelum volume dilepas.
 
-## Aplikasi situs
+## Routing PHP dan scan aplikasi
 
-Tab **Aplikasi** pada halaman alat situs menampilkan profil aplikasi situs. Untuk WordPress dan Laravel, panel membaca versi terpasang dari berkas inti di volume situs dan versi rilis bertahap di `/opt/hera/releases`, menampilkan daftar berkas inti yang hilang, dan menandai bila versi berbeda. Tombol **Pulihkan berkas inti** membuat snapshot backup lokal lebih dulu, lalu menyalin ulang berkas inti rilis bertahap sebagai pengguna Linux situs. Konfigurasi dan data situs dipertahankan: WordPress mempertahankan `wp-config.php` dan `wp-content`, sedangkan Laravel mempertahankan `.env` dan `storage`. Aplikasi PHP kustom ditampilkan sebagai tidak terkelola; perbaikan belum mendukung situs staging, pemasangan/penghapusan aplikasi baru, plugin/tema, atau migrasi database otomatis setelah pembaruan versi.
+Tab **Routing & scan** pada halaman alat situs mengatur **Fallback routing**. Front controller generik `lab/front.php` melayani berkas yang ada di `www/`: skrip `.php` dijalankan dan berkas statis dikirim dengan tipe MIME yang sesuai (GET/HEAD; metode lain mendapat 405). Bila berkas atau folder yang diminta tidak ada, panel memakai fallback: bawaan `index.php` di akar dokumen, `404` untuk menonaktifkan fallback, atau jalur relatif `.php` lain (misalnya `public/index.php`). Folder tanpa `index.php` atau permintaan tak dikenal mengikuti fallback yang sama. Permintaan ke dotfile (kecuali `/.well-known/`), berkas sumber PHP seperti `.php.bak`/`.phtml`, dan path di luar volume `/data` ditolak. Fallback disimpan root 0600 di `/etc/hera/hp_panel_ID.routing`; mengubahnya langsung memuat ulang konfigurasi frontend Nginx/OpenLiteSpeed dan mengembalikan nilai lama bila gagal. Rilis Git aktif memakai akar dokumen `.hera-releases/<versi>` dan wajib memiliki `index.php` di akar.
+
+Bagian **Scan jenis aplikasi** membaca nama dan metadata berkas di `www/` secara read-only untuk mendeteksi WordPress, Laravel, CodeIgniter, Yii, PHP kustom, HTML statis, atau kosong/tidak terdeteksi, beserta versi yang terbaca dan bukti jalur berkas. Scanner tidak menjalankan kode, tidak mengikuti symlink, dibatasi jumlah entri/ukuran/waktu dan dapat diperluas dengan pendeteksi baru di `lab/appscan.py` (misalnya framework lain atau bahasa lain); hasil bersifat informasi dan bukan tipe situs. Tidak ada fitur pasang/hapus aplikasi atau pemulihan berkas inti WordPress/Laravel di panel.
 
 ## Konfigurasi PHP
 

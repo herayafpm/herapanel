@@ -30,7 +30,7 @@ Saat pekerjaan berjalan (jalankan `wsl --shutdown` segera setelah skrip meminta;
 
 ```sh
 sudo python3 -B tests/wsl-reboot.py busy --backup
-sudo python3 -B tests/wsl-reboot.py busy --install --app WordPress --mode Native
+sudo python3 -B tests/wsl-reboot.py busy --install --mode Native
 ```
 
 `snapshot` dan `busy` menulis satu berkas penanda di tiap volume situs yang terpasang, mencatat keadaan ke `/root/hera-reboot-snapshot.json` (0600), dan `busy --install` membuat situs uji `reboot-xxxxxx.example` milik pelanggan aktif pertama. `verify` menunggu systemd dan agen tenang, membandingkan, menjalankan satu backup nyata untuk membuktikan repositori masih bisa dipakai, menghapus penanda, dan menghapus situs uji (dengan "Hapus sekarang", sehingga backup akhirnya ikut diuji).
@@ -56,6 +56,6 @@ Kegagalan dicetak per komponen dan skrip keluar dengan kode 1.
 
 Teruji tanpa lab (CI): logika pemeriksaan pasca-boot (`tests/boot-recovery.py`, `tests/agent-loop.py`), penguraian keluaran sistem dan setiap jenis kerusakan pada perbandingan, serta klien API terhadap panel asli (`tests/reboot-checks.py`).
 
-Pada 21 Desember 2026, reboot bersih dan dua percobaan `busy` dijalankan di lab Ubuntu 24.04 WSL. Fase verifikasi lulus untuk komponen yang diperiksa. Pada percobaan backup, status pekerjaan setelah boot menunjukkan `Agen terputus`; untuk instalasi WordPress Native, status `running` teramati sebelum shutdown dan fixture kembali siap lalu dibersihkan. Ini menguji interleaving yang diamati, bukan setiap kemungkinan waktu gangguan. Reboot saat pembersihan permanen belum diuji.
+Pada 21 Desember 2026, reboot bersih dan dua percobaan `busy` dijalankan di lab Ubuntu 24.04 WSL. Fase verifikasi lulus untuk komponen yang diperiksa. Pada percobaan backup, status pekerjaan setelah boot menunjukkan `Agen terputus`; untuk instalasi WordPress Native (fixture sebelum profil aplikasi dipensiunkan), status `running` teramati sebelum shutdown dan fixture kembali siap lalu dibersihkan. Ini menguji interleaving yang diamati, bukan setiap kemungkinan waktu gangguan. Reboot saat pembersihan permanen belum diuji.
 
 Pada 23 Desember 2026 ketiga skenario diulang setelah stack email terpasang dan lulus. Docker dinonaktifkan sementara saat snapshot agar port containerd acak tidak memengaruhi perbandingan; layanan Docker diaktifkan kembali setelah pengujian.
