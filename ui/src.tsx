@@ -425,6 +425,7 @@ function Dashboard({
   const [activeTabId, setActiveTabId] = useState<string>(tabInit.current.active);
   const tabSnapshots = useRef(new Map<string, TabSnapshot>());
   const pushNextHistory = useRef(false);
+  const tabScroller = useRef<HTMLDivElement>(null);
   const [backups, setBackups] = useState<BackupStatus[]>([]);
   useEffect(() => {
     if (!me.mail) return;
@@ -762,6 +763,20 @@ function Dashboard({
     try { localStorage.setItem("hera.menu.tabs", JSON.stringify(tabs)); } catch { /* ignore */ }
   }, [tabs]);
   useEffect(() => {
+    const ensureVisible = () => {
+      const box = tabScroller.current;
+      const active = box?.querySelector<HTMLElement>(".menu-tab.on");
+      if (!box || !active) return;
+      const left = active.offsetLeft;
+      const right = left + active.offsetWidth;
+      if (left < box.scrollLeft + 4) box.scrollTo({ left: Math.max(0, left - 8) });
+      else if (right > box.scrollLeft + box.clientWidth - 4) box.scrollTo({ left: right - box.clientWidth + 8 });
+    };
+    ensureVisible();
+    window.addEventListener("resize", ensureVisible);
+    return () => window.removeEventListener("resize", ensureVisible);
+  }, [activeTabId, tabs]);
+  useEffect(() => {
     const allowed = tabs.filter((tab) => routeAllowed(routeFromHash(tab.hash), me));
     if (allowed.length === tabs.length) return;
     const next = allowed.length ? allowed : [{ id: tabId(), hash: activeHash }];
@@ -1095,7 +1110,7 @@ function Dashboard({
           </div>
         </header>
         <div className="tab-bar" role="tablist" aria-label={t("Tab menu")}>
-          <div className="tab-scroll">
+          <div className="tab-scroll" ref={tabScroller}>
             {tabs.map((tab) => {
               const meta = routeMeta(routeFromHash(tab.hash));
               const active = tab.id === activeTabId;

@@ -822,6 +822,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "aliases").at(-1).payload, { aliases: [] });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "site page overflows on mobile");
+    assert.equal(await page.evaluate(() => {
+      const box = document.querySelector(".tab-scroll").getBoundingClientRect();
+      const active = document.querySelector(".menu-tab.on").getBoundingClientRect();
+      return active.left >= box.left - 1 && active.right <= box.right + 1;
+    }), true, "the active menu tab scrolls into view on mobile");
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Pengalihan", exact: true }).click();
     await page.getByRole("heading", { name: "Pengalihan URL" }).waitFor();
@@ -1125,6 +1130,15 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await page.getByRole("heading", { name: "Semua alat" }).waitFor();
     assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Git", exact: true }).count(), 0);
     assert.equal(await page.locator(".tool-directory").getByRole("button", { name: "Tambah situs", exact: true }).count(), 1);
+    assert.equal(await page.locator("header .prefs").isVisible(), true, "preferences stay reachable on mobile");
+    assert.deepEqual(await page.evaluate(() => {
+      const header = document.querySelector("header").getBoundingClientRect();
+      const bar = document.querySelector(".tab-bar").getBoundingClientRect();
+      return {
+        overlap: Math.abs(header.bottom - bar.top) > 1,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    }), { overlap: false, overflow: false }, "mobile header, preferences and tab bar fit the viewport");
     await page.locator(".tool-directory").getByRole("button", { name: "Database situs", exact: true }).click();
     await page.getByText("hp_panel_1", { exact: true }).waitFor();
     assert.equal(await page.getByText("hp_panel_2", { exact: true }).count(), 0);

@@ -110,7 +110,7 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
             <p>{t("Total situs: CPU")} {number(data.totals.cpu_pct)}{t("% dari satu inti, memori")} {number(data.totals.mem_mib)} {t("MiB.")}</p>
           )}
           {data.sites.length === 0 ? <p>{t("Belum ada situs yang diukur.")}</p> : (
-            <div style={{ overflowX: "auto" }}><table>
+            <div className="table-scroll"><table>
               <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("Volume terpakai")}</th><th>{t("Inode volume terpakai")}</th><th>{t("HTTP")}</th><th></th></tr></thead>
               <tbody>{data.sites.map((site) => (
                 <tr key={site.id}>

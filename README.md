@@ -20,6 +20,7 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 - Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
 - Meninjau monitoring, rencana modul dan gerbang RAM, versi PHP 8.3/8.4 yang dapat dinonaktifkan, serta email internal ketika layanan terkait tersedia; pengguna dapat mengatur filter folder/buang dan balasan otomatis mailbox dari panel.
 - Admin dan reseller membuka **Panel pelanggan** untuk memilih akun pelanggan, menambah situs sebagai admin, dan mengelola alat situs dengan kerangka tampilan yang sama seperti ringkasan admin; halaman login dan seluruh halaman alat memakai ikon dan layout terpadu.
+- Tampilan responsif untuk mobile dan tablet: header dua baris dengan preferensi tetap tersedia, tab menu yang dapat digulir horizontal dengan tab aktif otomatis terlihat, direktori alat 2–3 kolom, panel pelanggan bertumpuk, dan tabel lebar bergulir di dalam kartunya (diuji 320–1024 px).
 
 ### Untuk kontributor
 

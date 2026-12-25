@@ -138,6 +138,7 @@ export function CloudflareDns({
           <button disabled={busy} onClick={disconnect}>{t("Putuskan Cloudflare")}</button>
           {listing && (
             <>
+              <div className="table-scroll">
               <table>
                 <thead>
                   <tr><th>{t("Jenis")}</th><th>{t("Nama")}</th><th>{t("Isi")}</th><th>{t("Proxy")}</th><th /></tr>
@@ -163,6 +164,7 @@ export function CloudflareDns({
                   ))}
                 </tbody>
               </table>
+              </div>
               {listing.truncated && <p role="status">{t("Hanya 100 record pertama yang ditampilkan.")}</p>}
               <p><small>{t("Record yang sudah ada di Cloudflare ditampilkan tetapi tidak bisa diubah dari sini. MX, SPF, DKIM, dan DMARC aman.")}</small></p>
               <h5>{form.id ? t("Ubah record") : t("Tambah record")}</h5>

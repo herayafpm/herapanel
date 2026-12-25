@@ -8,6 +8,8 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 
 ![Direktori alat di dashboard](screenshots/dashboard.png)
 
+![Direktori alat di dashboard pada layar mobile](screenshots/dashboard-mobile.png)
+
 1. Masuk ke panel menggunakan akun yang sudah dibuat. Pilih **Ringkasan** untuk melihat direktori alat.
 2. Ketik nama alat atau situs pada kotak pencarian; `Ctrl+K` memindahkan fokus ke pencarian. Alat dikelompokkan menurut fungsi.
    Pintasan kategori membawa Anda ke kelompok alat; informasi akun dan jumlah situs ditampilkan di samping direktori pada layar lebar.
@@ -15,6 +17,7 @@ Panduan ini menjelaskan alur panel pilot. Menu dan tombol bergantung pada peran,
 4. Setiap menu atau alat dari direktori dibuka sebagai **tab menu baru** di bar tab bawah header, seperti tab peramban. Tab lama tetap terbuka sehingga Anda dapat berpindah antarproses, membuka tab **Ringkasan** baru dengan tombol **+**, dan menutup tab dengan tombol silang. Daftar tab tersimpan di `localStorage` peramban ini (`hera.menu.tabs`, maksimal 20 tab); tab yang tidak diizinkan untuk peran aktif disembunyikan. Alamat halaman mengikuti tab aktif pada fragmen URL (`#/home`, `#/site`, `#/panel/<id>`, `#/site/<id>/<tab>`, dan seterusnya), sehingga muat ulang, bookmark, serta tombol kembali/maju peramban bekerja. Saat berpindah tab, halaman dan sub-alat situs dipulihkan; isian formulir yang belum disimpan tidak dipertahankan, sedangkan draf File Manager dipulihkan lewat `sessionStorage`. Halaman akun/paket tetap dibatasi untuk customer, dan tautan pintasan kategori hanya menggulir direktori.
 5. Pilih **Atur urutan kelompok** di direktori alat, lalu gunakan **Naik**/**Turun** untuk mengubah urutan kelompok. Urutan disimpan di `localStorage` peramban ini (`hera.groups.order`) dan tidak memengaruhi akun lain.
 6. Tema dan bahasa dapat dipilih dari bagian atas; pilihan disimpan di browser. Draf File Manager yang belum disimpan disimpan sementara di `sessionStorage` peramban (`hera.file-draft.<id>`) dan dipulihkan saat membuka kembali tab **File Manager** pada tab peramban yang sama, termasuk setelah berpindah tab menu atau muat ulang halaman. Menyimpan berkas, memilih **Kembali** lalu membuang draf, atau berpindah tab alat setelah konfirmasi akan menghapus draf. Draf belum berpindah ke tab atau peramban lain.
+7. Pada layar sempit, header menjadi dua baris (logo, tombol tema/bahasa, keluar, lalu kotak pencarian selebar layar), tab menu dapat digulir horizontal dan tab aktif otomatis terlihat, direktori alat memakai 2–3 kolom, panel pelanggan bertumpuk rapi, serta tabel lebar dapat digulir horizontal di dalam kartunya. Diuji pada lebar 320–1024 px tanpa overflow halaman.
 
 ![Halaman pemilihan situs](screenshots/pilih-situs.png)
 
