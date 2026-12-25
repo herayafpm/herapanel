@@ -5,8 +5,9 @@ the per-site systemd or Podman service stays the only thing that runs customer c
 
 A configuration is written as a whole new revision, checked, and only then switched in with one atomic symlink swap.
 If the check or the reload fails, the previous revision stays (or is put back). The rendered redirect, directory
-protection and IP deny configuration has been syntax-checked with the real `openlitespeed -t` binary in Docker, but
-serving requests with a real OpenLiteSpeed runtime is still untested: see deploy/OPENLITESPEED.md for details."""
+protection, IP deny, per-site log and FastCGI configuration has been syntax-checked with the real `openlitespeed -t`
+binary in Docker and exercised with a real OpenLiteSpeed runtime in Docker, including PHP-FPM site sockets; the
+production systemd/VPS service and WordPress/static/staging routing are still untested: see deploy/OPENLITESPEED.md."""
 import ipaddress
 import os
 import re
@@ -112,9 +113,12 @@ def vhost(model, root, probe=False):
 }}
 '''
     contexts = f'''context / {{
-  type fcgi
-  handler hera-{label}
+  location {entry.parent}/
+  allowBrowse 1
 {auth}{protect_auth if protect_root else ''}{noindex}}}
+scriptHandler {{
+  add fcgi:hera-{label} php
+}}
 '''
     if model['wordpress']:
         for part in ('wp-includes', 'wp-content/themes'):
@@ -127,8 +131,8 @@ def vhost(model, root, probe=False):
         if path == '/':
             continue
         contexts += f'''context {path} {{
-  type fcgi
-  handler hera-{label}
+  location {entry}
+  allowBrowse 1
 {protect_auth}{noindex}}}
 '''
     return f'''docRoot {entry.parent}/
@@ -142,7 +146,7 @@ allowSymbolLink 0
   maxConns 3
   initTimeout 15
   retryTimeout 0
-  persistConn 1
+  persistConn 0
   respBuffer 0
   autoStart 0
 }}

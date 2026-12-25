@@ -46,6 +46,9 @@ check('address UDS://run/hera/hp_panel_1/php.sock' in vh, 'FastCGI to the site s
 check('docRoot /app/' in vh and 'RewriteRule ^/$ /index.php [L]' in vh, 'the front controller serves only /')
 check(vh.split('\nEND_rules')[0].endswith('RewriteRule .* - [F]'), 'everything else is refused')
 check('maxConns 3' in vh and 'allowSymbolLink 0' in vh, 'limits and no symlinks')
+check('persistConn 0' in vh and 'persistConn 1' not in vh, 'no persistent FastCGI connections that can exhaust PHP-FPM children')
+check('context / {\n  location /app/\n  allowBrowse 1\n}' in vh, 'site root context uses a browsable location')
+check('scriptHandler {\n  add fcgi:hera-hp_panel_1 php\n}' in vh, 'site root script handler')
 check('realm' not in vh and 'X-Robots-Tag' not in vh, 'a normal site asks for nothing')
 aliased = ols.render([model(aliases=['www.shop.test', 'blog.shop.test'])], root)['httpd_config.conf']
 check('  map hp_panel_1 shop.test\n  map hp_panel_1 www.shop.test\n  map hp_panel_1 blog.shop.test\n' in aliased, 'aliases map to the same vhost')
@@ -90,7 +93,8 @@ check('realm hera-protect-hp_panel_1 {' in protected and 'location /var/lib/hera
 check('realm hera-protect-hp_panel_1\n  authName Protected\n  required valid-user' in protected, 'root protection auth')
 check('accessControl {\n  deny 203.0.113.0/24\n  deny 2001:db8::/32\n}' in protected, 'IP deny rules')
 prefix_protected = ols.render([model(protect=[dict(path='/members', htpasswd='/var/lib/hera-agent/hp_panel_1.protect.htpasswd')])], root)['vhosts/hp_panel_1/vhconf.conf']
-check('context /members {\n  type fcgi\n  handler hera-hp_panel_1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
+check('context /members {\n  location /app/index.php\n  allowBrowse 1\n  realm hera-protect-hp_panel_1' in prefix_protected, 'prefix protection context')
+check('scriptHandler {\n  add fcgi:hera-hp_panel_1 php\n}' in prefix_protected, 'FastCGI script handler')
 check(prefix_protected.index('RewriteRule ^/members(?:/.*)?$ - [L]') < prefix_protected.rindex('RewriteRule .* - [F]'), 'protected paths pass rewrite before refusal')
 check('accesslog /var/log/hera-sites/hp_panel_1.access.log {' in protected, 'per-site access log')
 check('errorlog /var/log/hera-sites/hp_panel_1.error.log {' in protected, 'per-site error log')
