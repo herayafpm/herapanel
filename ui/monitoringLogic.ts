@@ -3,6 +3,17 @@ export type Metrics = Record<string, Metric>;
 export type SiteStatus = { id: number; domain: string; state: string; stopped: number; cpu: number; ram: number; tasks: number; metrics: Metrics };
 export type AlertRow = { scope: string; domain: string | null; kind: string; opened: number; updated: number; resolved: number | null; detail: string };
 export type Point = [number, number, number];
+export type BackupStatus = {
+  available?: boolean;
+  ok?: boolean;
+  last_attempt?: number | null;
+  last_success?: number | null;
+  stale?: boolean;
+  error?: string | null;
+  snapshot?: string | null;
+  hostname?: string | null;
+  offsite?: { configured: boolean; ok: boolean | null; last_success: number | null; error: string | null };
+};
 export type MonitorReply = {
   now: number;
   collector: { state: "ok" | "stale" | "missing"; last: number | null; historyPaused?: boolean };
@@ -10,6 +21,7 @@ export type MonitorReply = {
   sites: SiteStatus[];
   totals: { cpu_pct: number; mem_mib: number } | null;
   alerts: AlertRow[];
+  backup?: BackupStatus | null;
   series?: { range: "day" | "month"; since: number | null; metrics: Record<string, Point[]> };
 };
 

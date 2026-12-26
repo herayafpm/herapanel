@@ -38,7 +38,11 @@ HTTP_WORKERS = _SETTINGS['http_workers']
 HTTP_ADDRESS = ('127.0.0.1', webserver.PUBLIC_PORT)  # local frontend for hera sites
 BACKUP_STATUS = os.environ.get('HERA_BACKUP_STATUS', '/var/lib/hera-panel/panel-backup-status.json')
 BACKUP_MAX_AGE = 26 * 3600
-BACKUP_OPEN_AFTER = max(1, round(1800 / INTERVAL))  # covers timer activation + random delay, then persistence
+try:
+    BACKUP_OPEN_SECONDS = max(1, int(os.environ.get('HERA_BACKUP_OPEN_SECONDS', '1800')))
+except ValueError:
+    BACKUP_OPEN_SECONDS = 1800
+BACKUP_OPEN_AFTER = max(1, round(BACKUP_OPEN_SECONDS / INTERVAL))  # failed/missing status persistence; default 30 minutes
 BACKUP_CLEAR_AFTER = 2
 BUDGET = 256 * 1024 * 1024
 KEEP_MINUTES = 24 * 3600

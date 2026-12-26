@@ -2,7 +2,7 @@ import { t, stamp } from "./i18n";
 import { Icon } from "./icons";
 import React, { useEffect, useState } from "react";
 import { segments, siteStatus } from "./monitoringLogic";
-import type { AlertRow, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
+import type { AlertRow, BackupStatus, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
 export type { MonitorReply } from "./monitoringLogic";
 
 const names: Record<string, [string, string]> = {
@@ -44,6 +44,31 @@ function Chart({ metric, points, gap }: { metric: string; points: Point[]; gap: 
       </svg>
       <small>{clock(from)} – {clock(to)}</small>
     </figure>
+  );
+}
+
+function BackupStatusPanel({ backup, now }: { backup: BackupStatus; now: number }) {
+  if (backup.available === false) {
+    return <section aria-label={t("Backup state panel")}><h3>{t("Backup state panel")}</h3><p role="alert">{t("Status backup state panel belum tersedia.")}</p></section>;
+  }
+  const failed = backup.ok !== true;
+  const stale = backup.stale === true;
+  return (
+    <section aria-label={t("Backup state panel")}>
+      <h3>{t("Backup state panel")}</h3>
+      {failed
+        ? <p role="alert">{t("Backup state panel terakhir gagal: {error}", { error: backup.error ?? t("tanpa keterangan") })}</p>
+        : stale
+          ? <p role="alert">{t("Kedaluwarsa: backup state panel terakhir berhasil {time}, lebih dari 26 jam lalu.", { time: clock(backup.last_success ?? now) })}</p>
+          : <p>{t("Backup state panel terakhir berhasil {time}.", { time: clock(backup.last_success ?? now) })}</p>}
+      {failed && backup.last_success ? <p>{t("Backup sukses terakhir {time}.", { time: clock(backup.last_success) })}</p> : null}
+      {!failed && !stale && backup.snapshot ? <p><small>{t("Snapshot")} {backup.snapshot.slice(0, 12)}</small></p> : null}
+      <p>{backup.offsite?.configured
+        ? backup.offsite.ok
+          ? t("Salinan offsite berhasil {time}.", { time: clock(backup.offsite.last_success ?? backup.last_attempt ?? now) })
+          : t("Salinan offsite gagal: {error}", { error: backup.offsite.error ?? t("tanpa keterangan") })
+        : t("Salinan offsite belum dikonfigurasi.")}</p>
+    </section>
   );
 }
 
@@ -90,6 +115,7 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
             {collector.state === "missing" && t("? Belum tersedia: pengumpul belum berjalan atau belum menulis data.")}
             {collector.historyPaused && t(" Riwayat dijeda karena anggaran disk habis. Peringatan tetap berjalan.")}
           </p>
+          {data.backup && <BackupStatusPanel backup={data.backup} now={data.now} />}
           <h3>{t("Peringatan aktif")}</h3>
           {open.length === 0 ? <p>{t("Tidak ada peringatan aktif.")}</p> : (
             <ul>{open.map((a) => (

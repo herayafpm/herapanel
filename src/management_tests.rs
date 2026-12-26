@@ -347,6 +347,50 @@ fn collector(path: &std::path::Path, now: i64) {
 }
 
 #[test]
+fn monitoring_backup_view_is_sanitized_and_marks_stale_status() {
+    let now = 1_800_000_000;
+    let raw = json!({
+        "ok": true, "last_attempt": now - 10, "last_success": now - 20,
+        "error": null, "snapshot": "a".repeat(64), "hostname": "panel2",
+        "offsite": {"configured": true, "ok": true, "last_success": now - 30, "error": null}
+    })
+    .to_string();
+    let view = monitor::backup_view(&raw, now).unwrap();
+    assert_eq!(view["available"], true);
+    assert_eq!(view["ok"], true);
+    assert_eq!(view["stale"], false);
+    assert_eq!(view["snapshot"], "a".repeat(64));
+    assert_eq!(view["offsite"]["configured"], true);
+    assert_eq!(view["offsite"]["ok"], true);
+    assert_eq!(view["offsite"]["last_success"], now - 30);
+
+    let stale = monitor::backup_view(
+        &json!({"ok": true, "last_success": now - 27 * 3600}).to_string(),
+        now,
+    )
+    .unwrap();
+    assert_eq!(stale["stale"], true);
+    let failed = monitor::backup_view(
+        &json!({"ok": false, "last_success": now - 10, "error": "x".repeat(400),
+                "snapshot": "../etc/passwd", "offsite": {"configured": true, "ok": false, "error": "y".repeat(400)}})
+            .to_string(),
+        now,
+    )
+    .unwrap();
+    assert_eq!(failed["stale"], false);
+    assert_eq!(failed["snapshot"], Value::Null);
+    assert_eq!(failed["error"].as_str().unwrap().chars().count(), 300);
+    assert_eq!(failed["offsite"]["ok"], false);
+    assert_eq!(
+        failed["offsite"]["error"].as_str().unwrap().chars().count(),
+        300
+    );
+    assert!(monitor::backup_view("not json", now).is_none());
+    assert!(monitor::backup_view("[]", now).is_none());
+    assert!(monitor::backup_view("{}", now).is_none());
+}
+
+#[test]
 fn monitoring_respects_roles_and_marks_stale_data() {
     let now = 1_800_000_000;
     let dir = std::env::temp_dir().join(format!("hera-monitor-{}", std::process::id()));

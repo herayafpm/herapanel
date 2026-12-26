@@ -71,6 +71,54 @@ fn series(db: &Connection, scope: &str, range: &str, now: i64) -> Result<Value> 
     Ok(json!({"range": range, "since": since, "metrics": out}))
 }
 
+fn backup_status_path() -> std::path::PathBuf {
+    std::env::var_os("HERA_BACKUP_STATUS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new("/var/lib/hera-panel/panel-backup-status.json").to_path_buf())
+}
+
+/// Sanitized view of the panel state backup status written by lab/panelstate.py.
+pub(super) fn backup_view(raw: &str, now: i64) -> Option<Value> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    let obj = value.as_object()?;
+    let ok = obj.get("ok")?.as_bool()?;
+    let last_success = obj.get("last_success").and_then(Value::as_i64);
+    let last_attempt = obj.get("last_attempt").and_then(Value::as_i64);
+    let stale = match last_success {
+        Some(ts) => now.saturating_sub(ts) > 26 * 3600,
+        None => true,
+    };
+    let text = |key: &str, limit: usize| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(|value| value.chars().take(limit).collect::<String>())
+    };
+    let snapshot = obj
+        .get("snapshot")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned);
+    let offsite = obj.get("offsite").and_then(Value::as_object);
+    let offsite = json!({
+        "configured": offsite.and_then(|o| o.get("configured")).and_then(Value::as_bool).unwrap_or(false),
+        "ok": offsite.and_then(|o| o.get("ok")).and_then(Value::as_bool),
+        "last_success": offsite.and_then(|o| o.get("last_success")).and_then(Value::as_i64),
+        "error": offsite.and_then(|o| o.get("error")).and_then(Value::as_str)
+            .map(|value| value.chars().take(300).collect::<String>()),
+    });
+    Some(json!({
+        "available": true,
+        "ok": ok,
+        "last_attempt": last_attempt,
+        "last_success": last_success,
+        "stale": stale,
+        "error": text("error", 300),
+        "snapshot": snapshot,
+        "hostname": text("hostname", 120),
+        "offsite": offsite,
+    }))
+}
+
 /// Everything the Monitoring view needs. `now` and `metrics` are parameters so tests do not need a clock or a collector.
 fn snapshot(
     panel: &Connection,
@@ -87,6 +135,16 @@ fn snapshot(
         a,
     )?;
     let admin = a.role == "admin";
+    let backup = if admin {
+        Some(
+            std::fs::read_to_string(backup_status_path())
+                .ok()
+                .and_then(|raw| backup_view(&raw, now))
+                .unwrap_or_else(|| json!({"available": false})),
+        )
+    } else {
+        None
+    };
     let visible = |scope: &str| {
         (scope == "server" && admin)
             || scope_site(scope).is_some_and(|id| sites.iter().any(|s| s["id"] == id))
@@ -99,7 +157,7 @@ fn snapshot(
     let Some(db) = open(metrics) else {
         return Ok(
             json!({"now": now, "collector": {"state": "missing", "last": null},
-            "server": null, "sites": [], "totals": null, "alerts": []}),
+            "server": null, "sites": [], "totals": null, "alerts": [], "backup": backup}),
         );
     };
     let meta = |key: &str| -> Option<i64> {
@@ -204,6 +262,7 @@ fn snapshot(
         "sites": listed,
         "totals": {"cpu_pct": cpu, "mem_mib": mem},
         "alerts": alerts,
+        "backup": backup,
     });
     if let Some(scope) = &query.scope {
         reply["series"] = series(&db, scope, query.range.as_deref().unwrap_or("day"), now)?;
