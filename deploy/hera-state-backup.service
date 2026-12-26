@@ -1,0 +1,12 @@
+[Unit]
+Description=HeraPanel encrypted panel state backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/hera/lab/panelstate.py backup --keep 7
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+UMask=0077
+SyslogIdentifier=hera-state-backup

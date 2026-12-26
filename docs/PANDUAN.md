@@ -134,7 +134,7 @@ Backup file dan database tidak dibekukan pada waktu yang persis sama. **Pulihkan
 
 ### Backup/restore seluruh state panel (operator)
 
-Selain backup per situs, operator dapat membuat snapshot seluruh state panel dengan `sudo python3 -B /opt/hera/lab/panelstate.py backup`, melihat daftar dengan `list`, dan memulihkannya ke host lain yang sudah memasang modul yang sama memakai `restore --snapshot latest --yes`. Alat ini menghentikan layanan sementara, menyimpan database panel, konfigurasi `/etc/hera`, state agen dan volume situs, MariaDB, mail, Git, TLS, serta kredensial login root dalam repositori Restic terenkripsi di `/var/backups/hera-panel`, lalu memetakan ulang UID/GID lintas host saat restore. Rincian cakupan, batasan, dan langkah host tujuan ada di [backup dan restore state panel](../deploy/OPERASI.md#backup-dan-restore-seluruh-state-panel).
+Selain backup per situs, operator dapat membuat snapshot seluruh state panel dengan `sudo python3 -B /opt/hera/lab/panelstate.py backup`, melihat daftar dengan `list`, dan memulihkannya ke host lain yang sudah memasang modul yang sama memakai `restore --snapshot latest --yes`. Alat ini menghentikan layanan sementara, menyimpan database panel, konfigurasi `/etc/hera`, state agen dan volume situs, MariaDB, mail, Git, TLS, serta kredensial login root dalam repositori Restic terenkripsi di `/var/backups/hera-panel`, lalu memetakan ulang UID/GID lintas host saat restore. Installer juga mengaktifkan timer `hera-state-backup.timer` untuk backup otomatis harian pukul 02:30 UTC (retensi 7 snapshot). Rincian cakupan, batasan, dan langkah host tujuan ada di [backup dan restore state panel](../deploy/OPERASI.md#backup-dan-restore-seluruh-state-panel).
 
 ## Volume dan kuota
 

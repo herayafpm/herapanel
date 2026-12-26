@@ -18,6 +18,7 @@ source); the panel state repository/key must be copied there separately and kept
 """
 import argparse
 import datetime
+import fcntl
 import glob
 import grp
 import json
@@ -36,11 +37,14 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 
 import sysinfo
 
 FORMAT = 1
 TAG = 'hera-panel-state'
+SELF_UNITS = frozenset(('hera-state-backup.service', 'hera-state-backup.timer'))
+LOCK_PATH = '/run/hera-state-backup.lock'
 DEFAULT_ROOT = Path('/var/backups/hera-panel')
 MANIFEST = '/var/lib/hera-panel/panel-state.json'
 DB_SOCKET = '/run/hera-db/mariadb.sock'
@@ -225,6 +229,20 @@ def write_json(path, value, mode=0o600):
         raise
 
 
+@contextmanager
+def state_lock():
+    """Serialize backup/restore, including timer-triggered runs, with a non-blocking flock."""
+    fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail('Operasi backup/restore state panel lain sedang berjalan.')
+        yield
+    finally:
+        os.close(fd)
+
+
 def check_idle():
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
     agent = Path('/var/lib/hera-agent')
@@ -328,6 +346,8 @@ def loaded_units():
         if not (name.startswith('hera-') or name.startswith('srv-hera-sites-')):
             continue
         if not name.endswith(('.service', '.timer', '.mount', '.socket', '.path')):
+            continue
+        if name in SELF_UNITS:
             continue
         units.append(name)
     return sorted(set(units))
@@ -479,6 +499,20 @@ def select_snapshot(repo_root, wanted):
     return matches[0]['id']
 
 
+def prune_snapshots(repo_root, keep, protect):
+    require(type(keep) is int and 0 <= keep <= 100, 'Retensi snapshot state panel tidak valid.')
+    if keep == 0:
+        return []
+    rows = snapshot_list(repo_root)
+    stale = [row.get('id') for row in rows[:-keep]
+             if row.get('id') != protect and isinstance(row.get('id'), str)
+             and re.fullmatch(r'[a-f0-9]{64}', row['id'])]
+    if not stale:
+        return []
+    restic(repo_root, 'forget', '--prune', *stale, timeout=1800)
+    return stale
+
+
 def checkpoint_db():
     conn = sqlite3.connect('/var/lib/hera-panel/data/hera.db', timeout=30)
     try:
@@ -489,37 +523,48 @@ def checkpoint_db():
         conn.close()
 
 
-def backup(repo_root=DEFAULT_ROOT):
-    check_idle()
-    init_repo(repo_root)
-    active = [name for name in loaded_units() if unit_active(name)]
-    active_containers = active_container_units()
-    stop_all_units()
-    try:
-        checkpoint_db()
-        paths = source_paths()
-        require(paths, 'Tidak ada state panel yang dapat dibackup.')
-        manifest = build_manifest(paths)
-        write_json(MANIFEST, manifest)
-        raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
-        lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
-        require(lines, 'Restic tidak mengembalikan ringkasan backup.')
-        summary = json.loads(lines[-1])
-        snapshot = summary.get('snapshot_id')
-        require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None,
-                'ID snapshot backup tidak valid.')
-        info = {'snapshot': snapshot, 'hostname': manifest['hostname'], 'paths': paths,
-                'repo': str(repo_root)}
-    finally:
-        # Restart only units that were active before the maintenance window.
+def backup(repo_root=DEFAULT_ROOT, keep=0):
+    require(type(keep) is int and 0 <= keep <= 100, 'Retensi snapshot state panel tidak valid.')
+    with state_lock():
+        check_idle()
+        init_repo(repo_root)
+        active = [name for name in loaded_units() if unit_active(name)]
+        active_containers = active_container_units()
+        stop_all_units()
+        snapshot = None
         try:
-            start_unit_list(active)
-            start_container_units(active_containers)
-        except Exception:
-            print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
-            raise
-    print(json.dumps(info, indent=2))
-    return info
+            checkpoint_db()
+            paths = source_paths()
+            require(paths, 'Tidak ada state panel yang dapat dibackup.')
+            manifest = build_manifest(paths)
+            write_json(MANIFEST, manifest)
+            raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
+            lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
+            require(lines, 'Restic tidak mengembalikan ringkasan backup.')
+            summary = json.loads(lines[-1])
+            snapshot = summary.get('snapshot_id')
+            require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None,
+                    'ID snapshot backup tidak valid.')
+            info = {'snapshot': snapshot, 'hostname': manifest['hostname'], 'paths': paths,
+                    'repo': str(repo_root)}
+        finally:
+            # Restart only units that were active before the maintenance window.
+            try:
+                start_unit_list(active)
+                start_container_units(active_containers)
+            except Exception:
+                print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
+                raise
+        if keep:
+            try:
+                removed = prune_snapshots(repo_root, keep, snapshot)
+                if removed:
+                    info['pruned'] = removed
+            except Exception as exc:
+                info['warning'] = 'Snapshot tersimpan, tetapi retensi gagal: ' + str(exc)
+                print('PERINGATAN: ' + info['warning'], file=sys.stderr)
+        print(json.dumps(info, indent=2))
+        return info
 
 
 def cmd_list(repo_root=DEFAULT_ROOT):
@@ -699,21 +744,28 @@ def stale_extras():
     return sorted(values)
 
 
-def swap_state(stage, manifest, pre_root):
+def swap_state(stage, manifest, pre_root, root='/'):
     """Move previous target state aside and place restored state; roll back on any failure."""
+    base = Path(root)
+
+    def local(value):
+        return Path(value) if str(base) in ('', '.', '/') else base / value.lstrip('/')
+
     moved = []
     placed = []
     extras = []
     try:
         target_existing = set(source_paths()) | set(manifest['paths'])
         for value in sorted(target_existing):
-            path = Path(value)
+            path = local(value)
             if path.exists() or path.is_symlink():
                 dst = pre_root / 'state' / value.lstrip('/')
                 move_path(path, dst)
                 moved.append((path, dst))
         for value in stale_extras():
-            path = Path(value)
+            path = local(value)
+            if not (path.exists() or path.is_symlink()):
+                continue
             dst = pre_root / 'extras' / value.lstrip('/')
             move_path(path, dst)
             extras.append((path, dst))
@@ -722,7 +774,7 @@ def swap_state(stage, manifest, pre_root):
         for value in manifest['paths']:
             source = stage / value.lstrip('/')
             require(source.exists() or source.is_symlink(), f'Isi snapshot hilang: {value}')
-            target = Path(value)
+            target = local(value)
             require(not (target.exists() or target.is_symlink()), f'Jalur tujuan masih ada: {value}')
             move_path(source, target)
             placed.append(target)
@@ -774,7 +826,7 @@ def start_restored():
     # Module services already installed on the target follow the restored config/data.
     mail_ready = Path('/etc/hera-mail').is_dir()
     for name in enabled_units('.service'):
-        if name in CORE_UNITS or name.startswith(('hera-hp_panel_', 'hera-db-')):
+        if name in CORE_UNITS or name in SELF_UNITS or name.startswith(('hera-hp_panel_', 'hera-db-')):
             continue
         if name.startswith(('hera-mail', 'hera-webmail')) and not mail_ready:
             continue
@@ -817,59 +869,62 @@ def reapply_host_state():
 
 def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
-    check_repo_root(repo_root)
-    snap = select_snapshot(repo_root, snapshot)
-    if not assume_yes:
-        if not sys.stdin.isatty():
-            fail('Restore non-interaktif memerlukan --yes.')
-        if input(f'Restore state panel dari snapshot {snap}? Ketik RESTORE: ') != 'RESTORE':
-            fail('Restore dibatalkan.')
-    info = [row for row in snapshot_list(repo_root) if row.get('id') == snap]
-    require(len(info) == 1, 'Snapshot tidak ditemukan.')
-    require(TAG in (info[0].get('tags') or []), 'Snapshot bukan snapshot state panel.')
-    stats = json.loads(restic(repo_root, 'stats', snap, '--mode', 'restore-size', '--json', timeout=300))
-    total = int(stats.get('total_size', 0))
-    free = shutil.disk_usage(repo_root).free
-    require(free >= total + 128 * 1024**2, 'Ruang disk host tidak cukup untuk restore state panel.')
-    stage = Path(repo_root) / f'.stage-{secrets.token_hex(6)}'
-    stage.mkdir(mode=0o700)
-    try:
-        restic(repo_root, 'restore', snap, '--verify', '--sparse', '--target', str(stage), timeout=3600)
-        manifest_path = stage / MANIFEST.lstrip('/')
-        require(manifest_path.is_file() and not manifest_path.is_symlink(), 'Manifest state panel tidak ditemukan di snapshot.')
-        manifest = validate_manifest(json.loads(manifest_path.read_text(encoding='utf-8')))
-        require('/var/lib/hera-panel' in manifest['paths'] and '/etc/hera' in manifest['paths'],
-                'Snapshot tidak memuat state inti panel.')
-        for value in manifest['paths']:
-            restored = stage / value.lstrip('/')
-            require(restored.exists() or restored.is_symlink(), f'Jalur snapshot tidak dipulihkan: {value}')
-        check_manifest_db(stage / 'var/lib/hera-panel/data/hera.db')
-        drop_ephemeral(stage)
-        images, _dedicated = prepare_accounts(stage, manifest)
-        remap_stage(stage, manifest, images)
-        # Everything has been validated; only now put the target into maintenance.
-        stop_all_units()
-        pre_root = Path(repo_root) / ('pre-restore-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
-        if pre_root.exists():
-            pre_root = pre_root.with_name(pre_root.name + '-' + secrets.token_hex(3))
-        pre_root.mkdir(mode=0o700)
-        swap_state(stage, manifest, pre_root)
-        start_restored()
-        reapply_host_state()
-        result = {'snapshot': snap, 'restored': manifest['paths'],
-                  'pre_restore': str(pre_root), 'hostname': manifest.get('hostname', '')}
-        print(json.dumps(result, indent=2))
-        return result
-    finally:
-        if stage.exists():
-            shutil.rmtree(stage, ignore_errors=True)
+    with state_lock():
+        check_repo_root(repo_root)
+        snap = select_snapshot(repo_root, snapshot)
+        if not assume_yes:
+            if not sys.stdin.isatty():
+                fail('Restore non-interaktif memerlukan --yes.')
+            if input(f'Restore state panel dari snapshot {snap}? Ketik RESTORE: ') != 'RESTORE':
+                fail('Restore dibatalkan.')
+        info = [row for row in snapshot_list(repo_root) if row.get('id') == snap]
+        require(len(info) == 1, 'Snapshot tidak ditemukan.')
+        require(TAG in (info[0].get('tags') or []), 'Snapshot bukan snapshot state panel.')
+        stats = json.loads(restic(repo_root, 'stats', snap, '--mode', 'restore-size', '--json', timeout=300))
+        total = int(stats.get('total_size', 0))
+        free = shutil.disk_usage(repo_root).free
+        require(free >= total + 128 * 1024**2, 'Ruang disk host tidak cukup untuk restore state panel.')
+        stage = Path(repo_root) / f'.stage-{secrets.token_hex(6)}'
+        stage.mkdir(mode=0o700)
+        try:
+            restic(repo_root, 'restore', snap, '--verify', '--sparse', '--target', str(stage), timeout=3600)
+            manifest_path = stage / MANIFEST.lstrip('/')
+            require(manifest_path.is_file() and not manifest_path.is_symlink(), 'Manifest state panel tidak ditemukan di snapshot.')
+            manifest = validate_manifest(json.loads(manifest_path.read_text(encoding='utf-8')))
+            require('/var/lib/hera-panel' in manifest['paths'] and '/etc/hera' in manifest['paths'],
+                    'Snapshot tidak memuat state inti panel.')
+            for value in manifest['paths']:
+                restored = stage / value.lstrip('/')
+                require(restored.exists() or restored.is_symlink(), f'Jalur snapshot tidak dipulihkan: {value}')
+            check_manifest_db(stage / 'var/lib/hera-panel/data/hera.db')
+            drop_ephemeral(stage)
+            images, _dedicated = prepare_accounts(stage, manifest)
+            remap_stage(stage, manifest, images)
+            # Everything has been validated; only now put the target into maintenance.
+            stop_all_units()
+            pre_root = Path(repo_root) / ('pre-restore-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
+            if pre_root.exists():
+                pre_root = pre_root.with_name(pre_root.name + '-' + secrets.token_hex(3))
+            pre_root.mkdir(mode=0o700)
+            swap_state(stage, manifest, pre_root)
+            start_restored()
+            reapply_host_state()
+            result = {'snapshot': snap, 'restored': manifest['paths'],
+                      'pre_restore': str(pre_root), 'hostname': manifest.get('hostname', '')}
+            print(json.dumps(result, indent=2))
+            return result
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage, ignore_errors=True)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Backup/restore state panel HeraPanel')
     parser.add_argument('--repo', default=str(DEFAULT_ROOT), help='direktori repositori state panel (default: %(default)s)')
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('backup', help='hentikan layanan, buat snapshot Restic, lalu mulai ulang layanan')
+    backup_parser = sub.add_parser('backup', help='hentikan layanan, buat snapshot Restic, lalu mulai ulang layanan')
+    backup_parser.add_argument('--keep', type=int, default=0,
+                               help='simpan N snapshot terbaru setelah backup (0 = semua)')
     sub.add_parser('list', help='tampilkan snapshot state panel')
     restore_parser = sub.add_parser('restore', help='pulihkan state panel ke host ini (layanan dihentikan sementara)')
     restore_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
@@ -877,7 +932,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == 'backup':
-            backup(args.repo)
+            backup(args.repo, args.keep)
         elif args.command == 'list':
             cmd_list(args.repo)
         else:

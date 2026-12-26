@@ -134,4 +134,111 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-test-') as tmp:
     assert mapped['.'] == (6000, 6001) and mapped['www'] == (6000, 6001)
     assert mapped['www/index.php'] == (6000, 6001) and mapped['www/link'] == (6000, 6001)
 
+    # Only one backup/restore may hold the state lock at a time.
+    with patch.object(panelstate, 'LOCK_PATH', str(root / 'state.lock')):
+        with panelstate.state_lock():
+            blocked = False
+            try:
+                with panelstate.state_lock():
+                    pass
+            except ValueError as exc:
+                blocked = 'sedang berjalan' in str(exc)
+            assert blocked
+        with panelstate.state_lock():
+            pass
+
+    # Retention forgets only snapshots older than keep and never the protected new snapshot.
+    ids = [f'{index:064x}' for index in range(4)]
+    rows = [{'id': ids[index], 'time': f'2026-01-0{index + 1}T00:00:00Z'} for index in range(4)]
+    calls = []
+    def fake_restic(_repo, *args, **_kwargs):
+        calls.append(args)
+        return b''
+    with patch.object(panelstate, 'snapshot_list', side_effect=lambda _repo: [dict(row) for row in rows]), \
+         patch.object(panelstate, 'restic', side_effect=fake_restic):
+        assert panelstate.prune_snapshots('/repo', 0, ids[0]) == [] and calls == []
+        removed = panelstate.prune_snapshots('/repo', 2, ids[2])
+        assert removed == ids[:2], removed
+        assert calls[-1] == ('forget', '--prune', *ids[:2])
+        calls.clear()
+        assert panelstate.prune_snapshots('/repo', 2, ids[1]) == [ids[0]]
+        assert panelstate.prune_snapshots('/repo', 10, ids[0]) == []
+        expect_value_error(lambda: panelstate.prune_snapshots('/repo', -1, ids[0]), 'Retensi')
+        expect_value_error(lambda: panelstate.prune_snapshots('/repo', '2', ids[0]), 'Retensi')
+
+# swap_state moves previous target state aside and rolls back completely on failure.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-swap-') as temp:
+    base = Path(temp)
+    target = base / 'root'
+    manifest_paths = ['/etc/hera', '/var/lib/hera-panel', '/root/hera-panel-login']
+
+    def seed_target():
+        (target / 'etc/hera').mkdir(parents=True, exist_ok=True)
+        (target / 'etc/hera/old.txt').write_text('old')
+        (target / 'var/lib/hera-panel').mkdir(parents=True, exist_ok=True)
+        (target / 'var/lib/hera-panel/old.db').write_text('olddb')
+        (target / 'root').mkdir(parents=True, exist_ok=True)
+        (target / 'root/hera-panel-login').write_text('oldlogin')
+        stale = target / 'var/lib/hera-lab/php/hp_panel_9'
+        stale.mkdir(parents=True, exist_ok=True)
+        (stale / 'stale.txt').write_text('stale')
+
+    def prepare_stage(label):
+        stage = base / label
+        (stage / 'etc/hera').mkdir(parents=True)
+        (stage / 'etc/hera/new.txt').write_text('new')
+        (stage / 'var/lib/hera-panel').mkdir(parents=True)
+        (stage / 'var/lib/hera-panel/new.db').write_text('newdb')
+        (stage / 'root').mkdir(parents=True)
+        (stage / 'root/hera-panel-login').write_text('newlogin')
+        return stage
+
+    seed_target()
+    pre_rollback = base / 'pre-rollback'
+    pre_rollback.mkdir()
+    stage = prepare_stage('stage-rollback')
+    original_move = panelstate.move_path
+    injected = []
+
+    def failing_move(src, dst):
+        if not injected and Path(dst) == target / 'var/lib/hera-panel':
+            injected.append(True)
+            raise OSError('injected swap failure')
+        return original_move(src, dst)
+
+    with patch.object(panelstate, 'systemctl', return_value=SimpleNamespace(returncode=0)), \
+         patch.object(panelstate, 'source_paths', return_value=list(manifest_paths)), \
+         patch.object(panelstate, 'stale_extras', return_value=['/var/lib/hera-lab/php/hp_panel_9']), \
+         patch.object(panelstate, 'move_path', side_effect=failing_move):
+        try:
+            panelstate.swap_state(stage, {'paths': manifest_paths}, pre_rollback, root=target)
+        except OSError as exc:
+            assert 'injected swap failure' in str(exc)
+        else:
+            raise AssertionError('swap failure was not propagated')
+    assert injected
+    assert (target / 'etc/hera/old.txt').read_text() == 'old'
+    assert (target / 'var/lib/hera-panel/old.db').read_text() == 'olddb'
+    assert (target / 'root/hera-panel-login').read_text() == 'oldlogin'
+    assert (target / 'var/lib/hera-lab/php/hp_panel_9/stale.txt').read_text() == 'stale'
+    assert not (target / 'etc/hera/new.txt').exists()
+    assert not (target / 'var/lib/hera-panel/new.db').exists()
+
+    pre_ok = base / 'pre-ok'
+    pre_ok.mkdir()
+    stage = prepare_stage('stage-ok')
+    with patch.object(panelstate, 'systemctl', return_value=SimpleNamespace(returncode=0)), \
+         patch.object(panelstate, 'source_paths', return_value=list(manifest_paths)), \
+         patch.object(panelstate, 'stale_extras', return_value=['/var/lib/hera-lab/php/hp_panel_9']):
+        panelstate.swap_state(stage, {'paths': manifest_paths}, pre_ok, root=target)
+    assert (target / 'etc/hera/new.txt').read_text() == 'new'
+    assert (target / 'var/lib/hera-panel/new.db').read_text() == 'newdb'
+    assert (target / 'root/hera-panel-login').read_text() == 'newlogin'
+    assert not (target / 'etc/hera/old.txt').exists()
+    assert (pre_ok / 'state/etc/hera/old.txt').read_text() == 'old'
+    assert (pre_ok / 'state/var/lib/hera-panel/old.db').read_text() == 'olddb'
+    assert (pre_ok / 'state/root/hera-panel-login').read_text() == 'oldlogin'
+    assert (pre_ok / 'extras/var/lib/hera-lab/php/hp_panel_9/stale.txt').read_text() == 'stale'
+    assert not (target / 'var/lib/hera-lab/php/hp_panel_9').exists()
+
 print('panelstate OK')
