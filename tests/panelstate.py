@@ -296,4 +296,31 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-offsite-') as temp:
                       side_effect=lambda *a, **k: SimpleNamespace(stdout=b'[]' if a[:2] == ('snapshots', '--json') else b'', returncode=0)):
         expect_value_error(lambda: panelstate.offsite_copy('/local', snap), 'tidak ditemukan di repositori offsite')
 
+# Pre-restore retention keeps the newest N folders, always protecting the current copy, and 0 keeps all.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-pre-') as temp:
+    repo = Path(temp)
+    (repo / 'repo').mkdir()
+    (repo / 'key').write_text('x')
+    folders = [repo / f'pre-restore-2026010{index}T000000Z' for index in (1, 2, 3)]
+    for folder in folders:
+        folder.mkdir()
+        (folder / 'marker').write_text(folder.name)
+    unrelated = repo / 'pre-restore-notes.txt'
+    unrelated.write_text('keep me')
+    assert panelstate.prune_pre_restore(repo, 0, folders[-1]) == []
+    assert all(folder.is_dir() for folder in folders)
+    assert panelstate.prune_pre_restore(repo, 1, folders[-1]) == [folders[0].name, folders[1].name]
+    assert folders[-1].is_dir() and (folders[-1] / 'marker').is_file() and unrelated.is_file()
+    # A protected older copy is retained in addition to the newest keep count.
+    middle = repo / 'pre-restore-20260104T000000Z'; middle.mkdir(); (middle / 'marker').write_text('mid')
+    newest = repo / 'pre-restore-20260105T000000Z'; newest.mkdir(); (newest / 'marker').write_text('new')
+    assert panelstate.prune_pre_restore(repo, 1, middle) == [folders[2].name]
+    assert middle.is_dir() and newest.is_dir() and not folders[2].exists()
+    # Raising retention does not recreate removed copies; invalid values are rejected.
+    assert panelstate.prune_pre_restore(repo, 5, middle) == []
+    assert panelstate.prune_pre_restore(repo, 1, middle) == []
+    expect_value_error(lambda: panelstate.prune_pre_restore(repo, -1, None), 'Retensi')
+    expect_value_error(lambda: panelstate.prune_pre_restore(repo, '2', None), 'Retensi')
+    assert panelstate.prune_pre_restore(repo / 'missing', 1, None) == []
+
 print('panelstate OK')

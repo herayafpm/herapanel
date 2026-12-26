@@ -44,6 +44,7 @@ import sysinfo
 
 FORMAT = 1
 TAG = 'hera-panel-state'
+PRE_RESTORE_PREFIX = 'pre-restore-'
 SELF_UNITS = frozenset(('hera-state-backup.service', 'hera-state-backup.timer'))
 LOCK_PATH = '/run/hera-state-backup.lock'
 STATUS_PATH = Path('/var/lib/hera-panel/panel-backup-status.json')
@@ -1029,7 +1030,7 @@ def reapply_host_state():
                 continue
             if created or suffix in disabled:
                 run(['usermod', '-L', username], check=False, timeout=30)
-            if suffix not in disabled and not keys.get(suffix):
+            if suffix not in disabled:
                 warnings.append(f'Akun SFTP {username} memakai sandi; atur ulang sandi lewat panel setelah restore.')
 
     for name in sftp_sites:
@@ -1056,7 +1057,32 @@ def reapply_host_state():
     return warnings
 
 
-def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
+def prune_pre_restore(repo_root, keep, protect=None):
+    """Keep only the newest N pre-restore copies (0 = keep all), always preserving `protect`."""
+    require(type(keep) is int and 0 <= keep <= 100, 'Retensi pre-restore tidak valid.')
+    if keep == 0:
+        return []
+    root = Path(repo_root)
+    if not root.is_dir():
+        return []
+    folders = sorted((path for path in root.iterdir()
+                      if path.name.startswith(PRE_RESTORE_PREFIX) and path.is_dir() and not path.is_symlink()),
+                     key=lambda path: path.name)
+    keep_paths = set(folders[-keep:]) if folders else set()
+    if protect is not None:
+        protected = Path(protect)
+        if protected in folders:
+            keep_paths.add(protected)
+    removed = []
+    for path in folders:
+        if path in keep_paths:
+            continue
+        shutil.rmtree(path)
+        removed.append(path.name)
+    return removed
+
+
+def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pre=1):
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
     with state_lock():
         check_repo_root(repo_root)
@@ -1120,9 +1146,16 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
                     traceback.print_exc()
                 raise
             start_restored()
-            reapply_host_state()
+            warnings = reapply_host_state()
+            pruned_pre = []
+            try:
+                pruned_pre = prune_pre_restore(repo_root, keep_pre, pre_root)
+            except Exception as exc:
+                warnings.append(f'Retensi pre-restore gagal: {exc}')
+                print('PERINGATAN: ' + warnings[-1], file=sys.stderr)
             result = {'snapshot': snap, 'restored': manifest['paths'],
-                      'pre_restore': str(pre_root), 'hostname': manifest.get('hostname', '')}
+                      'pre_restore': str(pre_root), 'pre_restore_pruned': pruned_pre,
+                      'warnings': warnings, 'hostname': manifest.get('hostname', '')}
             print(json.dumps(result, indent=2))
             return result
         finally:
@@ -1163,6 +1196,8 @@ def main(argv=None):
     restore_parser = sub.add_parser('restore', help='pulihkan state panel ke host ini (layanan dihentikan sementara)')
     restore_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
     restore_parser.add_argument('--yes', action='store_true', help='lewati konfirmasi interaktif')
+    restore_parser.add_argument('--keep-pre', type=int, default=1,
+                                help='simpan N folder pre-restore terbaru setelah restore sukses (0 = semua)')
     args = parser.parse_args(argv)
     try:
         if args.command == 'backup':
@@ -1178,7 +1213,7 @@ def main(argv=None):
         elif args.command == 'offsite-copy':
             cmd_offsite_copy(args.repo, args.snapshot)
         else:
-            restore(args.repo, args.snapshot, args.yes)
+            restore(args.repo, args.snapshot, args.yes, args.keep_pre)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f'GALAT: {exc}', file=sys.stderr)
         return 1
