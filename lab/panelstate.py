@@ -1030,7 +1030,7 @@ def reapply_host_state():
                 continue
             if created or suffix in disabled:
                 run(['usermod', '-L', username], check=False, timeout=30)
-            if suffix not in disabled:
+            if created and suffix not in disabled:
                 warnings.append(f'Akun SFTP {username} memakai sandi; atur ulang sandi lewat panel setelah restore.')
 
     for name in sftp_sites:
