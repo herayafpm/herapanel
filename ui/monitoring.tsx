@@ -15,7 +15,7 @@ const names: Record<string, [string, string]> = {
 };
 const clock = (ts: number) => stamp(ts * 1000);
 const number = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1));
-const alertNames: Record<string, string> = { volume: "Volume situs", volume_inode: "Inode volume situs" };
+const alertNames: Record<string, string> = { volume: "Volume situs", volume_inode: "Inode volume situs", backup: "Backup state panel" };
 
 function show(metric: string, entry?: Metric) {
   if (!entry) return t("Belum tersedia");

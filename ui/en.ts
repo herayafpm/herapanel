@@ -500,6 +500,7 @@ export const en: Record<string, string> = {
   "Inode volume terpakai": "Volume inodes used",
   "Volume situs": "Site volume",
   "Inode volume situs": "Site volume inodes",
+  "Backup state panel": "Panel state backup",
   "Kapasitas filesystem": "Filesystem capacity",
   " ({used} / {total} MiB)": " ({used} / {total} MiB)",
   "Jaringan masuk": "Network in",

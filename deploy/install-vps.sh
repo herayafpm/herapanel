@@ -99,5 +99,9 @@ systemctl restart hera-state-backup.timer
 
 python3 -B /opt/hera/lab/modules.py detect
 python3 -B /opt/hera/lab/modules.py apply --profile standard
+# Create an initial baseline status/snapshot; the daily timer keeps it fresh afterwards.
+if ! systemctl start hera-state-backup.service; then
+    echo "Peringatan: backup awal state panel gagal; periksa journalctl -u hera-state-backup." >&2
+fi
 echo "HeraPanel Standard terpasang. Panel loopback http://127.0.0.1:8787/"
 echo "Kredensial awal ada di /root/hera-panel-login (root 0600)."

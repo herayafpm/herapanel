@@ -1,4 +1,5 @@
 """Unit checks for panel state manifest validation, ownership remapping and snapshot selection."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -240,5 +241,59 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-swap-') as temp:
     assert (pre_ok / 'state/root/hera-panel-login').read_text() == 'oldlogin'
     assert (pre_ok / 'extras/var/lib/hera-lab/php/hp_panel_9/stale.txt').read_text() == 'stale'
     assert not (target / 'var/lib/hera-lab/php/hp_panel_9').exists()
+
+# Backup status keeps the last local success while failures and offsite failures make ok false.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-status-') as temp:
+    status_path = Path(temp) / 'panel-backup-status.json'
+    def fake_write(path, value, mode=0o600):
+        Path(path).write_text(json.dumps(value), encoding='utf-8')
+    with patch.object(panelstate, 'STATUS_PATH', status_path), \
+         patch.object(panelstate, 'write_json', side_effect=fake_write):
+        assert panelstate.read_status() == {}
+        first = panelstate.update_status(local_ok=True, snapshot='a' * 64, hostname='host', repo='/repo',
+                                         offsite={'configured': False, 'ok': None, 'error': None})
+        assert first['ok'] and first['last_success'] == first['last_attempt'] and first['snapshot'] == 'a' * 64
+        failed = panelstate.update_status(local_ok=False, local_error='disk penuh', snapshot=first['snapshot'],
+                                          hostname='host', repo='/repo')
+        assert not failed['ok'] and failed['local_ok'] is False and 'disk penuh' in failed['error']
+        assert failed['last_success'] == first['last_success'], 'local failure keeps previous success time'
+        offsite_failed = panelstate.update_status(local_ok=True, snapshot='b' * 64, hostname='host', repo='/repo',
+                                                  offsite={'configured': True, 'ok': False, 'error': 'offsite mati'})
+        assert not offsite_failed['ok'] and offsite_failed['local_ok'] is True
+        assert 'offsite mati' in offsite_failed['error']
+        offsite_ok = panelstate.update_status(local_ok=True, snapshot='b' * 64, hostname='host', repo='/repo',
+                                              offsite={'configured': True, 'ok': True, 'error': None})
+        assert offsite_ok['ok'] and offsite_ok['error'] is None and offsite_ok['offsite']['last_success'] > 0
+        assert panelstate.read_status()['snapshot'] == 'b' * 64
+
+# Offsite copy delegates to Restic copy and verifies the snapshot exists in the destination.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-offsite-') as temp:
+    only_repo = Path(temp) / 'only.repository'
+    only_repo.write_text('/tmp/example')
+    with patch.object(panelstate, 'OFFSITE_REPO', only_repo), \
+         patch.object(panelstate, 'OFFSITE_PASSWORD', Path(temp) / 'missing.password'):
+        expect_value_error(panelstate.offsite_files, 'tidak lengkap')
+    with patch.object(panelstate, 'OFFSITE_REPO', Path(temp) / 'none.repository'), \
+         patch.object(panelstate, 'OFFSITE_PASSWORD', Path(temp) / 'none.password'):
+        assert panelstate.offsite_files() is None
+    calls = []
+    snap = 'c' * 64
+    def fake_offsite(*args, **kwargs):
+        calls.append((args, kwargs))
+        if args[:2] == ('snapshots', '--json'):
+            # restic copy keeps the local snapshot as `original` while assigning a destination ID.
+            return SimpleNamespace(stdout=json.dumps([{'id': 'd' * 64, 'original': snap}]).encode(), returncode=0)
+        return SimpleNamespace(stdout=b'', returncode=0)
+    with patch.object(panelstate, 'check_repo_root', return_value=('/local/repo', '/local/key')), \
+         patch.object(panelstate, 'offsite_cmd', side_effect=fake_offsite):
+        result = panelstate.offsite_copy('/local', snap)
+        assert result == {'configured': True, 'ok': True, 'snapshot': snap, 'error': None}
+        copy = calls[0][0]
+        assert copy[:2] == ('copy', '--from-repo') and copy[-1] == snap, copy
+        assert ('from-password-file' in copy[3]) and copy[2] == '/local/repo'
+    with patch.object(panelstate, 'check_repo_root', return_value=('/local/repo', '/local/key')), \
+         patch.object(panelstate, 'offsite_cmd',
+                      side_effect=lambda *a, **k: SimpleNamespace(stdout=b'[]' if a[:2] == ('snapshots', '--json') else b'', returncode=0)):
+        expect_value_error(lambda: panelstate.offsite_copy('/local', snap), 'tidak ditemukan di repositori offsite')
 
 print('panelstate OK')

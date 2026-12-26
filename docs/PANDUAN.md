@@ -196,7 +196,7 @@ Admin dapat membuka **Akun hosting → Database**, meninjau alokasi RAM, lalu me
 
 ## Monitoring
 
-Buka **Monitoring** untuk melihat kesehatan dan riwayat server atau situs sesuai hak akun. Status bergantung pada data layanan pengumpul; data yang kedaluwarsa bukan bukti situs sehat. Dashboard utama juga menampilkan ringkasan **Pemakaian volume aktual** dari metrik volume terbaru situs-situs yang terlihat beserta jumlah situs terukur; metrik kedaluwarsa atau belum tersedia tidak dijumlahkan. Lihat [monitoring](../deploy/MONITORING.md) untuk metrik, peringatan dan keterbatasannya.
+Buka **Monitoring** untuk melihat kesehatan dan riwayat server atau situs sesuai hak akun. Admin juga melihat peringatan **Backup state panel** bila backup state terjadwal gagal, salinan offsite gagal, atau backup sukses terakhir lebih dari 26 jam lalu. Status bergantung pada data layanan pengumpul; data yang kedaluwarsa bukan bukti situs sehat. Dashboard utama juga menampilkan ringkasan **Pemakaian volume aktual** dari metrik volume terbaru situs-situs yang terlihat beserta jumlah situs terukur; metrik kedaluwarsa atau belum tersedia tidak dijumlahkan. Lihat [monitoring](../deploy/MONITORING.md) untuk metrik, peringatan dan keterbatasannya.
 
 Kolom volume dan inode menunjukkan penggunaan filesystem situs yang terpasang. Kapasitas filesystem dapat berbeda dari ukuran volume yang dialokasikan; bila volume tidak terbaca, nilainya tidak diperbarui dan akhirnya ditandai kedaluwarsa.
 

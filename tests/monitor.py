@@ -1,4 +1,5 @@
 """Collector checks on a fake /proc and cgroup tree and a fake clock. No root, no services."""
+import json
 import os
 import sqlite3
 import sys
@@ -57,7 +58,10 @@ host = monitor.Host(str(proc), str(cg), '/', statvfs, uid_of=lambda name: 1234)
 Volume = namedtuple('Volume', 'f_blocks f_bfree f_frsize f_files f_ffree')
 host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75) if site['id'] == 1 else (_ for _ in ()).throw(OSError('unmounted'))
 store = monitor.connect(str(tmp / 'metrics.db'))
-mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check)
+backup_status = tmp / 'panel-backup.json'
+backup_status.write_text(json.dumps({'ok': True, 'last_success': 1_800_000_000, 'last_attempt': 1_800_000_000, 'error': None}))
+mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check, backup_status=str(backup_status))
+mon.backup_health = lambda _now: (False, '')
 
 
 def latest(scope, metric):
@@ -182,14 +186,15 @@ assert store.execute("SELECT value FROM meta WHERE key='heartbeat'").fetchone()[
 # A restart keeps open alerts instead of opening a duplicate.
 mon.alerts.observe(now, 'server', 'disk', True, 'x', 1, 1)
 count = len(alerts())
-again = monitor.Monitor(store, host, str(panel), check=check)
+again = monitor.Monitor(store, host, str(panel), check=check, backup_status=str(backup_status))
 again.alerts.observe(now, 'server', 'disk', True, 'x', 1, 1)
 assert len(alerts()) == count == 1
 
 # Volume and inode alerts are independent and missing data breaks streaks
 # without resolving an alert or reporting a recovery.
 volume_store = monitor.connect(':memory:')
-volume_mon = monitor.Monitor(volume_store, host, str(panel))
+volume_mon = monitor.Monitor(volume_store, host, str(panel), backup_status=str(backup_status))
+volume_mon.backup_health = lambda _now: (False, '')
 volume_mon.sites, volume_mon.next_check = [{'id': 1}], float('inf')
 volume_state = {'volume_used_pct': 90, 'volume_inode_pct': 90}
 volume_mon.sampler.server = lambda unused: []
@@ -218,4 +223,37 @@ for i in range(5):
 assert len(volume_alerts()) == 2
 volume_mon.tick(T0 + 1350)
 assert not volume_alerts()
+# Backup status alert: failure, stale, missing or corrupt status opens an alert after persistence.
+backup_file = tmp / 'backup-alert-status.json'
+backup_store = monitor.connect(':memory:')
+backup_mon = monitor.Monitor(backup_store, host, str(panel), check=check, backup_status=str(backup_file))
+backup_mon.sites, backup_mon.next_check = [], float('inf')
+backup_mon.sampler.server = lambda _now: []
+base = T0 + 10_000
+backup_file.write_text(json.dumps({'ok': True, 'last_success': base, 'error': None}))
+assert backup_mon.backup_health(base) == (False, '')
+backup_file.write_text(json.dumps({'ok': False, 'last_success': base - 60, 'error': 'disk penuh'}))
+bad, detail = backup_mon.backup_health(base)
+assert bad and 'disk penuh' in detail
+backup_file.write_text(json.dumps({'ok': True, 'last_success': base - 27 * 3600, 'error': None}))
+bad, detail = backup_mon.backup_health(base)
+assert bad and '27 jam' in detail
+backup_file.write_text(json.dumps({'ok': True, 'last_success': None, 'error': None}))
+bad, detail = backup_mon.backup_health(base)
+assert bad and 'belum pernah berhasil' in detail
+backup_file.write_text('{rusak')
+bad, detail = backup_mon.backup_health(base)
+assert bad and 'tidak dapat dibaca' in detail
+backup_file.unlink()
+bad, detail = backup_mon.backup_health(base)
+assert bad and 'belum tersedia' in detail
+for i in range(monitor.BACKUP_OPEN_AFTER):
+    backup_file.write_text(json.dumps({'ok': False, 'last_success': base - 60, 'error': 'gagal uji'}))
+    backup_mon.tick(base + i * 10)
+open_alerts = backup_store.execute("SELECT scope,kind,detail FROM alerts WHERE resolved IS NULL").fetchall()
+assert open_alerts and open_alerts[0][:2] == ('server', 'backup') and 'gagal uji' in open_alerts[0][2], open_alerts
+for i in range(monitor.BACKUP_CLEAR_AFTER):
+    backup_file.write_text(json.dumps({'ok': True, 'last_success': base + 2000, 'error': None}))
+    backup_mon.tick(base + 3000 + i * 10)
+assert not backup_store.execute('SELECT 1 FROM alerts WHERE resolved IS NULL').fetchall()
 print('monitor OK')

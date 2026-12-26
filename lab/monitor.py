@@ -6,7 +6,9 @@ panel opens that file read-only. Local alerts need a condition to persist for se
 repeats per object. The collector never restarts or changes a service, and it never trusts site data
 beyond a strict domain check: cgroup paths come from integer ids, the HTTP target is fixed to loopback.
 """
+import json
 import os
+from pathlib import Path
 import pwd
 import re
 import signal
@@ -34,6 +36,10 @@ HTTP_CLEAR_AFTER = 2
 HTTP_TIMEOUT = 3
 HTTP_WORKERS = _SETTINGS['http_workers']
 HTTP_ADDRESS = ('127.0.0.1', webserver.PUBLIC_PORT)  # local frontend for hera sites
+BACKUP_STATUS = os.environ.get('HERA_BACKUP_STATUS', '/var/lib/hera-panel/panel-backup-status.json')
+BACKUP_MAX_AGE = 26 * 3600
+BACKUP_OPEN_AFTER = max(1, round(1800 / INTERVAL))  # covers timer activation + random delay, then persistence
+BACKUP_CLEAR_AFTER = 2
 BUDGET = 256 * 1024 * 1024
 KEEP_MINUTES = 24 * 3600
 KEEP_HOURS = 30 * 24 * 3600
@@ -301,8 +307,9 @@ class Alerts:
 
 
 class Monitor:
-    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch):
+    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch, backup_status=BACKUP_STATUS):
         self.db, self.host, self.panel_db, self.budget, self.check = db, host, panel_db, budget, check
+        self.backup_status = backup_status
         self.sampler, self.alerts = Sampler(host), Alerts(db)
         self.sites, self.next_check = [], 0
         self.minute, self.bucket = None, {}
@@ -342,6 +349,27 @@ class Monitor:
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         return found
+
+    def backup_health(self, now):
+        path = Path(self.backup_status)
+        try:
+            if not path.is_file():
+                return True, 'Status backup state panel belum tersedia.'
+            info = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(info, dict):
+                raise ValueError('not a dict')
+        except (OSError, ValueError, json.JSONDecodeError):
+            return True, 'Status backup state panel tidak dapat dibaca.'
+        if info.get('ok') is not True:
+            detail = info.get('error') or 'Backup state panel terakhir gagal.'
+            return True, 'Backup state panel gagal: ' + str(detail)[:200]
+        last = info.get('last_success')
+        if type(last) is not int or last <= 0:
+            return True, 'Backup state panel belum pernah berhasil.'
+        if now - last > BACKUP_MAX_AGE:
+            hours = max(0, int((now - last) // 3600))
+            return True, f'Backup state panel terakhir {hours} jam lalu (batas {BACKUP_MAX_AGE // 3600} jam).'
+        return False, ''
 
     def tick(self, now):
         samples = self.sampler.server(now)
@@ -384,6 +412,8 @@ class Monitor:
                         self.alerts.observe(now, scope, kind, value > DISK_LIMIT,
                                             f'{label} terpakai {value:.0f}% (batas {DISK_LIMIT:.0f}%).',
                                             DISK_OPEN_AFTER, DISK_CLEAR_AFTER)
+            bad, detail = self.backup_health(now)
+            self.alerts.observe(now, 'server', 'backup', bad, detail, BACKUP_OPEN_AFTER, BACKUP_CLEAR_AFTER)
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('heartbeat',?)", (str(now),))
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('interval',?)", (str(INTERVAL),))
 

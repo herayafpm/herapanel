@@ -45,6 +45,9 @@ FORMAT = 1
 TAG = 'hera-panel-state'
 SELF_UNITS = frozenset(('hera-state-backup.service', 'hera-state-backup.timer'))
 LOCK_PATH = '/run/hera-state-backup.lock'
+STATUS_PATH = Path('/var/lib/hera-panel/panel-backup-status.json')
+OFFSITE_REPO = Path('/etc/hera/herastate.repository')
+OFFSITE_PASSWORD = Path('/etc/hera/herastate.password')
 DEFAULT_ROOT = Path('/var/backups/hera-panel')
 MANIFEST = '/var/lib/hera-panel/panel-state.json'
 DB_SOCKET = '/run/hera-db/mariadb.sock'
@@ -100,9 +103,9 @@ def require(condition, message):
         fail(message)
 
 
-def run(argv, *, check=True, timeout=60, input=None, text=False):
+def run(argv, *, check=True, timeout=60, input=None, text=False, env=None):
     result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout, input=input, text=text)
+                            timeout=timeout, input=input, text=text, env=env)
     if check and result.returncode != 0:
         err = result.stderr if isinstance(result.stderr, str) else result.stderr.decode(errors='replace')
         fail(f"{' '.join(map(str, argv[:2]))} gagal: {err.strip()[:500]}")
@@ -115,6 +118,106 @@ def systemctl(*args, check=False, timeout=90):
 
 def restic_env():
     return dict(os.environ, HOME='/root', GOMAXPROCS=str(sysinfo.restic_threads()))
+
+
+def offsite_files():
+    """Return validated root-only offsite config files, or None when offsite is not configured."""
+    exists = [path.exists() or path.is_symlink() for path in (OFFSITE_REPO, OFFSITE_PASSWORD)]
+    if not any(exists):
+        return None
+    require(all(exists), 'Konfigurasi offsite tidak lengkap (perlu herastate.repository dan herastate.password).')
+    for path in (OFFSITE_REPO, OFFSITE_PASSWORD):
+        require(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
+                and path.stat().st_mode & 0o077 == 0, f'Berkas offsite tidak aman: {path}')
+        require(path.stat().st_size > 0, f'Berkas offsite kosong: {path}')
+    return OFFSITE_REPO, OFFSITE_PASSWORD
+
+
+def offsite_cmd(*args, check=True, timeout=1800):
+    files = offsite_files()
+    require(files is not None, 'Repositori offsite belum dikonfigurasi.')
+    repo_file, password_file = files
+    return run(['restic', '--repository-file', str(repo_file), '-p', str(password_file), *args],
+               check=check, timeout=timeout, env=restic_env())
+
+
+def offsite_init():
+    files = offsite_files()
+    require(files is not None, 'Buat herastate.repository dan herastate.password terlebih dahulu.')
+    existing = offsite_cmd('snapshots', '--json', check=False, timeout=60)
+    if existing.returncode == 0:
+        print('Repositori offsite sudah diinisialisasi.')
+    else:
+        offsite_cmd('init', timeout=120)
+        print('Repositori offsite diinisialisasi.')
+    return 0
+
+
+def offsite_copy(repo_root, snapshot):
+    require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None, 'Snapshot tidak valid.')
+    repo, key = check_repo_root(repo_root)
+    offsite_cmd('copy', '--from-repo', str(repo), '--from-password-file', str(key), snapshot, timeout=1800)
+    rows = json.loads(offsite_cmd('snapshots', '--json', '--tag', TAG, timeout=120).stdout or b'[]')
+    require(isinstance(rows, list) and any(isinstance(row, dict) and (row.get('id') == snapshot or row.get('original') == snapshot)
+                                            for row in rows),
+            'Snapshot tidak ditemukan di repositori offsite setelah copy.')
+    return {'configured': True, 'ok': True, 'snapshot': snapshot, 'error': None}
+
+
+def read_status():
+    try:
+        value = json.loads(STATUS_PATH.read_text(encoding='utf-8'))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def update_status(*, local_ok, local_error=None, snapshot=None, hostname=None, repo=None, offsite=None):
+    """Persist the last backup attempt so the monitoring collector can alert on failures or staleness."""
+    previous = read_status()
+    previous_offsite = previous.get('offsite') if isinstance(previous.get('offsite'), dict) else {}
+    now = int(time.time())
+    if offsite is None:
+        if previous_offsite:
+            offsite = dict(previous_offsite)
+            offsite.setdefault('configured', False)
+        else:
+            offsite = {'configured': False, 'ok': None, 'last_success': None, 'error': None}
+    else:
+        offsite = dict(offsite)
+        if offsite.get('ok'):
+            offsite['last_success'] = now
+        else:
+            offsite['last_success'] = previous_offsite.get('last_success')
+    last_success = now if local_ok else previous.get('last_success')
+    error = local_error or (offsite.get('error') if offsite.get('configured') and not offsite.get('ok') else None)
+    status = {
+        'last_attempt': now,
+        'last_success': last_success,
+        'ok': bool(local_ok and (not offsite.get('configured') or offsite.get('ok'))),
+        'error': None if not error else str(error)[:500],
+        'local_ok': bool(local_ok),
+        'local_error': None if not local_error else str(local_error)[:500],
+        'snapshot': snapshot if snapshot is not None else previous.get('snapshot'),
+        'hostname': hostname if hostname is not None else previous.get('hostname', socket.gethostname()),
+        'repo': repo if repo is not None else previous.get('repo'),
+        'offsite': offsite,
+    }
+    try:
+        write_json(STATUS_PATH, status, mode=0o644)
+    except OSError as exc:
+        print('PERINGATAN: status backup state panel gagal ditulis: ' + str(exc), file=sys.stderr)
+        return None
+    return status
+
+
+def cmd_status():
+    status = read_status()
+    if not status:
+        print('Belum ada status backup state panel.')
+    else:
+        print(json.dumps(status, indent=2, sort_keys=True))
+    return status
 
 
 def restic_paths(repo_root):
@@ -137,7 +240,7 @@ def check_repo_root(repo_root):
 def restic(repo_root, *args, timeout=1800, check=True):
     repo, key = check_repo_root(repo_root)
     return run(['restic', '-r', str(repo), '-p', str(key), *args],
-               check=check, timeout=timeout, text=False).stdout
+               check=check, timeout=timeout, text=False, env=restic_env()).stdout
 
 
 def init_repo(repo_root):
@@ -526,45 +629,70 @@ def checkpoint_db():
 def backup(repo_root=DEFAULT_ROOT, keep=0):
     require(type(keep) is int and 0 <= keep <= 100, 'Retensi snapshot state panel tidak valid.')
     with state_lock():
-        check_idle()
-        init_repo(repo_root)
-        active = [name for name in loaded_units() if unit_active(name)]
-        active_containers = active_container_units()
-        stop_all_units()
-        snapshot = None
+        previous = read_status()
         try:
-            checkpoint_db()
-            paths = source_paths()
-            require(paths, 'Tidak ada state panel yang dapat dibackup.')
-            manifest = build_manifest(paths)
-            write_json(MANIFEST, manifest)
-            raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
-            lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
-            require(lines, 'Restic tidak mengembalikan ringkasan backup.')
-            summary = json.loads(lines[-1])
-            snapshot = summary.get('snapshot_id')
-            require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None,
-                    'ID snapshot backup tidak valid.')
-            info = {'snapshot': snapshot, 'hostname': manifest['hostname'], 'paths': paths,
-                    'repo': str(repo_root)}
-        finally:
-            # Restart only units that were active before the maintenance window.
+            check_idle()
+            init_repo(repo_root)
+            active = [name for name in loaded_units() if unit_active(name)]
+            active_containers = active_container_units()
+            stop_all_units()
+            snapshot = None
             try:
-                start_unit_list(active)
-                start_container_units(active_containers)
-            except Exception:
-                print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
-                raise
-        if keep:
-            try:
-                removed = prune_snapshots(repo_root, keep, snapshot)
-                if removed:
-                    info['pruned'] = removed
-            except Exception as exc:
-                info['warning'] = 'Snapshot tersimpan, tetapi retensi gagal: ' + str(exc)
-                print('PERINGATAN: ' + info['warning'], file=sys.stderr)
-        print(json.dumps(info, indent=2))
-        return info
+                checkpoint_db()
+                paths = source_paths()
+                require(paths, 'Tidak ada state panel yang dapat dibackup.')
+                manifest = build_manifest(paths)
+                write_json(MANIFEST, manifest)
+                raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
+                lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
+                require(lines, 'Restic tidak mengembalikan ringkasan backup.')
+                summary = json.loads(lines[-1])
+                snapshot = summary.get('snapshot_id')
+                require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None,
+                        'ID snapshot backup tidak valid.')
+                info = {'snapshot': snapshot, 'hostname': manifest['hostname'], 'paths': paths,
+                        'repo': str(repo_root)}
+            finally:
+                # Restart only units that were active before the maintenance window.
+                try:
+                    start_unit_list(active)
+                    start_container_units(active_containers)
+                except Exception:
+                    print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
+                    raise
+            if keep:
+                try:
+                    removed = prune_snapshots(repo_root, keep, snapshot)
+                    if removed:
+                        info['pruned'] = removed
+                except Exception as exc:
+                    info['warning'] = 'Snapshot tersimpan, tetapi retensi gagal: ' + str(exc)
+                    print('PERINGATAN: ' + info['warning'], file=sys.stderr)
+            offsite_result = {'configured': False, 'ok': None, 'last_success': None, 'error': None}
+            if OFFSITE_REPO.exists() or OFFSITE_REPO.is_symlink() \
+                    or OFFSITE_PASSWORD.exists() or OFFSITE_PASSWORD.is_symlink():
+                try:
+                    offsite_result = offsite_copy(repo_root, snapshot)
+                except Exception as exc:
+                    offsite_result = {'configured': True, 'ok': False, 'error': str(exc)[:500]}
+                    info['warning'] = (info.get('warning', '') + ' ' if info.get('warning') else '') + \
+                        'Salinan offsite gagal: ' + str(exc)
+                    print('PERINGATAN: ' + info['warning'], file=sys.stderr)
+            info['offsite'] = {key: offsite_result.get(key) for key in ('configured', 'ok', 'error', 'last_success')}
+            status = update_status(local_ok=True, local_error=None, snapshot=snapshot,
+                                   hostname=manifest['hostname'], repo=str(repo_root), offsite=offsite_result)
+            if status is not None:
+                info['status'] = {'ok': status['ok'], 'error': status['error']}
+                info['offsite'] = {key: status['offsite'].get(key) for key in ('configured', 'ok', 'error', 'last_success')}
+                info['ok'] = status['ok']
+            else:
+                info['ok'] = not offsite_result.get('configured') or bool(offsite_result.get('ok'))
+            print(json.dumps(info, indent=2))
+            return info
+        except BaseException as exc:
+            update_status(local_ok=False, local_error=str(exc), snapshot=previous.get('snapshot'),
+                          hostname=previous.get('hostname'), repo=str(repo_root))
+            raise
 
 
 def cmd_list(repo_root=DEFAULT_ROOT):
@@ -918,6 +1046,24 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
                 shutil.rmtree(stage, ignore_errors=True)
 
 
+def cmd_offsite_copy(repo_root=DEFAULT_ROOT, snapshot='latest'):
+    with state_lock():
+        check_repo_root(repo_root)
+        snap = select_snapshot(repo_root, snapshot)
+        result = offsite_copy(repo_root, snap)
+        status = read_status()
+        if status:
+            previous = read_status()
+            local_ok = bool(previous.get('local_ok', previous.get('ok', False)))
+            local_error = previous.get('local_error')
+            if local_ok:
+                local_error = None
+            update_status(local_ok=local_ok, local_error=local_error,
+                          snapshot=snap, hostname=previous.get('hostname'), repo=str(repo_root), offsite=result)
+        print(json.dumps(result, indent=2))
+        return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Backup/restore state panel HeraPanel')
     parser.add_argument('--repo', default=str(DEFAULT_ROOT), help='direktori repositori state panel (default: %(default)s)')
@@ -926,15 +1072,27 @@ def main(argv=None):
     backup_parser.add_argument('--keep', type=int, default=0,
                                help='simpan N snapshot terbaru setelah backup (0 = semua)')
     sub.add_parser('list', help='tampilkan snapshot state panel')
+    sub.add_parser('status', help='tampilkan status backup state panel terakhir')
+    sub.add_parser('offsite-init', help='inisialisasi repositori Restic offsite dari konfigurasi /etc/hera')
+    copy_parser = sub.add_parser('offsite-copy', help='salin satu snapshot lokal ke repositori offsite')
+    copy_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
     restore_parser = sub.add_parser('restore', help='pulihkan state panel ke host ini (layanan dihentikan sementara)')
     restore_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
     restore_parser.add_argument('--yes', action='store_true', help='lewati konfirmasi interaktif')
     args = parser.parse_args(argv)
     try:
         if args.command == 'backup':
-            backup(args.repo, args.keep)
+            info = backup(args.repo, args.keep)
+            if info.get('ok') is False:
+                return 1
         elif args.command == 'list':
             cmd_list(args.repo)
+        elif args.command == 'status':
+            cmd_status()
+        elif args.command == 'offsite-init':
+            offsite_init()
+        elif args.command == 'offsite-copy':
+            cmd_offsite_copy(args.repo, args.snapshot)
         else:
             restore(args.repo, args.snapshot, args.yes)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
