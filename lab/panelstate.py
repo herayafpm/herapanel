@@ -999,6 +999,41 @@ def reapply_host_state():
             warnings.append(f'crontab {name}: {exc}')
     sftp_sites = sorted(path.name[:-len('.sftp.json')]
                         for path in Path('/var/lib/hera-agent').glob('hp_panel_*.sftp.json'))
+
+    def ensure_sftp_accounts(name):
+        # Linux SFTP accounts live in /etc/passwd, outside the backed-up state; recreate them with the site UID.
+        try:
+            site = pwd.getpwnam(name)
+            suffixes = sftpauth.load(name)
+            keys = sftpauth.load_keys(name)
+            disabled = sftpauth.load_disabled(name)
+        except (KeyError, ValueError) as exc:
+            warnings.append(f'Akun SFTP {name}: {exc}')
+            return
+        for suffix in suffixes:
+            username = sftpauth.username_for(name, suffix)
+            try:
+                existing = pwd.getpwnam(username)
+                created = False
+            except KeyError:
+                try:
+                    run(['useradd', '-M', '-o', '-u', str(site.pw_uid), '-g', str(site.pw_gid),
+                         '-d', '/home', '-s', '/usr/sbin/nologin', username], timeout=60)
+                    existing = pwd.getpwnam(username)
+                    created = True
+                except (OSError, subprocess.SubprocessError, KeyError, ValueError) as exc:
+                    warnings.append(f'Akun SFTP {username}: {exc}')
+                    continue
+            if existing.pw_uid != site.pw_uid:
+                warnings.append(f'Akun SFTP {username}: UID tidak cocok dengan {name}; periksa manual.')
+                continue
+            if created or suffix in disabled:
+                run(['usermod', '-L', username], check=False, timeout=30)
+            if suffix not in disabled and not keys.get(suffix):
+                warnings.append(f'Akun SFTP {username} memakai sandi; atur ulang sandi lewat panel setelah restore.')
+
+    for name in sftp_sites:
+        ensure_sftp_accounts(name)
     # Moving /var/lib/hera-sftp can detach its bind mounts; wait for agent volume mounts, then rebuild jails.
     for name in sftp_sites:
         deadline = time.time() + 60

@@ -513,7 +513,7 @@ Description=Hera lab SFTP service
 After=network.target
 StartLimitIntervalSec=0
 [Service]
-RuntimeDirectory=hera-sftp sshd
+RuntimeDirectory=hera-sftp
 RuntimeDirectoryMode=0755
 ExecStartPre={SSHD} -t -f {SSH_CONFIG}
 ExecStart={SSHD} -D -e -f {SSH_CONFIG}

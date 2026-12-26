@@ -82,6 +82,9 @@ rejected(sftpauth.validate_keys, {'app': [ED_LINE, ED_LINE]}, ['app'])
 rejected(sftpauth.validate_keys, {'app': ['bad']}, ['app'])
 rejected(sftpauth.validate_keys, {'app': [ED_LINE] * 6}, ['app'])
 assert sftpauth.validate_keys({'app': ['  ' + ED_LINE + ' ']}, ['app']) == {'app': [ED_LINE]}
+# Stopping the SFTP service must never remove /run/sshd, which the system sshd also uses.
+assert 'RuntimeDirectory=hera-sftp\n' in sftpauth.unit_text()
+assert 'RuntimeDirectory=hera-sftp sshd' not in sftpauth.unit_text()
 
 ORIGINAL_AUTHORIZED = sftpauth.AUTHORIZED
 with tempfile.TemporaryDirectory() as tmp:
