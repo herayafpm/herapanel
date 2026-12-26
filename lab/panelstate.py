@@ -1,0 +1,892 @@
+"""Encrypted, host-independent backup and restore of HeraPanel control-plane state.
+
+Run as root from the user's maintenance window:
+
+    python3 -B lab/panelstate.py backup
+    python3 -B lab/panelstate.py list
+    python3 -B lab/panelstate.py restore --snapshot latest --yes
+
+The backup stops Hera services so SQLite, MariaDB datadirs, mail, site volumes stored as ext4
+images, TLS/config files and local site backup repositories are mutually consistent. It stores
+them in a Restic repository under /var/backups/hera-panel (separate from the site backup tree it
+backs up). Restore extracts and validates the snapshot before touching the target, remaps numeric
+ownership to the target host's accounts (including files inside each site ext4 image), moves the
+previous state to pre-restore-<timestamp>, swaps the snapshot in, and starts the restored services.
+
+Host packages and optional modules must already be installed on the target (same module set as the
+source); the panel state repository/key must be copied there separately and kept root-only.
+"""
+import argparse
+import datetime
+import glob
+import grp
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+import sysinfo
+
+FORMAT = 1
+TAG = 'hera-panel-state'
+DEFAULT_ROOT = Path('/var/backups/hera-panel')
+MANIFEST = '/var/lib/hera-panel/panel-state.json'
+DB_SOCKET = '/run/hera-db/mariadb.sock'
+PANEL_URL = 'http://127.0.0.1:8787/'
+STATE_PATHS = (
+    '/var/lib/hera-panel',
+    '/etc/hera',
+    '/var/lib/hera-agent',
+    '/var/lib/hera-lab-db',
+    '/var/backups/hera',
+    '/var/backups/hera-mail',
+    '/var/lib/hera-git',
+    '/var/lib/hera-mail',
+    '/etc/hera-mail',
+    '/var/lib/hera-phpmyadmin',
+    '/etc/hera-phpmyadmin',
+    '/etc/letsencrypt',
+    '/var/lib/hera-sftp',
+    '/root/hera-panel-login',
+)
+STATE_GLOBS = ('/var/lib/hera-lab-db-*', '/etc/ssh/hera-sftp-*')
+ALLOWED = re.compile(
+    r'^/(?:var/lib/hera-panel|etc/hera|var/lib/hera-agent|var/lib/hera-lab-db(?:-[0-9]+)?|'
+    r'var/backups/hera|var/backups/hera-mail|var/lib/hera-git|var/lib/hera-mail|etc/hera-mail|'
+    r'var/lib/hera-phpmyadmin|etc/hera-phpmyadmin|etc/letsencrypt|var/lib/hera-sftp|'
+    r'etc/ssh/hera-sftp-[A-Za-z0-9_.-]+|root/hera-panel-login)$'
+)
+SITE_IMAGE = re.compile(r'^hp_panel_([1-9][0-9]{0,11})\.ext4$')
+DEDICATED_DB = re.compile(r'^/var/lib/hera-lab-db-([0-9]+)$')
+CORE_UNITS = ('hera-db.service', 'hera-sites.service', 'hera-panel.service', 'hera-agent.service', 'hera-monitor.service')
+SITE_ARTIFACT_GLOBS = (
+    '/etc/systemd/system/hera-hp_panel_*.service',
+    '/etc/systemd/system/srv-hera-sites-*.mount',
+    '/etc/systemd/system/hera-db-*.service',
+    '/etc/systemd/system/*.wants/hera-hp_panel_*.service',
+    '/etc/systemd/system/*.wants/srv-hera-sites-*.mount',
+    '/etc/systemd/system/*.wants/hera-db-*.service',
+    '/etc/tmpfiles.d/hera-db-*.conf',
+    '/etc/tmpfiles.d/hera-lab.conf',
+    '/etc/containers/systemd/users/*/hera-hp_panel_*.container',
+    '/var/lib/hera-lab/php/hp_panel_*',
+    '/var/lib/hera-lab/sites.conf',
+    '/var/lib/hera-lab/nginx.conf',
+)
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def require(condition, message):
+    if not condition:
+        fail(message)
+
+
+def run(argv, *, check=True, timeout=60, input=None, text=False):
+    result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            timeout=timeout, input=input, text=text)
+    if check and result.returncode != 0:
+        err = result.stderr if isinstance(result.stderr, str) else result.stderr.decode(errors='replace')
+        fail(f"{' '.join(map(str, argv[:2]))} gagal: {err.strip()[:500]}")
+    return result
+
+
+def systemctl(*args, check=False, timeout=90):
+    return run(['systemctl', *args], check=check, timeout=timeout)
+
+
+def restic_env():
+    return dict(os.environ, HOME='/root', GOMAXPROCS=str(sysinfo.restic_threads()))
+
+
+def restic_paths(repo_root):
+    return Path(repo_root) / 'repo', Path(repo_root) / 'key'
+
+
+def check_repo_root(repo_root):
+    root = Path(repo_root)
+    require(not root.is_symlink(), 'Direktori repositori tidak boleh berupa symlink.')
+    require(root.is_dir() and root.stat().st_uid == 0 and root.stat().st_mode & 0o077 == 0,
+            'Direktori repositori harus milik root dengan izin 0700.')
+    key, repo = restic_paths(root)[1], restic_paths(root)[0]
+    require(key.is_file() and not key.is_symlink() and key.stat().st_uid == 0 and key.stat().st_mode & 0o077 == 0,
+            'Kunci repositori state panel tidak aman atau tidak ditemukan.')
+    require((repo / 'config').is_file() and not repo.is_symlink(),
+            'Repositori Restic state panel belum diinisialisasi.')
+    return repo, key
+
+
+def restic(repo_root, *args, timeout=1800, check=True):
+    repo, key = check_repo_root(repo_root)
+    return run(['restic', '-r', str(repo), '-p', str(key), *args],
+               check=check, timeout=timeout, text=False).stdout
+
+
+def init_repo(repo_root):
+    root = Path(repo_root)
+    require(not root.is_symlink(), 'Direktori repositori tidak boleh berupa symlink.')
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
+    repo, key = restic_paths(root)
+    if key.exists() or key.is_symlink():
+        require(key.is_file() and not key.is_symlink() and key.stat().st_uid == 0 and key.stat().st_mode & 0o077 == 0,
+                'Kunci repositori state panel tidak aman.')
+    else:
+        require(not repo.exists() or not any(repo.iterdir()),
+                'Repositori ada tanpa kunci; pulihkan kunci sebelum backup.')
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as out:
+            out.write(secrets.token_hex(32))
+            out.flush()
+            os.fsync(out.fileno())
+    if not repo.exists():
+        repo.mkdir(mode=0o700)
+    require(repo.is_dir() and not repo.is_symlink(), 'Direktori Restic tidak valid.')
+    if not (repo / 'config').is_file():
+        run(['restic', '-r', str(repo), '-p', str(key), 'init'], timeout=120)
+    check_repo_root(root)
+
+
+def source_paths():
+    """Expand the state roots that exist on this host (no symlinked top-level entries)."""
+    paths = []
+    for value in STATE_PATHS:
+        path = Path(value)
+        if path.exists() or path.is_symlink():
+            require(not path.is_symlink(), f'Jalur state tidak boleh symlink: {value}')
+            paths.append(value)
+    for pattern in STATE_GLOBS:
+        for value in sorted(glob.glob(pattern)):
+            path = Path(value)
+            if not (path.exists() or path.is_symlink()):
+                continue
+            if value.startswith('/var/lib/hera-lab-db-'):
+                if not DEDICATED_DB.fullmatch(value):
+                    continue
+                require(path.is_dir() and not path.is_symlink(), f'Jalur database khusus tidak valid: {value}')
+            else:
+                require(path.is_file() and not path.is_symlink(), f'Berkas SFTP tidak valid: {value}')
+            paths.append(value)
+    return paths
+
+
+def validate_paths(paths):
+    require(isinstance(paths, list) and paths, 'Daftar jalur snapshot tidak valid.')
+    require(len(paths) == len(set(paths)), 'Daftar jalur snapshot duplikat.')
+    for value in paths:
+        require(isinstance(value, str) and ALLOWED.fullmatch(value), f'Jalur snapshot tidak diizinkan: {value!r}')
+    return paths
+
+
+def validate_manifest(manifest):
+    require(isinstance(manifest, dict) and manifest.get('format') == FORMAT, 'Format manifest state panel tidak dikenal.')
+    validate_paths(manifest.get('paths'))
+    for key in ('users', 'groups'):
+        value = manifest.get(key)
+        require(isinstance(value, dict) and all(isinstance(k, str) and k.isdigit() and isinstance(v, str) and v
+                                                 for k, v in value.items()), f'Peta {key} manifest tidak valid.')
+    require(isinstance(manifest.get('created'), str) and isinstance(manifest.get('hostname'), str),
+            'Metadata manifest tidak lengkap.')
+    return manifest
+
+
+def write_json(path, value, mode=0o600):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+    try:
+        os.fchown(fd, 0, 0)
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
+            json.dump(value, out, indent=2, sort_keys=True)
+            out.write('\n')
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def check_idle():
+    require(os.geteuid() == 0, 'Jalankan sebagai root.')
+    agent = Path('/var/lib/hera-agent')
+    if agent.is_dir():
+        leftovers = sorted(str(p) for p in agent.glob('hp_panel_*.restore'))
+        require(not leftovers, 'Ada jurnal restore situs yang belum selesai: ' + ', '.join(leftovers))
+    db = Path('/var/lib/hera-panel/data/hera.db')
+    require(db.is_file(), 'Database panel tidak ditemukan.')
+    conn = sqlite3.connect('file:' + str(db) + '?mode=ro', uri=True, timeout=10)
+    try:
+        checks = {
+            'operasi': "SELECT count(*) FROM operations WHERE state IN ('queued','running')",
+            'deployment': "SELECT count(*) FROM deployments WHERE state IN ('queued','running')",
+            'penghapusan': "SELECT count(*) FROM deletions WHERE phase='purging'",
+            'database khusus': "SELECT count(*) FROM dbmodes WHERE state='running'",
+        }
+        busy = []
+        for label, query in checks.items():
+            try:
+                count = conn.execute(query).fetchone()[0]
+            except sqlite3.Error:
+                continue
+            if count:
+                busy.append(f'{label}={count}')
+        require(not busy, 'Masih ada pekerjaan aktif (' + ', '.join(busy) + '); tunggu selesai atau periksa agen.')
+    finally:
+        conn.close()
+
+
+def container_units():
+    """All user-level Podman site units known from quadlet files or the panel database."""
+    pairs = set()
+    for path in glob.glob('/etc/containers/systemd/users/*/hera-hp_panel_*.container'):
+        file = Path(path)
+        stem = file.stem
+        if not re.fullmatch(r'hera-hp_panel_[1-9][0-9]{0,11}', stem):
+            continue
+        try:
+            account = pwd.getpwuid(int(file.parent.name))
+        except (KeyError, ValueError):
+            continue
+        pairs.add((account.pw_name, stem + '.service'))
+    db = Path('/var/lib/hera-panel/data/hera.db')
+    if db.is_file():
+        try:
+            conn = sqlite3.connect('file:' + str(db) + '?mode=ro', uri=True, timeout=5)
+            try:
+                rows = conn.execute("SELECT s.id FROM sites s JOIN deployments d ON d.site=s.id WHERE s.mode='Container'").fetchall()
+            finally:
+                conn.close()
+            for (site_id,) in rows:
+                name = f'hp_panel_{site_id}'
+                try:
+                    pwd.getpwnam(name)
+                except KeyError:
+                    continue
+                pairs.add((name, f'hera-{name}.service'))
+        except sqlite3.Error:
+            pass
+    return sorted(pairs)
+
+
+def user_systemctl(user, *args, check=False, timeout=90):
+    account = pwd.getpwnam(user)
+    return run(['runuser', '-u', user, '--', 'env', f'XDG_RUNTIME_DIR=/run/user/{account.pw_uid}',
+                f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{account.pw_uid}/bus',
+                'systemctl', '--user', *args], check=check, timeout=timeout)
+
+
+def active_container_units():
+    return [(user, unit) for user, unit in container_units()
+            if user_systemctl(user, 'is-active', '--quiet', unit, timeout=15).returncode == 0]
+
+
+def stop_container_units():
+    units = container_units()
+    for user, unit in units:
+        if user_systemctl(user, 'is-active', '--quiet', unit, timeout=15).returncode == 0:
+            user_systemctl(user, 'stop', unit, timeout=120)
+    still = [(user, unit) for user, unit in units
+             if user_systemctl(user, 'is-active', '--quiet', unit, timeout=15).returncode == 0]
+    require(not still, 'Kontainer situs gagal dihentikan: ' + ', '.join(unit for _, unit in still))
+
+
+def start_container_units(units):
+    failures = []
+    for user, unit in units:
+        if user_systemctl(user, 'start', unit, timeout=120).returncode != 0:
+            failures.append(unit)
+    require(not failures, 'Kontainer situs gagal dimulai: ' + ', '.join(failures))
+
+
+def loaded_units():
+    result = run(['systemctl', 'list-units', '--all', '--plain', '--no-legend', '--no-pager'], timeout=30)
+    units = []
+    for line in result.stdout.decode(errors='replace').splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        name = parts[0]
+        if not (name.startswith('hera-') or name.startswith('srv-hera-sites-')):
+            continue
+        if not name.endswith(('.service', '.timer', '.mount', '.socket', '.path')):
+            continue
+        units.append(name)
+    return sorted(set(units))
+
+
+def unit_active(name):
+    return run(['systemctl', 'is-active', '--quiet', name], check=False, timeout=15).returncode == 0
+
+
+def stop_key(name):
+    if name == 'hera-agent.service':
+        return (0, name)
+    if name == 'hera-panel.service':
+        return (1, name)
+    if name in ('hera-monitor.service', 'hera-sites.service'):
+        return (2, name)
+    if name.endswith(('.timer', '.socket')):
+        return (3, name)
+    if name.startswith('hera-db') and name.endswith('.service'):
+        return (6, name)
+    if name.endswith('.mount'):
+        return (7, name)
+    return (4, name)
+
+
+def stop_all_units():
+    """Stop all Hera services, including user-level container sites, in dependency-safe order."""
+    units = sorted(loaded_units(), key=stop_key)
+    first = [name for name in units if stop_key(name)[0] <= 3]
+    rest = [name for name in units if name not in first]
+    for name in first:
+        if unit_active(name):
+            systemctl('stop', name, check=False, timeout=120)
+    stop_container_units()
+    for name in rest:
+        if unit_active(name):
+            systemctl('stop', name, check=False, timeout=120)
+    still = [name for name in units if unit_active(name)]
+    require(not still, 'Layanan gagal dihentikan: ' + ', '.join(still))
+    return units
+
+
+def wait_db(timeout=90):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if subprocess.run(['mariadb', '--no-defaults', '--socket=' + DB_SOCKET, '-uroot', '-N', '-e', 'SELECT 1'],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0:
+            return
+        time.sleep(.25)
+    fail('MariaDB bersama tidak siap setelah layanan dimulai.')
+
+
+def start_key(name):
+    if re.fullmatch(r'hera-db(?:-[0-9]+)?\.service', name):
+        return (0, name)
+    if name.endswith('.mount'):
+        return (1, name)
+    if name.startswith('hera-hp_panel_') and name.endswith('.service'):
+        return (2, name)
+    if name == 'hera-sites.service':
+        return (3, name)
+    if name == 'hera-panel.service':
+        return (4, name)
+    if name in ('hera-agent.service', 'hera-monitor.service'):
+        return (5, name)
+    if name.endswith('.timer'):
+        return (9, name)
+    return (6, name)
+
+
+def start_unit_list(units):
+    failures = []
+    started_db = False
+    for name in sorted(set(units), key=start_key):
+        if name.startswith('hera-db') and name.endswith('.service'):
+            started_db = True
+        result = systemctl('start', name, check=False, timeout=120)
+        if result.returncode != 0:
+            failures.append(name)
+    if started_db:
+        wait_db()
+    require(not failures, 'Layanan gagal dimulai: ' + ', '.join(failures))
+
+
+def unit_file_exists(name):
+    for base in ('/etc/systemd/system', '/lib/systemd/system', '/usr/lib/systemd/system'):
+        if (Path(base) / name).exists() or (Path(base) / name).is_symlink():
+            return True
+    return False
+
+
+def enabled_units(extension):
+    result = run(['systemctl', 'list-unit-files', '--state=enabled', '--plain', '--no-legend', '--no-pager',
+                  'hera-*'], check=False, timeout=30)
+    return sorted({line.split()[0] for line in result.stdout.decode(errors='replace').splitlines()
+                   if line.split() and line.split()[0].startswith('hera-') and line.split()[0].endswith(extension)})
+
+
+def wait_panel(timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(PANEL_URL, timeout=3) as response:
+                if response.status == 200:
+                    return True
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(.5)
+    return False
+
+
+def check_manifest_db(path):
+    require(path.is_file() and not path.is_symlink(), 'Database panel tidak ditemukan di snapshot.')
+    conn = sqlite3.connect('file:' + str(path) + '?mode=ro', uri=True)
+    try:
+        result = conn.execute('PRAGMA quick_check').fetchone()
+        require(result and result[0] == 'ok', 'Database panel di snapshot tidak lolos quick_check.')
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        require({'users', 'sites', 'deployments'} <= tables, 'Database panel di snapshot tidak lengkap.')
+    finally:
+        conn.close()
+
+
+def build_manifest(paths):
+    users = {}
+    for account in pwd.getpwall():
+        users.setdefault(str(account.pw_uid), account.pw_name)
+    groups = {}
+    for group in grp.getgrall():
+        groups.setdefault(str(group.gr_gid), group.gr_name)
+    return {'format': FORMAT, 'created': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            'hostname': socket.gethostname(), 'paths': paths, 'users': users, 'groups': groups}
+
+
+def snapshot_list(repo_root):
+    raw = restic(repo_root, 'snapshots', '--json', '--tag', TAG, timeout=120)
+    rows = json.loads(raw or b'[]')
+    require(isinstance(rows, list), 'Daftar snapshot tidak valid.')
+    return sorted(rows, key=lambda row: (row.get('time', ''), row.get('id', '')))
+
+
+def select_snapshot(repo_root, wanted):
+    rows = snapshot_list(repo_root)
+    if wanted in (None, '', 'latest'):
+        require(rows, 'Belum ada snapshot state panel.')
+        return rows[-1]['id']
+    matches = [row for row in rows if row.get('id') == wanted or (len(wanted) >= 8 and row.get('id', '').startswith(wanted))]
+    require(len(matches) == 1, 'Snapshot tidak ditemukan atau ID terlalu singkat/ambigu.')
+    return matches[0]['id']
+
+
+def checkpoint_db():
+    conn = sqlite3.connect('/var/lib/hera-panel/data/hera.db', timeout=30)
+    try:
+        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        result = conn.execute('PRAGMA quick_check').fetchone()
+        require(result and result[0] == 'ok', 'Database panel tidak lolos quick_check sebelum backup.')
+    finally:
+        conn.close()
+
+
+def backup(repo_root=DEFAULT_ROOT):
+    check_idle()
+    init_repo(repo_root)
+    active = [name for name in loaded_units() if unit_active(name)]
+    active_containers = active_container_units()
+    stop_all_units()
+    try:
+        checkpoint_db()
+        paths = source_paths()
+        require(paths, 'Tidak ada state panel yang dapat dibackup.')
+        manifest = build_manifest(paths)
+        write_json(MANIFEST, manifest)
+        raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
+        lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
+        require(lines, 'Restic tidak mengembalikan ringkasan backup.')
+        summary = json.loads(lines[-1])
+        snapshot = summary.get('snapshot_id')
+        require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None,
+                'ID snapshot backup tidak valid.')
+        info = {'snapshot': snapshot, 'hostname': manifest['hostname'], 'paths': paths,
+                'repo': str(repo_root)}
+    finally:
+        # Restart only units that were active before the maintenance window.
+        try:
+            start_unit_list(active)
+            start_container_units(active_containers)
+        except Exception:
+            print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
+            raise
+    print(json.dumps(info, indent=2))
+    return info
+
+
+def cmd_list(repo_root=DEFAULT_ROOT):
+    rows = snapshot_list(repo_root)
+    for row in rows:
+        print(row.get('id', ''), row.get('time', ''), ','.join(row.get('tags') or []), row.get('hostname', ''),
+              sep='\t')
+    return rows
+
+
+def remap_mount_tree(mount, uid, gid, chown=None):
+    """Chown a mounted site filesystem to the target site account, leaving lost+found to root."""
+    chown = chown or os.lchown
+    mount = os.fspath(mount)
+    for current, dirs, files in os.walk(mount, followlinks=False):
+        if current == mount and 'lost+found' in dirs:
+            dirs.remove('lost+found')
+        chown(current, uid, gid)
+        for entry in [*dirs, *files]:
+            chown(os.path.join(current, entry), uid, gid)
+
+
+def remap_ext4(image, uid, gid, mount_parent=None):
+    image = Path(image)
+    mount = Path(tempfile.mkdtemp(prefix='.hera-mount-', dir=str(mount_parent) if mount_parent else None))
+    mounted = False
+    try:
+        run(['mount', '-o', 'loop,nodev,nosuid,noexec', str(image), str(mount)], timeout=120)
+        mounted = True
+        os.chown(mount, uid, gid)
+        remap_mount_tree(mount, uid, gid)
+    finally:
+        try:
+            if mounted:
+                run(['umount', str(mount)], timeout=120)
+        finally:
+            try:
+                mount.rmdir()
+            except OSError:
+                pass
+
+
+def ensure_site_account(name):
+    home = Path('/var/lib/hera-lab/homes') / name
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError:
+        Path('/var/lib/hera-lab/homes').mkdir(parents=True, exist_ok=True)
+        run(['useradd', '-U', '-M', '-d', str(home), '-s', '/usr/sbin/nologin', name], timeout=60)
+        account = pwd.getpwnam(name)
+    require(account.pw_uid != 0 and account.pw_dir == str(home), f'Akun situs {name} tidak sesuai.')
+    home.mkdir(parents=True, exist_ok=True)
+    os.chown(home, account.pw_uid, account.pw_gid)
+    return account
+
+
+def ensure_dedicated_account(owner, data):
+    name = f'hera-db-{owner}'
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError:
+        run(['useradd', '-U', '-r', '-M', '-d', str(data), '-s', '/usr/sbin/nologin', name], timeout=60)
+        account = pwd.getpwnam(name)
+    require(account.pw_uid != 0 and account.pw_dir == str(data), f'Akun database khusus {name} tidak sesuai.')
+    return account
+
+
+def drop_ephemeral(stage):
+    """Drop generated markers so the target agent rebuilds PHP runtime roots with its own profile."""
+    agent = stage / 'var/lib/hera-agent'
+    if agent.is_dir():
+        for path in agent.iterdir():
+            if path.name == 'phpmyadmin.ready' or re.fullmatch(
+                    r'hp_panel_[1-9][0-9]{0,11}\.(?:v1|v1\.image)', path.name):
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+
+
+def prepare_accounts(stage, manifest):
+    """Create target accounts needed by restored site volumes and dedicated databases."""
+    images = []
+    agent = stage / 'var/lib/hera-agent'
+    if agent.is_dir() and '/var/lib/hera-agent' in manifest['paths']:
+        for entry in sorted(agent.iterdir()):
+            match = SITE_IMAGE.fullmatch(entry.name)
+            if match and entry.is_file() and not entry.is_symlink():
+                name = 'hp_panel_' + match.group(1)
+                account = ensure_site_account(name)
+                images.append((name, entry, Path('/var/lib/hera-agent') / entry.name,
+                               account.pw_uid, account.pw_gid))
+    dedicated = []
+    for value in manifest['paths']:
+        match = DEDICATED_DB.fullmatch(value)
+        if match:
+            data = stage / value.lstrip('/')
+            require(data.is_dir() and not data.is_symlink(), f'Direktori database khusus hilang: {value}')
+            ensure_dedicated_account(match.group(1), Path(value))
+            dedicated.append(value)
+    return images, dedicated
+
+
+def remap_tree(root, users, groups, lookup_uid, lookup_gid, chown=None):
+    """Apply name-based UID/GID mapping to a restored subtree (lchown, never follows symlinks)."""
+    chown = chown or os.lchown
+    missing = []
+
+    def mapped(raw, names, lookup, kind):
+        name = names.get(str(raw))
+        if name is None:
+            return raw
+        try:
+            return lookup(name)
+        except KeyError:
+            missing.append(f'{kind} {name}')
+            raise
+
+    root = Path(root)
+
+    def apply(path):
+        try:
+            info = os.lstat(path)
+            uid = mapped(info.st_uid, users, lookup_uid, 'pengguna')
+            gid = mapped(info.st_gid, groups, lookup_gid, 'grup')
+        except KeyError:
+            return
+        except FileNotFoundError:
+            return
+        if uid != info.st_uid or gid != info.st_gid:
+            chown(path, uid, gid)
+
+    top = os.lstat(root)
+    if not stat.S_ISDIR(top.st_mode) or stat.S_ISLNK(top.st_mode):
+        apply(str(root))
+    else:
+        for current, dirs, files in os.walk(root, followlinks=False):
+            for path in [current, *(os.path.join(current, entry) for entry in [*dirs, *files])]:
+                apply(path)
+    if missing:
+        fail('Akun sistem di host tujuan belum tersedia: ' + ', '.join(sorted(set(missing))) +
+             '. Pasang modul/paket yang sama di host tujuan lebih dulu.')
+
+
+def remap_stage(stage, manifest, images):
+    users, groups = manifest['users'], manifest['groups']
+    for value in manifest['paths']:
+        path = stage / value.lstrip('/')
+        remap_tree(path, users, groups, lambda n: pwd.getpwnam(n).pw_uid, lambda n: grp.getgrnam(n).gr_gid)
+    for name, image, _final, uid, gid in images:
+        remap_ext4(image, uid, gid, mount_parent=stage.parent)
+
+
+def move_path(source, target):
+    source, target = Path(source), Path(target)
+    require((source.exists() or source.is_symlink()) and not target.exists() and not target.is_symlink(),
+            f'Tujuan pemindahan tidak valid: {target}')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+
+
+def remove_path(path):
+    path = Path(path)
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
+
+
+def stale_extras():
+    values = set()
+    for pattern in SITE_ARTIFACT_GLOBS:
+        matches = sorted(glob.glob(pattern))
+        if pattern == '/var/lib/hera-lab/php/hp_panel_*':
+            matches = [p for p in matches if Path(p).is_dir() and not Path(p).is_symlink()]
+        values.update(matches)
+    return sorted(values)
+
+
+def swap_state(stage, manifest, pre_root):
+    """Move previous target state aside and place restored state; roll back on any failure."""
+    moved = []
+    placed = []
+    extras = []
+    try:
+        target_existing = set(source_paths()) | set(manifest['paths'])
+        for value in sorted(target_existing):
+            path = Path(value)
+            if path.exists() or path.is_symlink():
+                dst = pre_root / 'state' / value.lstrip('/')
+                move_path(path, dst)
+                moved.append((path, dst))
+        for value in stale_extras():
+            path = Path(value)
+            dst = pre_root / 'extras' / value.lstrip('/')
+            move_path(path, dst)
+            extras.append((path, dst))
+        systemctl('daemon-reload', check=False)
+        systemctl('reset-failed', check=False)
+        for value in manifest['paths']:
+            source = stage / value.lstrip('/')
+            require(source.exists() or source.is_symlink(), f'Isi snapshot hilang: {value}')
+            target = Path(value)
+            require(not (target.exists() or target.is_symlink()), f'Jalur tujuan masih ada: {value}')
+            move_path(source, target)
+            placed.append(target)
+    except BaseException:
+        # Remove partially placed restored paths, then put every original target path back.
+        for target in reversed(placed):
+            try:
+                remove_path(target)
+            except OSError:
+                pass
+        for original, saved in reversed(moved + extras):
+            if saved.exists() or saved.is_symlink():
+                try:
+                    move_path(saved, original)
+                except Exception:
+                    pass
+        try:
+            systemctl('daemon-reload', check=False)
+        except Exception:
+            pass
+        raise
+    return pre_root
+
+
+def wait_unit_active(name, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if unit_active(name):
+            return True
+        time.sleep(.5)
+    return unit_active(name)
+
+
+def start_restored():
+    systemctl('daemon-reload', check=False)
+    systemctl('reset-failed', check=False)
+    require(unit_file_exists('hera-db.service'), 'Unit hera-db.service belum terpasang; jalankan installer di host tujuan.')
+    systemctl('start', 'hera-db.service', check=True, timeout=120)
+    wait_db()
+    failures = []
+    # Agent renders the restored Nginx/OpenLiteSpeed config and starts hera-sites itself.
+    for name in ('hera-panel.service', 'hera-monitor.service', 'hera-agent.service'):
+        if unit_file_exists(name) and systemctl('start', name, check=False, timeout=120).returncode != 0:
+            failures.append(name)
+    if not wait_unit_active('hera-sites.service', 60):
+        if unit_file_exists('hera-sites.service'):
+            if systemctl('start', 'hera-sites.service', check=False, timeout=120).returncode != 0:
+                failures.append('hera-sites.service')
+    # Module services already installed on the target follow the restored config/data.
+    mail_ready = Path('/etc/hera-mail').is_dir()
+    for name in enabled_units('.service'):
+        if name in CORE_UNITS or name.startswith(('hera-hp_panel_', 'hera-db-')):
+            continue
+        if name.startswith(('hera-mail', 'hera-webmail')) and not mail_ready:
+            continue
+        if name == 'hera-sftp.service' and not Path('/etc/ssh/hera-sftp_config').is_file():
+            continue
+        if name.startswith('hera-phpmyadmin') and not Path('/etc/hera-phpmyadmin/nginx.conf').is_file():
+            continue
+        if systemctl('start', name, check=False, timeout=120).returncode != 0:
+            failures.append(name)
+    for name in enabled_units('.timer'):
+        if name.startswith('hera-mail') and not mail_ready:
+            continue
+        if systemctl('start', name, check=False, timeout=60).returncode != 0:
+            failures.append(name)
+    require(not failures, 'Layanan hasil restore gagal dimulai: ' + ', '.join(failures))
+    if not wait_panel(60):
+        print('PERINGATAN: panel belum menjawab HTTP 200; periksa journalctl -u hera-panel -u hera-agent.', file=sys.stderr)
+
+
+def reapply_host_state():
+    """Recreate host-level files that live outside the backed-up state paths."""
+    warnings = []
+    import cron
+    import sftpauth
+    for path in sorted(Path('/var/lib/hera-agent').glob('hp_panel_*.cron')):
+        name = path.name[:-len('.cron')]
+        try:
+            cron.write_crontab(name, cron.load(name))
+        except Exception as exc:
+            warnings.append(f'crontab {name}: {exc}')
+    if list(Path('/var/lib/hera-agent').glob('hp_panel_*.sftp.json')) or Path('/etc/ssh/hera-sftp_config').is_file():
+        try:
+            sftpauth.sync_sshd()
+        except Exception as exc:
+            warnings.append(f'SFTP: {exc}')
+    for warning in warnings:
+        print('PERINGATAN: ' + warning, file=sys.stderr)
+    return warnings
+
+
+def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
+    require(os.geteuid() == 0, 'Jalankan sebagai root.')
+    check_repo_root(repo_root)
+    snap = select_snapshot(repo_root, snapshot)
+    if not assume_yes:
+        if not sys.stdin.isatty():
+            fail('Restore non-interaktif memerlukan --yes.')
+        if input(f'Restore state panel dari snapshot {snap}? Ketik RESTORE: ') != 'RESTORE':
+            fail('Restore dibatalkan.')
+    info = [row for row in snapshot_list(repo_root) if row.get('id') == snap]
+    require(len(info) == 1, 'Snapshot tidak ditemukan.')
+    require(TAG in (info[0].get('tags') or []), 'Snapshot bukan snapshot state panel.')
+    stats = json.loads(restic(repo_root, 'stats', snap, '--mode', 'restore-size', '--json', timeout=300))
+    total = int(stats.get('total_size', 0))
+    free = shutil.disk_usage(repo_root).free
+    require(free >= total + 128 * 1024**2, 'Ruang disk host tidak cukup untuk restore state panel.')
+    stage = Path(repo_root) / f'.stage-{secrets.token_hex(6)}'
+    stage.mkdir(mode=0o700)
+    try:
+        restic(repo_root, 'restore', snap, '--verify', '--sparse', '--target', str(stage), timeout=3600)
+        manifest_path = stage / MANIFEST.lstrip('/')
+        require(manifest_path.is_file() and not manifest_path.is_symlink(), 'Manifest state panel tidak ditemukan di snapshot.')
+        manifest = validate_manifest(json.loads(manifest_path.read_text(encoding='utf-8')))
+        require('/var/lib/hera-panel' in manifest['paths'] and '/etc/hera' in manifest['paths'],
+                'Snapshot tidak memuat state inti panel.')
+        for value in manifest['paths']:
+            restored = stage / value.lstrip('/')
+            require(restored.exists() or restored.is_symlink(), f'Jalur snapshot tidak dipulihkan: {value}')
+        check_manifest_db(stage / 'var/lib/hera-panel/data/hera.db')
+        drop_ephemeral(stage)
+        images, _dedicated = prepare_accounts(stage, manifest)
+        remap_stage(stage, manifest, images)
+        # Everything has been validated; only now put the target into maintenance.
+        stop_all_units()
+        pre_root = Path(repo_root) / ('pre-restore-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
+        if pre_root.exists():
+            pre_root = pre_root.with_name(pre_root.name + '-' + secrets.token_hex(3))
+        pre_root.mkdir(mode=0o700)
+        swap_state(stage, manifest, pre_root)
+        start_restored()
+        reapply_host_state()
+        result = {'snapshot': snap, 'restored': manifest['paths'],
+                  'pre_restore': str(pre_root), 'hostname': manifest.get('hostname', '')}
+        print(json.dumps(result, indent=2))
+        return result
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Backup/restore state panel HeraPanel')
+    parser.add_argument('--repo', default=str(DEFAULT_ROOT), help='direktori repositori state panel (default: %(default)s)')
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('backup', help='hentikan layanan, buat snapshot Restic, lalu mulai ulang layanan')
+    sub.add_parser('list', help='tampilkan snapshot state panel')
+    restore_parser = sub.add_parser('restore', help='pulihkan state panel ke host ini (layanan dihentikan sementara)')
+    restore_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
+    restore_parser.add_argument('--yes', action='store_true', help='lewati konfirmasi interaktif')
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'backup':
+            backup(args.repo)
+        elif args.command == 'list':
+            cmd_list(args.repo)
+        else:
+            restore(args.repo, args.snapshot, args.yes)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f'GALAT: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

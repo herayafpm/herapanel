@@ -249,6 +249,17 @@ def mounted_stage(work):
     return work / 'mount'
 
 
+def remap_owners(root, uid, gid, chown=None):
+    """Give the restored tree to the target site account; numeric owners can differ across hosts."""
+    chown = chown or os.lchown
+    for current, dirs, files in os.walk(root, followlinks=False):
+        if current == os.fspath(root) and 'lost+found' in dirs:
+            dirs.remove('lost+found')
+        chown(current, uid, gid)
+        for entry in [*dirs, *files]:
+            chown(os.path.join(current, entry), uid, gid)
+
+
 def stage_volume(work, site, state, source, size):
     mount = mounted_stage(work)
     mount.mkdir()
@@ -267,12 +278,7 @@ def stage_volume(work, site, state, source, size):
         cmd('cp', '-a', '--reflink=auto', '--', str(source) + '/.', mount, timeout=1800)
         user = pwd.getpwnam(site['linux_user'])
         # Numeric UIDs can differ on another host; map restored ownership to the target site account.
-        for current, dirs, files in os.walk(mount, followlinks=False):
-            if current == str(mount) and 'lost+found' in dirs:
-                dirs.remove('lost+found')
-            os.lchown(current, user.pw_uid, user.pw_gid)
-            for entry in [*dirs, *files]:
-                os.lchown(os.path.join(current, entry), user.pw_uid, user.pw_gid)
+        remap_owners(mount, user.pw_uid, user.pw_gid)
         os.chown(mount, user.pw_uid, user.pw_gid)
         mount.chmod(0o700)
     finally:

@@ -36,11 +36,31 @@ Di tab **Backup**, pilih snapshot lalu **Pulihkan penuh**. Masukkan kembali kata
 
 Agen menahan trafik, menghentikan runtime serta mengunci akun MariaDB situs sebelum mengambil snapshot pra-restore. Setelah pergantian, agen menguji halaman utama melalui rute privat sebelum membukanya kembali. Jika pemeriksaan gagal, agen mengembalikan image, rilis, tabel database utama dan database tambahan sebelumnya. Database tambahan yang ada saat ini tetapi tidak terdapat di snapshot dihapus setelah restore berhasil, dan dikembalikan bila rollback. Saat agen terputus di tengah pergantian, jurnal lokal menyimpan status untuk rollback ketika agen mulai lagi. Jika rollback terhalang, periksa `journalctl -u hera-agent`, perbaiki penyebabnya dan mulai ulang agen selama jendela pemeliharaan. Pertahankan direktori `/var/lib/hera-agent/hp_panel_ID.restore` hingga pemulihan selesai.
 
-Restore penuh mendukung profil database terkelola dengan tabel InnoDB dan relasi dalam satu skema, baik untuk database utama maupun database tambahan. Agen menolak view, trigger, routine, event, tabel non-InnoDB dan relasi lintas skema yang terdeteksi; metadata snapshot yang tidak lengkap, nama/encoding database tambahan tidak valid, duplikat atau dump hilang juga ditolak. Snapshot historis mengikuti cakupan dump pada saat snapshot dibuat. Versi runtime mengikuti profil situs terpasang. Akun pengguna database, hak akses per pengguna tambahan dan konsistensi lintas database tetap tidak termasuk jaminan restore; latihan restore ke host terpisah masih diperlukan.
+Restore penuh mendukung profil database terkelola dengan tabel InnoDB dan relasi dalam satu skema, baik untuk database utama maupun database tambahan. Agen menolak view, trigger, routine, event, tabel non-InnoDB dan relasi lintas skema yang terdeteksi; metadata snapshot yang tidak lengkap, nama/encoding database tambahan tidak valid, duplikat atau dump hilang juga ditolak. Snapshot historis mengikuti cakupan dump pada saat snapshot dibuat. Versi runtime mengikuti profil situs terpasang. Akun pengguna database, hak akses per pengguna tambahan dan konsistensi lintas database tetap tidak termasuk jaminan restore; restore lintas host satu situs sudah diuji, tetapi skenario beberapa situs/database tambahan/pengguna database masih perlu latihan tersendiri.
 
 Untuk salinan kedua, siapkan repositori Restic terinisialisasi khusus situs. Buat dua berkas root 0600 di /etc/hera dengan awalan hp_panel_ID. Akhiran .repository berisi lokasi Restic dan .password berisi sandi repositori kedua. Agen menyalin snapshot sesudah backup dan menyediakan tombol ulang jika gagal. Label Tersalin menandai keberhasilan copy saat itu. Verifikasi repositori eksternal dan latihan pemulihan tetap diperlukan.
 
 Pembesaran ext4 membuat snapshot lokal terlebih dahulu. Jumlah alokasi termasuk permintaan yang masih diproses tidak boleh melebihi paket. Disk bersifat sparse. Periksa sisa ruang host dan backup sebelum memperbesar. Batas 10 GiB per situs. Penyusutan tidak diaktifkan karena memerlukan prosedur offline. Jika listrik terputus, periksa ukuran image, loop, filesystem dan catatan SQLite sebelum mengulang.
+
+### Backup dan restore seluruh state panel
+
+`lab/panelstate.py` (terpasang di `/opt/hera/lab/panelstate.py`) membuat snapshot Restic terenkripsi seluruh state panel di `/var/backups/hera-panel`, terpisah dari repositori backup per situs di `/var/backups/hera`. Jalankan sebagai root pada jendela pemeliharaan karena layanan dihentikan sementara:
+
+```sh
+sudo python3 -B /opt/hera/lab/panelstate.py backup
+sudo python3 -B /opt/hera/lab/panelstate.py list
+```
+
+Alat menolak backup bila ada operasi/deployment aktif atau jurnal restore situs, memeriksa SQLite dengan `quick_check`, dan menyalakan kembali hanya layanan yang tadi aktif. Cakupan: database panel dan `/etc/hera`, state agen `/var/lib/hera-agent` termasuk image ext4 volume situs serta konfigurasi PHP/cron/SFTP, datadir MariaDB bersama dan khusus, backup situs `/var/backups/hera` dan backup mail, Git mirror, `/var/lib/hera-mail` + `/etc/hera-mail`, phpMyAdmin, `/etc/letsencrypt`, jail/kunci SFTP, dan `/root/hera-panel-login`. Root runtime PHP (`/var/lib/hera-lab`), metrics monitoring, log situs, dan layanan host-level di luar panel (PowerDNS manual, OpenLiteSpeed) tidak dicakup dan dibuat ulang atau diatur terpisah.
+
+Untuk restore ke host lain: siapkan Ubuntu 24.04, pasang installer HeraPanel dan modul/paket yang sama dengan host sumber, lalu salin folder `/var/backups/hera-panel` (repo + kunci) ke lokasi yang sama di host tujuan dengan kepemilikan root dan izin 0700/0600. Jangan menaruh kunci di Git atau chat. Di host tujuan:
+
+```sh
+sudo python3 -B /opt/hera/lab/panelstate.py --repo /var/backups/hera-panel list
+sudo python3 -B /opt/hera/lab/panelstate.py --repo /var/backups/hera-panel restore --snapshot latest --yes
+```
+
+Restore memvalidasi snapshot di staging lebih dulu, membuat akun situs/database khusus yang diperlukan, dan memetakan ulang kepemilikan berkas berdasarkan nama akun (UID/GID host sumber dapat berbeda) termasuk seluruh isi image ext4 situs. Marker runtime lama dilepas agar agen membangun kembali root PHP sesuai profil RAM host tujuan; state target lama dipindahkan ke `pre-restore-<waktu>` di folder repo. Setelah layanan dimulai, agen merekonsiliasi situs lewat bootcheck dan menulis ulang crontab situs; situs Container memerlukan modul Container/Podman terpasang dan image diimpor ulang. Periksa `journalctl -u hera-agent` dan status situs setelah restore. Backup dari mesin yang sama dapat dipulihkan dengan `--repo` bawaan. Batas: host tujuan harus memakai versi HeraPanel dan modul yang sama; restore lintas host dengan modul email/Container dan seluruh state host belum diuji, dan metrics/log tidak ikut dipulihkan.
 
 ## DNS dan HTTPS
 

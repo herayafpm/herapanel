@@ -160,6 +160,17 @@ fn rows(db: &Connection, sql: &str, a: &Actor) -> Result<Vec<Value>> {
 fn linux_enabled() -> bool {
     cfg!(target_os = "linux") && std::env::var("HERA_PROVISION").as_deref() == Ok("1")
 }
+/// New deployments prefer PHP 8.3 when enabled, otherwise the highest enabled version.
+fn default_php_version(db: &Connection) -> Result<String> {
+    db.query_row(
+        "SELECT version FROM php_versions WHERE enabled=1 ORDER BY CASE WHEN version='8.3' THEN 0 ELSE 1 END, version DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| db_error("deploy.php_version", e))?
+    .ok_or(INVALID)
+}
 
 pub async fn mail_list(State(state): State<Db>, h: HeaderMap) -> Result<Json<Value>> {
     mail_control(state, h, json!({"action":"list"})).await
@@ -817,15 +828,7 @@ fn apply(
             {
                 return Err(INVALID);
             }
-            let php_version: String = db
-                .query_row(
-                    "SELECT version FROM php_versions WHERE enabled=1 ORDER BY CASE WHEN version='8.3' THEN 0 ELSE 1 END, version DESC LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|_| ERR)?
-                .ok_or(INVALID)?;
+            let php_version = default_php_version(db)?;
             let changed=db.execute("INSERT INTO deployments(site,cpu,ram,disk,tasks,php_version) VALUES(?,?,?,?,?,?)
               ON CONFLICT(site) DO UPDATE SET cpu=excluded.cpu,ram=excluded.ram,tasks=excluded.tasks,
               state='queued',generation=generation+1,message=''

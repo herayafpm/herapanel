@@ -33,6 +33,26 @@ fn fixture() -> Db {
 }
 
 #[test]
+fn new_deploy_php_prefers_83_then_highest_enabled() {
+    let db = fixture();
+    let guard = db.lock().unwrap();
+    let conn = &guard.0;
+    assert_eq!(default_php_version(conn).unwrap(), "8.3");
+    conn.execute("UPDATE php_versions SET enabled=0 WHERE version='8.3'", [])
+        .unwrap();
+    assert_eq!(default_php_version(conn).unwrap(), "8.5");
+    conn.execute("UPDATE php_versions SET enabled=0 WHERE version='8.5'", [])
+        .unwrap();
+    assert_eq!(default_php_version(conn).unwrap(), "8.4");
+    conn.execute("UPDATE php_versions SET enabled=0 WHERE version='8.4'", [])
+        .unwrap();
+    assert_eq!(default_php_version(conn).unwrap(), "8.2");
+    conn.execute("UPDATE php_versions SET enabled=0 WHERE version='8.2'", [])
+        .unwrap();
+    assert_eq!(default_php_version(conn).unwrap_err(), INVALID);
+}
+
+#[test]
 fn deleted_site_ids_are_not_reused() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let db = fixture();

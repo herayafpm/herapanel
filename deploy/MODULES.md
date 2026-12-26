@@ -74,5 +74,5 @@ langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` menc
 
 **Belum teruji di lab/VPS:** penerapan PowerDNS otomatis dari dashboard,
 serta modul OpenLiteSpeed/Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
-penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore ke host terpisah, PWA yang
-dipasang di perangkat fisik, dan VM/VPS dengan RAM fisik 1-2 GB (uji batas kernel `mem=1024M`/`2048M` pada VPS 4 GB sudah lulus untuk profil Standard; lihat SERVER-UJI.md).
+penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore lintas host dengan modul email/Container dan seluruh state host (restore state panel Standard + Native lintas host sudah lulus; restore state lengkap dengan Email/Container diuji pada host yang sama), PWA yang
+dipasang di perangkat fisik. Profil RAM fisik 1 GB dan 2 GB sudah diuji di VPS kedua (lihat SERVER-UJI.md).

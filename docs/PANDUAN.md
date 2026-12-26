@@ -132,6 +132,10 @@ Alur lengkap dan batas pengujiannya ada di [panduan staging](../deploy/STAGING.m
 
 Backup file dan database tidak dibekukan pada waktu yang persis sama. **Pulihkan penuh** memulihkan volume, database utama, dan database tambahan situs yang tercatat di snapshot (profil tabel InnoDB dasar; view, trigger, routine, event dan relasi lintas skema ditolak); database tambahan yang tidak ada di snapshot dihapus setelah restore berhasil, sedangkan pengguna database tidak ikut dipulihkan. Persyaratan, batas restore, dan pemulihan eksternal dijelaskan di [backup dan volume](../deploy/OPERASI.md#backup-dan-volume).
 
+### Backup/restore seluruh state panel (operator)
+
+Selain backup per situs, operator dapat membuat snapshot seluruh state panel dengan `sudo python3 -B /opt/hera/lab/panelstate.py backup`, melihat daftar dengan `list`, dan memulihkannya ke host lain yang sudah memasang modul yang sama memakai `restore --snapshot latest --yes`. Alat ini menghentikan layanan sementara, menyimpan database panel, konfigurasi `/etc/hera`, state agen dan volume situs, MariaDB, mail, Git, TLS, serta kredensial login root dalam repositori Restic terenkripsi di `/var/backups/hera-panel`, lalu memetakan ulang UID/GID lintas host saat restore. Rincian cakupan, batasan, dan langkah host tujuan ada di [backup dan restore state panel](../deploy/OPERASI.md#backup-dan-restore-seluruh-state-panel).
+
 ## Volume dan kuota
 
 ![Pengaturan volume situs](screenshots/volume.png)
