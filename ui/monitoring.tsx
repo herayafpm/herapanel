@@ -2,7 +2,7 @@ import { t, stamp } from "./i18n";
 import { Icon } from "./icons";
 import React, { useEffect, useState } from "react";
 import { segments, siteStatus } from "./monitoringLogic";
-import type { AlertRow, BackupStatus, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
+import type { AlertRow, BackupControl, BackupStatus, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
 export type { MonitorReply } from "./monitoringLogic";
 
 const names: Record<string, [string, string]> = {
@@ -47,12 +47,40 @@ function Chart({ metric, points, gap }: { metric: string; points: Point[]; gap: 
   );
 }
 
-function BackupStatusPanel({ backup, now }: { backup: BackupStatus; now: number }) {
+function BackupStatusPanel({ backup, now, controlData, control, onDone }: { backup: BackupStatus; now: number; controlData?: BackupControl | null; control?: (body: object) => Promise<unknown>; onDone?: () => void }) {
+  const [at, setAt] = useState("02:30");
+  const [delay, setDelay] = useState(5);
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const schedule = controlData?.schedule;
+  useEffect(() => {
+    if (schedule) {
+      setAt(schedule.at);
+      setDelay(schedule.delay_minutes);
+    }
+  }, [schedule?.at, schedule?.delay_minutes]);
   if (backup.available === false) {
     return <section aria-label={t("Backup state panel")}><h3>{t("Backup state panel")}</h3><p role="alert">{t("Status backup state panel belum tersedia.")}</p></section>;
   }
   const failed = backup.ok !== true;
   const stale = backup.stale === true;
+  const pending = controlData?.request?.state === "queued" || controlData?.request?.state === "running";
+  async function submit(body: object, label: string) {
+    if (!control) return;
+    setBusy(label);
+    setMessage("");
+    setError("");
+    try {
+      await control(body);
+      setMessage(t("Permintaan dikirim."));
+      onDone?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Permintaan gagal."));
+    } finally {
+      setBusy("");
+    }
+  }
   return (
     <section aria-label={t("Backup state panel")}>
       <h3>{t("Backup state panel")}</h3>
@@ -68,15 +96,29 @@ function BackupStatusPanel({ backup, now }: { backup: BackupStatus; now: number 
           ? t("Salinan offsite berhasil {time}.", { time: clock(backup.offsite.last_success ?? backup.last_attempt ?? now) })
           : t("Salinan offsite gagal: {error}", { error: backup.offsite.error ?? t("tanpa keterangan") })
         : t("Salinan offsite belum dikonfigurasi.")}</p>
+      {control && <div style={{ marginTop: 8 }}>
+        <p><b>{t("Jadwal backup")}:</b> {schedule ? t("Jadwal: {at} UTC, delay acak {delay} menit", { at: schedule.at, delay: schedule.delay_minutes }) : t("Belum tersedia")}</p>
+        {controlData?.request?.message && <p role="status">{t("Permintaan terakhir")}: {controlData.request.message}</p>}
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "end" }}>
+          <button type="button" disabled={!!busy || pending} onClick={() => void submit({ action: "trigger" }, "trigger")}>{t("Jalankan backup sekarang")}</button>
+          <label>{t("Jadwal harian (UTC)")}{" "}<input type="time" value={at} disabled={!!busy} onChange={(e) => setAt(e.target.value)} /></label>
+          <label>{t("Delay acak (menit)")}{" "}<input type="number" min={0} max={60} value={delay} disabled={!!busy} onChange={(e) => setDelay(Math.max(0, Math.min(60, Number(e.target.value) || 0)))} /></label>
+          <button type="button" disabled={!!busy || pending || !/^\d{2}:\d{2}$/.test(at)} onClick={() => void submit({ action: "schedule", at, delay_minutes: delay }, "schedule")}>{t("Simpan jadwal")}</button>
+          <button type="button" disabled={!!busy || pending} onClick={() => void submit({ action: "reset" }, "reset")}>{t("Reset jadwal")}</button>
+        </div>
+      </div>}
     </section>
   );
 }
 
-export function Monitoring({ close, load }: { close: () => void; load: (query: string) => Promise<MonitorReply | null> }) {
+export function Monitoring({ close, load, control }: { close: () => void; load: (query: string) => Promise<MonitorReply | null>; control?: (body: object) => Promise<unknown> }) {
   const [data, setData] = useState<MonitorReply>();
   const [error, fail] = useState("");
   const [scope, pick] = useState<string>();
   const [range, setRange] = useState<"day" | "month">("day");
+  const [revision, setRevision] = useState(0);
   const query = scope ? `?scope=${encodeURIComponent(scope)}&range=${range}` : "";
 
   useEffect(() => {
@@ -95,7 +137,7 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
     void refresh();
     const timer = setInterval(refresh, 10000);   // one poll while this dialog is open
     return () => { active = false; clearInterval(timer); };
-  }, [query]);
+  }, [query, revision]);
 
   const open = data?.alerts.filter((a) => a.resolved === null) ?? [];
   const collector = data?.collector;
@@ -115,7 +157,7 @@ export function Monitoring({ close, load }: { close: () => void; load: (query: s
             {collector.state === "missing" && t("? Belum tersedia: pengumpul belum berjalan atau belum menulis data.")}
             {collector.historyPaused && t(" Riwayat dijeda karena anggaran disk habis. Peringatan tetap berjalan.")}
           </p>
-          {data.backup && <BackupStatusPanel backup={data.backup} now={data.now} />}
+          {data.backup && <BackupStatusPanel backup={data.backup} now={data.now} controlData={data.backup_control} control={control} onDone={() => setRevision((value) => value + 1)} />}
           <h3>{t("Peringatan aktif")}</h3>
           {open.length === 0 ? <p>{t("Tidak ada peringatan aktif.")}</p> : (
             <ul>{open.map((a) => (

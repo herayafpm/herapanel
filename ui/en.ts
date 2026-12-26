@@ -1501,4 +1501,12 @@ export const en: Record<string, string> = {
   "Memuat editor.": "Loading editor.",
   "Tab menu": "Menu tabs",
   "Tab baru": "New tab",
+  "Jadwal backup": "Backup schedule",
+  "Permintaan terakhir": "Last request",
+  "Jalankan backup sekarang": "Run backup now",
+  "Jadwal harian (UTC)": "Daily schedule (UTC)",
+  "Delay acak (menit)": "Random delay (minutes)",
+  "Reset jadwal": "Reset schedule",
+  "Permintaan dikirim.": "Request sent.",
+  "Jadwal: {at} UTC, delay acak {delay} menit": "Schedule: {at} UTC, random delay {delay} minutes",
 };

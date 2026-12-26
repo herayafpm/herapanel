@@ -52,6 +52,7 @@ OFFSITE_REPO = Path('/etc/hera/herastate.repository')
 OFFSITE_PASSWORD = Path('/etc/hera/herastate.password')
 TIMER_UNIT = 'hera-state-backup.timer'
 TIMER_DROPIN = Path('/etc/systemd/system/hera-state-backup.timer.d/10-schedule.conf')
+TIMER_STAMP = Path('/var/lib/systemd/timers') / ('stamp-' + TIMER_UNIT)
 DEFAULT_ROOT = Path('/var/backups/hera-panel')
 MANIFEST = '/var/lib/hera-panel/panel-state.json'
 DB_SOCKET = '/run/hera-db/mariadb.sock'
@@ -1276,6 +1277,15 @@ def timer_dropin_text(at, delay_minutes):
             f'RandomizedDelaySec={delay_minutes}m\n')
 
 
+def touch_timer_stamp():
+    """Mark the timer as freshly triggered so Persistent=true does not catch up a newly chosen earlier time today."""
+    try:
+        TIMER_STAMP.parent.mkdir(parents=True, exist_ok=True)
+        TIMER_STAMP.touch()
+    except OSError as exc:
+        print('PERINGATAN: gagal memperbarui stempel timer backup: ' + str(exc), file=sys.stderr)
+
+
 def cmd_schedule(at=None, delay_minutes=None, reset=False):
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
     existing = ''
@@ -1283,22 +1293,27 @@ def cmd_schedule(at=None, delay_minutes=None, reset=False):
         existing = TIMER_DROPIN.read_text(encoding='utf-8')
     if reset:
         previous = TIMER_DROPIN.read_bytes() if TIMER_DROPIN.exists() else None
-        if TIMER_DROPIN.is_symlink() or TIMER_DROPIN.is_file():
-            TIMER_DROPIN.unlink()
-        elif TIMER_DROPIN.exists():
+        if TIMER_DROPIN.exists() and not TIMER_DROPIN.is_file():
             fail('Drop-in jadwal timer bukan berkas biasa.')
+        was_active = unit_active(TIMER_UNIT)
+        if was_active:
+            systemctl('stop', TIMER_UNIT, check=True, timeout=60)
         try:
+            if TIMER_DROPIN.is_symlink() or TIMER_DROPIN.is_file():
+                TIMER_DROPIN.unlink()
+            touch_timer_stamp()
             systemctl('daemon-reload', check=True, timeout=60)
-            if not unit_active(TIMER_UNIT):
+            if was_active:
                 systemctl('start', TIMER_UNIT, check=True, timeout=60)
         except BaseException:
             if previous is not None:
                 TIMER_DROPIN.parent.mkdir(parents=True, exist_ok=True)
                 TIMER_DROPIN.write_bytes(previous)
                 TIMER_DROPIN.chmod(0o644)
-                systemctl('daemon-reload', check=False, timeout=60)
-                if not unit_active(TIMER_UNIT):
-                    systemctl('start', TIMER_UNIT, check=False, timeout=60)
+            touch_timer_stamp()
+            systemctl('daemon-reload', check=False, timeout=60)
+            if was_active:
+                systemctl('start', TIMER_UNIT, check=False, timeout=60)
             raise
         result = {'reset': True, 'dropin': str(TIMER_DROPIN), 'active': unit_active(TIMER_UNIT)}
         print(json.dumps(result, indent=2))
@@ -1323,6 +1338,9 @@ def cmd_schedule(at=None, delay_minutes=None, reset=False):
         fail('Drop-in jadwal timer bukan berkas biasa.')
     TIMER_DROPIN.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(TIMER_DROPIN.parent, 0o755)
+    was_active = unit_active(TIMER_UNIT)
+    if was_active:
+        systemctl('stop', TIMER_UNIT, check=True, timeout=60)
     fd, temporary = tempfile.mkstemp(prefix='.schedule-', dir=TIMER_DROPIN.parent)
     try:
         os.fchmod(fd, 0o644)
@@ -1333,8 +1351,9 @@ def cmd_schedule(at=None, delay_minutes=None, reset=False):
             os.fsync(out.fileno())
         os.replace(temporary, TIMER_DROPIN)
         try:
+            touch_timer_stamp()
             systemctl('daemon-reload', check=True, timeout=60)
-            if not unit_active(TIMER_UNIT):
+            if was_active:
                 systemctl('start', TIMER_UNIT, check=True, timeout=60)
         except BaseException:
             if previous is None:
@@ -1342,8 +1361,9 @@ def cmd_schedule(at=None, delay_minutes=None, reset=False):
             else:
                 TIMER_DROPIN.write_bytes(previous)
                 TIMER_DROPIN.chmod(0o644)
+            touch_timer_stamp()
             systemctl('daemon-reload', check=False, timeout=60)
-            if not unit_active(TIMER_UNIT):
+            if was_active:
                 systemctl('start', TIMER_UNIT, check=False, timeout=60)
             raise
     finally:

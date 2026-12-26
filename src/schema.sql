@@ -192,3 +192,17 @@ CREATE TABLE IF NOT EXISTS module_plans(
  result TEXT NOT NULL DEFAULT '{}',
  created INTEGER NOT NULL DEFAULT (unixepoch())
 );
+
+-- Admin requests from the Monitoring page for panel state backup control. The root agent
+-- validates and executes them (trigger service or update the timer drop-in), then records the result.
+CREATE TABLE IF NOT EXISTS backup_controls(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id),
+ action TEXT NOT NULL CHECK(action IN ('trigger','schedule','reset')),
+ at TEXT,
+ delay_minutes INTEGER,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','done','error')),
+ message TEXT NOT NULL DEFAULT '',
+ created INTEGER NOT NULL DEFAULT (unixepoch()),
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);

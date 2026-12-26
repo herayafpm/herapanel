@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod dedicated;
 pub mod github;
 pub mod hooks;

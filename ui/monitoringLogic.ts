@@ -14,6 +14,19 @@ export type BackupStatus = {
   hostname?: string | null;
   offsite?: { configured: boolean; ok: boolean | null; last_success: number | null; error: string | null };
 };
+export type BackupControlRequest = {
+  action: "trigger" | "schedule" | "reset";
+  state: "queued" | "running" | "done" | "error";
+  at?: string | null;
+  delay_minutes?: number | null;
+  message?: string;
+  created?: number;
+  updated?: number;
+};
+export type BackupControl = {
+  schedule?: { at: string; delay_minutes: number };
+  request?: BackupControlRequest | null;
+};
 export type MonitorReply = {
   now: number;
   collector: { state: "ok" | "stale" | "missing"; last: number | null; historyPaused?: boolean };
@@ -22,6 +35,7 @@ export type MonitorReply = {
   totals: { cpu_pct: number; mem_mib: number } | null;
   alerts: AlertRow[];
   backup?: BackupStatus | null;
+  backup_control?: BackupControl | null;
   series?: { range: "day" | "month"; since: number | null; metrics: Record<string, Point[]> };
 };
 

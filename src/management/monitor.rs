@@ -145,6 +145,11 @@ fn snapshot(
     } else {
         None
     };
+    let backup_control = if admin {
+        Some(super::backup::control_view(panel))
+    } else {
+        None
+    };
     let visible = |scope: &str| {
         (scope == "server" && admin)
             || scope_site(scope).is_some_and(|id| sites.iter().any(|s| s["id"] == id))
@@ -157,7 +162,8 @@ fn snapshot(
     let Some(db) = open(metrics) else {
         return Ok(
             json!({"now": now, "collector": {"state": "missing", "last": null},
-            "server": null, "sites": [], "totals": null, "alerts": [], "backup": backup}),
+            "server": null, "sites": [], "totals": null, "alerts": [], "backup": backup,
+            "backup_control": backup_control}),
         );
     };
     let meta = |key: &str| -> Option<i64> {
@@ -263,6 +269,7 @@ fn snapshot(
         "totals": {"cpu_pct": cpu, "mem_mib": mem},
         "alerts": alerts,
         "backup": backup,
+        "backup_control": backup_control,
     });
     if let Some(scope) = &query.scope {
         reply["series"] = series(&db, scope, query.range.as_deref().unwrap_or("day"), now)?;

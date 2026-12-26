@@ -455,6 +455,73 @@ for bad_at in ('24:00', '3:5', '03:60', 'abc', ''):
 for bad_delay in (-1, 61, '5', True):
     expect_value_error(lambda bad_delay=bad_delay: panelstate.timer_dropin_text('02:30', bad_delay), 'Delay')
 
+# Schedule and trigger CLI: drop-in rollback on systemctl failure and trigger status handling.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-schedule-') as temp:
+    dropin = Path(temp) / 'timer.d' / '10-schedule.conf'
+    calls = []
+
+    def fake_systemctl(*args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(returncode=0)
+
+    base_patches = [
+        patch.object(panelstate, 'TIMER_DROPIN', dropin),
+        patch.object(panelstate, 'TIMER_STAMP', Path(temp) / 'stamp'),
+        patch.object(panelstate.os, 'geteuid', create=True, return_value=0),
+        patch.object(panelstate.os, 'fchown', lambda *args: None),
+        patch.object(panelstate, 'unit_active', return_value=True),
+        patch.object(panelstate, 'run', return_value=SimpleNamespace(stdout=b'NextElapseUSecRealtime=next', returncode=0)),
+    ]
+    with base_patches[0], base_patches[1], base_patches[2], base_patches[3], base_patches[4], base_patches[5], \
+         patch.object(panelstate, 'systemctl', side_effect=fake_systemctl):
+        result = panelstate.cmd_schedule('03:15', 2)
+        assert result['at'] == '03:15' and result['delay_minutes'] == 2 and result['active'] is True
+        assert dropin.read_text() == panelstate.timer_dropin_text('03:15', 2)
+        assert ('daemon-reload',) in calls and not any(call[:2] == ('restart', 'hera-state-backup.timer') for call in calls)
+    original = dropin.read_text()
+
+    def failing_reload(*args, **kwargs):
+        if args == ('daemon-reload',):
+            raise RuntimeError('boom reload')
+        return SimpleNamespace(returncode=0)
+
+    with base_patches[0], base_patches[1], base_patches[2], base_patches[3], base_patches[4], base_patches[5], \
+         patch.object(panelstate, 'systemctl', side_effect=failing_reload):
+        try:
+            panelstate.cmd_schedule('04:20', 1)
+        except RuntimeError as exc:
+            assert 'boom reload' in str(exc)
+        else:
+            raise AssertionError('expected reload failure')
+    assert dropin.read_text() == original, 'failed schedule change must restore previous drop-in'
+
+    with base_patches[0], base_patches[1], base_patches[2], base_patches[3], base_patches[4], base_patches[5], \
+         patch.object(panelstate, 'systemctl', side_effect=failing_reload):
+        try:
+            panelstate.cmd_schedule(reset=True)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('expected reset failure')
+    assert dropin.read_text() == original, 'failed reset must restore previous drop-in'
+    with base_patches[0], base_patches[1], base_patches[2], base_patches[3], base_patches[4], base_patches[5], \
+         patch.object(panelstate, 'systemctl', side_effect=fake_systemctl):
+        result = panelstate.cmd_schedule(reset=True)
+        assert result['reset'] is True and not dropin.exists()
+    ok_run = [SimpleNamespace(returncode=0, stdout=b'', stderr=b''),
+              SimpleNamespace(returncode=0, stdout=b'Result=success\nExecMainStatus=0\n', stderr=b'')]
+    with base_patches[2], patch.object(panelstate, 'run', side_effect=ok_run):
+        panelstate.cmd_trigger()
+    bad_run = [SimpleNamespace(returncode=1, stdout=b'', stderr=b'gagal'),
+               SimpleNamespace(returncode=0, stdout=b'Result=exit-code\nExecMainStatus=1\n', stderr=b'')]
+    with base_patches[2], patch.object(panelstate, 'run', side_effect=bad_run):
+        try:
+            panelstate.cmd_trigger()
+        except ValueError as exc:
+            assert 'Layanan backup state gagal dijalankan.' in str(exc)
+        else:
+            raise AssertionError('expected trigger failure')
+
 # Pre-restore retention keeps the newest N folders, always protecting the current copy, and 0 keeps all.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-pre-') as temp:
     repo = Path(temp)

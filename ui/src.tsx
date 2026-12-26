@@ -1028,7 +1028,7 @@ function Dashboard({
   else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
   else if (pickTab !== null) subpage = <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />;
   else if (modulesOpen) subpage = <Modules tabId={activeTabId} close={() => showModules(false)} />;
-  else if (monitoring) subpage = <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} />;
+  else if (monitoring) subpage = <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} control={(body) => api("backup", body)} />;
   else if (mail && me.mail) subpage = <MailSettings tabId={activeTabId} admin={admin} webmail={me.webmail} backups={backups} setBackups={setBackups} close={() => showMail(false)} request={(body) => api("mail", body)} />;
   else if (mfaOpen) subpage = <MfaSettings enabled={!!me.mfa} close={() => { showMfa(false); request("me"); }} changed={() => request("me")} expired={() => { seq.current++; showMfa(false); passwordExit(false); }} />;
   else if (passwordOpen) subpage = <PasswordSettings close={() => showPassword(false)} complete={() => { seq.current++; passwordExit(true); }} expired={() => { seq.current++; passwordExit(false); }} />;

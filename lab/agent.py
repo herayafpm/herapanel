@@ -489,6 +489,45 @@ def backup_task(db,site):
     siteops.run_scheduled(site)
 
 
+def backup_control_task(db):
+    """Execute one queued admin request from the Monitoring page: trigger the backup service or update the timer."""
+    row = db.execute("SELECT id,action,at,delay_minutes FROM backup_controls WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+    if not row:
+        return
+    claimed = db.execute("UPDATE backup_controls SET state='running',message='',updated=unixepoch() WHERE id=? AND state='queued'", (row['id'],)).rowcount
+    if claimed != 1:
+        return
+    state, message = 'done', ''
+    try:
+        if row['action'] == 'trigger':
+            result = subprocess.run(['systemctl', 'start', '--no-block', 'hera-state-backup.service'],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout).decode(errors='replace').strip()[:200]
+                raise RuntimeError(detail or 'Gagal memulai layanan backup.')
+            message = 'Permintaan backup dikirim; status diperbarui setelah layanan selesai.'
+        elif row['action'] in ('schedule', 'reset'):
+            argv = [sys.executable, '-B', '/opt/hera/lab/panelstate.py', 'schedule']
+            if row['action'] == 'schedule':
+                at = row['at'] or ''
+                delay = row['delay_minutes']
+                if not re.fullmatch(r'(?:[01]?\d|2[0-3]):[0-5]\d', at) or type(delay) is not int or not 0 <= delay <= 60:
+                    raise ValueError('Jadwal backup tidak valid.')
+                argv += ['--at', at, '--delay-minutes', str(delay)]
+            else:
+                argv.append('--reset')
+            result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout).strip()
+                raise RuntimeError(detail[-300:] if detail else 'Perintah jadwal gagal.')
+            message = 'Jadwal backup disimpan.' if row['action'] == 'schedule' else 'Jadwal backup dikembalikan ke bawaan.'
+        else:
+            raise ValueError('Aksi backup tidak dikenal.')
+    except Exception as exc:
+        state, message = 'error', str(exc)[:300]
+    db.execute("UPDATE backup_controls SET state=?,message=?,updated=unixepoch() WHERE id=?", (state, message, row['id']))
+
+
 def webhook_task(db,pending,site):
     def reload(site):
         routes(db)
@@ -541,6 +580,7 @@ def main():
     downloads.start(dbpath, query, descriptor, siterestore.maintenance)
     github_bridge.start(dbpath, query, descriptor)
     booted, probe_at, give_up = False, 0, time.time() + 180
+    control_cleanup = time.time()
     catalog, refreshed = modules.load_catalog(), 0
     # Only this loop decides what starts. Each site runs one task at a time in the pool, so a slow
     # restore or install for one customer no longer blocks the others.
@@ -582,6 +622,14 @@ def main():
         wanted = webhook.due(db,query,descriptor,siterestore.maintenance,lambda name: pool.can(name,'heavy'))
         if wanted and webhook.claim(db,wanted[0]):
             pool.submit(wanted[1]['linux_user'],'heavy',webhook_task,wanted[0],wanted[1],done=release_routes)
+        try:
+            backup_control_task(db)
+            if time.time() - control_cleanup > 3600:
+                control_cleanup = time.time()
+                db.execute("DELETE FROM backup_controls WHERE created<unixepoch()-604800 AND state IN ('done','error')")
+        except Exception as exc:
+            traceback.print_exc()
+            obs.event('error', 'agent.backup_control_failed', error=str(exc))
         try:    # Module Manager: planning and status only, the server is never changed from here
             module_state = modules.load_state()
             modules.process(db,catalog,module_state,lambda: modules.usage_from_db(db))
