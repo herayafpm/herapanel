@@ -16,8 +16,10 @@ import siterestore  # noqa: E402
 tmp = Path(tempfile.mkdtemp())
 purge.ROOT, purge.BASE, purge.UNITS = tmp / 'state', tmp / 'base', tmp / 'units'
 purge.CONTAINER_UNITS, purge.TMPFILES, purge.RUN, purge.SITES = tmp / 'containers', tmp / 'tmpfiles', tmp / 'run', tmp / 'srv'
+purge.ETC = tmp / 'etc-hera'
+purge.GIT = tmp / 'git'
 siteops.ROOT = siterestore.ROOT = purge.ROOT
-for folder in (purge.ROOT, purge.BASE / 'php', purge.UNITS, purge.TMPFILES, purge.RUN, purge.SITES):
+for folder in (purge.ROOT, purge.BASE / 'php', purge.UNITS, purge.TMPFILES, purge.RUN, purge.SITES, purge.ETC, purge.GIT):
     folder.mkdir(parents=True)
 
 commands, sql, backups, users, mount = [], [], [], {}, {'on': True}
@@ -75,7 +77,9 @@ def make(site_id, installed=True):
                  purge.UNITS / f'srv-hera-sites-{name}.mount', purge.TMPFILES / f'hera-{name}.conf',
                  purge.CONTAINER_UNITS / str(5000 + site_id) / f'hera-{name}.container',
                  purge.UNITS / f'user-{5000 + site_id}.slice.d' / 'hera.conf',
-                 purge.RUN / name / 'php.sock', purge.BASE / 'php' / name / 'app' / 'index.php'):
+                 purge.RUN / name / 'php.sock', purge.BASE / 'php' / name / 'app' / 'index.php',
+                 purge.ETC / f'{name}.redirects', purge.ETC / 'tls' / name / 'fullchain.pem',
+                 purge.ETC / 'tls' / name / 'privkey.pem', purge.GIT / name / 'config'):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('x')
     return site
@@ -93,7 +97,7 @@ def check(condition, message):
 def remaining(site):
     name = site['linux_user']
     found = [p for p in purge.ROOT.glob(name + '.*')]
-    for root in (purge.UNITS, purge.TMPFILES, purge.RUN, purge.BASE / 'php', purge.CONTAINER_UNITS):
+    for root in (purge.UNITS, purge.TMPFILES, purge.RUN, purge.BASE / 'php', purge.CONTAINER_UNITS, purge.ETC, purge.GIT):
         found += [p for p in root.rglob('*') if re.search(re.escape(name) + r'(?![0-9])', str(p)) and p.is_file()]
     return found
 

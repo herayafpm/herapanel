@@ -411,6 +411,50 @@ with patch.object(panelstate, 'pwd', SimpleNamespace(getpwnam=fake_getpwnam)), \
 assert any('UID tidak cocok' in warning for warning in warnings), warnings
 assert calls == [], calls
 
+# Offsite copy with retention prunes the destination repository and keeps the copied snapshot.
+calls = []
+
+
+def fake_offsite_retention(*args, **kwargs):
+    calls.append(args)
+    if args[:2] == ('snapshots', '--json'):
+        return SimpleNamespace(stdout=json.dumps([{'id': 'd' * 64, 'original': snap}]).encode(), returncode=0)
+    return SimpleNamespace(stdout=b'', returncode=0)
+
+
+with patch.object(panelstate, 'check_repo_root', return_value=('/local/repo', '/local/key')), \
+     patch.object(panelstate, 'offsite_cmd', side_effect=fake_offsite_retention):
+    result = panelstate.offsite_copy('/local', snap, keep=2)
+assert result == {'configured': True, 'ok': True, 'snapshot': snap, 'error': None}
+assert calls[0][:2] == ('copy', '--from-repo')
+assert ('forget', '--prune', '--tag', 'hera-panel-state', '--keep-last', '2') in calls, calls
+expect_value_error(lambda: panelstate.offsite_copy('/local', snap, keep=-1), 'Retensi offsite')
+expect_value_error(lambda: panelstate.offsite_copy('/local', snap, keep='2'), 'Retensi offsite')
+counts = {'snapshots': 0}
+
+
+def fake_offsite_removed(*args, **kwargs):
+    if args[:2] == ('snapshots', '--json'):
+        counts['snapshots'] += 1
+        rows = [{'id': 'd' * 64, 'original': snap}] if counts['snapshots'] == 1 else []
+        return SimpleNamespace(stdout=json.dumps(rows).encode(), returncode=0)
+    return SimpleNamespace(stdout=b'', returncode=0)
+
+
+with patch.object(panelstate, 'check_repo_root', return_value=('/local/repo', '/local/key')), \
+     patch.object(panelstate, 'offsite_cmd', side_effect=fake_offsite_removed):
+    expect_value_error(lambda: panelstate.offsite_copy('/local', snap, keep=1),
+                       'tidak ditemukan di repositori offsite setelah retensi')
+
+# Timer schedule drop-in formatting and validation.
+assert panelstate.timer_dropin_text('3:05', 0) == (
+    '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:05:00 UTC\nRandomizedDelaySec=0m\n')
+assert 'OnCalendar=*-*-* 23:59:00 UTC' in panelstate.timer_dropin_text('23:59', 60)
+for bad_at in ('24:00', '3:5', '03:60', 'abc', ''):
+    expect_value_error(lambda bad_at=bad_at: panelstate.timer_dropin_text(bad_at, 5), 'Waktu')
+for bad_delay in (-1, 61, '5', True):
+    expect_value_error(lambda bad_delay=bad_delay: panelstate.timer_dropin_text('02:30', bad_delay), 'Delay')
+
 # Pre-restore retention keeps the newest N folders, always protecting the current copy, and 0 keeps all.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-pre-') as temp:
     repo = Path(temp)

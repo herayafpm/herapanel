@@ -7,7 +7,7 @@ Situs yang sudah dipasang di WSL tidak langsung dihapus. Pemiliknya, reseller at
 | Tahap | Yang terjadi |
 | --- | --- |
 | Menunggu (7 hari) | Situs dihentikan dan rutenya dilepas. Data, database, akun Linux dan volume tetap ada. Pemilik, reseller yang berwenang atau admin dapat **Batalkan penghapusan**, lalu situs berjalan kembali. File Manager, Kelola, kuota, dan jeda/aktifkan dikunci selama menunggu. Slot paket tetap terpakai. |
-| Pembersihan | Setelah batas waktu, agen menghentikan situs, membuat **backup akhir**, lalu menghapus unit systemd/Podman, mount dan image volume, database dan penggunanya, root PHP, soket, aturan tmpfiles dan akun Linux. Tahap ini tidak bisa dibatalkan. Baris `sites` dan `deployments` dihapus paling akhir. |
+| Pembersihan | Setelah batas waktu, agen menghentikan situs, membuat **backup akhir**, lalu menghapus unit systemd/Podman, mount dan image volume, database dan penggunanya, root PHP, soket, aturan tmpfiles, akun Linux, berkas redirect `/etc/hera/<nama>.redirects`, sertifikat `/etc/hera/tls/<nama>`, dan mirror Git `/var/lib/hera-git/<nama>`. Tahap ini tidak bisa dibatalkan. Baris `sites` dan `deployments` dihapus paling akhir. |
 | Gagal | Bila satu langkah gagal, panel menampilkan langkahnya. Backup akhir yang sudah dibuat tidak diulang dan tidak ada yang dihapus tanpa backup. Admin menekan **Ulangi pembersihan**. Langkah yang sudah selesai dilewati dengan aman. |
 
 Admin dapat memilih **Hapus sekarang** untuk melewati masa tunggu. Backup akhir tetap dibuat. Reseller dan pelanggan tidak dapat melewati masa tunggu. Situs yang belum dipasang (tanpa penerapan di WSL) langsung dihapus dari panel setelah konfirmasi yang sama.
@@ -24,7 +24,7 @@ Kegagalan yang bersifat tetap (misalnya kuota tidak valid) ikut diulang tiga kal
 
 ## Pengujian
 
-Tanpa root dan tanpa layanan: `python3 -B tests/site-purge.py`, `python3 -B tests/agent-delete.py` dan `cargo test` (aturan peran, konfirmasi dan batal ada di `management_tests.rs`).
+Tanpa root dan tanpa layanan: `python3 -B tests/site-purge.py` (termasuk pembersihan redirect, TLS dan mirror Git), `python3 -B tests/agent-delete.py` dan `cargo test` (aturan peran, konfirmasi dan batal ada di `management_tests.rs`).
 
 Pada 21 Desember 2026, `tests/wsl-purge.py` lulus di lab WSL untuk fixture PHP Native dan Container: masa tunggu dan pembatalan, backup akhir Restic, penghapusan akun dan database, mount, image dan unit, serta ID situs yang berbeda setelah penghapusan. Tes membuat situs dan menghapusnya permanen; jalankan hanya pada lab khusus yang diizinkan. Repositori backup fixture tetap disimpan. Reboot tepat di tengah pembersihan masih belum diuji di lab.
 

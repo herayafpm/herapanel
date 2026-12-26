@@ -50,6 +50,8 @@ LOCK_PATH = '/run/hera-state-backup.lock'
 STATUS_PATH = Path('/var/lib/hera-panel/panel-backup-status.json')
 OFFSITE_REPO = Path('/etc/hera/herastate.repository')
 OFFSITE_PASSWORD = Path('/etc/hera/herastate.password')
+TIMER_UNIT = 'hera-state-backup.timer'
+TIMER_DROPIN = Path('/etc/systemd/system/hera-state-backup.timer.d/10-schedule.conf')
 DEFAULT_ROOT = Path('/var/backups/hera-panel')
 MANIFEST = '/var/lib/hera-panel/panel-state.json'
 DB_SOCKET = '/run/hera-db/mariadb.sock'
@@ -155,14 +157,24 @@ def offsite_init():
     return 0
 
 
-def offsite_copy(repo_root, snapshot):
+def offsite_copy(repo_root, snapshot, keep=0):
     require(isinstance(snapshot, str) and re.fullmatch(r'[a-f0-9]{64}', snapshot) is not None, 'Snapshot tidak valid.')
+    require(type(keep) is int and 0 <= keep <= 100, 'Retensi offsite tidak valid.')
     repo, key = check_repo_root(repo_root)
     offsite_cmd('copy', '--from-repo', str(repo), '--from-password-file', str(key), snapshot, timeout=1800)
-    rows = json.loads(offsite_cmd('snapshots', '--json', '--tag', TAG, timeout=120).stdout or b'[]')
-    require(isinstance(rows, list) and any(isinstance(row, dict) and (row.get('id') == snapshot or row.get('original') == snapshot)
-                                            for row in rows),
-            'Snapshot tidak ditemukan di repositori offsite setelah copy.')
+
+    def listed():
+        rows = json.loads(offsite_cmd('snapshots', '--json', '--tag', TAG, timeout=120).stdout or b'[]')
+        require(isinstance(rows, list), 'Daftar snapshot offsite tidak valid.')
+        return [row for row in rows if isinstance(row, dict)]
+
+    def present(rows):
+        return any(row.get('id') == snapshot or row.get('original') == snapshot for row in rows)
+
+    require(present(listed()), 'Snapshot tidak ditemukan di repositori offsite setelah copy.')
+    if keep:
+        offsite_cmd('forget', '--prune', '--tag', TAG, '--keep-last', str(keep), timeout=1800)
+        require(present(listed()), 'Snapshot tidak ditemukan di repositori offsite setelah retensi.')
     return {'configured': True, 'ok': True, 'snapshot': snapshot, 'error': None}
 
 
@@ -678,7 +690,7 @@ def backup(repo_root=DEFAULT_ROOT, keep=0):
             if OFFSITE_REPO.exists() or OFFSITE_REPO.is_symlink() \
                     or OFFSITE_PASSWORD.exists() or OFFSITE_PASSWORD.is_symlink():
                 try:
-                    offsite_result = offsite_copy(repo_root, snapshot)
+                    offsite_result = offsite_copy(repo_root, snapshot, keep)
                 except Exception as exc:
                     offsite_result = {'configured': True, 'ok': False, 'error': str(exc)[:500]}
                     info['warning'] = (info.get('warning', '') + ' ' if info.get('warning') else '') + \
@@ -1140,6 +1152,7 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
     with state_lock():
         check_repo_root(repo_root)
+        check_idle()
         snap = select_snapshot(repo_root, snapshot)
         if not assume_yes:
             if not sys.stdin.isatty():
@@ -1170,7 +1183,22 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
             images, _dedicated = prepare_accounts(stage, manifest)
             remap_stage(stage, manifest, images)
             # Everything has been validated; only now put the target into maintenance.
-            stop_all_units()
+            active_units = [name for name in loaded_units() if unit_active(name)]
+            active_containers = active_container_units()
+            try:
+                stop_all_units()
+            except BaseException as stop_error:
+                print('PERINGATAN: gagal menghentikan layanan sebelum restore; memulihkan layanan lama: '
+                      + str(stop_error), file=sys.stderr)
+                try:
+                    start_unit_list(active_units)
+                    start_container_units(active_containers)
+                    reapply_host_state()
+                except Exception as recover_error:
+                    print('PERINGATAN: pemulihan layanan lama setelah gagal stop juga gagal: '
+                          + str(recover_error), file=sys.stderr)
+                    traceback.print_exc()
+                raise
             pre_root = Path(repo_root) / ('pre-restore-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
             if pre_root.exists():
                 pre_root = pre_root.with_name(pre_root.name + '-' + secrets.token_hex(3))
@@ -1239,11 +1267,112 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
                 shutil.rmtree(stage, ignore_errors=True)
 
 
-def cmd_offsite_copy(repo_root=DEFAULT_ROOT, snapshot='latest'):
+def timer_dropin_text(at, delay_minutes):
+    require(isinstance(at, str) and re.fullmatch(r'(?:[01]?\d|2[0-3]):[0-5]\d', at) is not None,
+            'Waktu harus format HH:MM UTC.')
+    require(type(delay_minutes) is int and 0 <= delay_minutes <= 60, 'Delay harus 0-60 menit.')
+    hour, minute = (int(part) for part in at.split(':'))
+    return (f'[Timer]\nOnCalendar=\nOnCalendar=*-*-* {hour:02d}:{minute:02d}:00 UTC\n'
+            f'RandomizedDelaySec={delay_minutes}m\n')
+
+
+def cmd_schedule(at=None, delay_minutes=None, reset=False):
+    require(os.geteuid() == 0, 'Jalankan sebagai root.')
+    existing = ''
+    if TIMER_DROPIN.is_file() and not TIMER_DROPIN.is_symlink():
+        existing = TIMER_DROPIN.read_text(encoding='utf-8')
+    if reset:
+        previous = TIMER_DROPIN.read_bytes() if TIMER_DROPIN.exists() else None
+        if TIMER_DROPIN.is_symlink() or TIMER_DROPIN.is_file():
+            TIMER_DROPIN.unlink()
+        elif TIMER_DROPIN.exists():
+            fail('Drop-in jadwal timer bukan berkas biasa.')
+        try:
+            systemctl('daemon-reload', check=True, timeout=60)
+            if not unit_active(TIMER_UNIT):
+                systemctl('start', TIMER_UNIT, check=True, timeout=60)
+        except BaseException:
+            if previous is not None:
+                TIMER_DROPIN.parent.mkdir(parents=True, exist_ok=True)
+                TIMER_DROPIN.write_bytes(previous)
+                TIMER_DROPIN.chmod(0o644)
+                systemctl('daemon-reload', check=False, timeout=60)
+                if not unit_active(TIMER_UNIT):
+                    systemctl('start', TIMER_UNIT, check=False, timeout=60)
+            raise
+        result = {'reset': True, 'dropin': str(TIMER_DROPIN), 'active': unit_active(TIMER_UNIT)}
+        print(json.dumps(result, indent=2))
+        return result
+    if at is None and delay_minutes is None:
+        show = run(['systemctl', 'show', TIMER_UNIT, '-p', 'ActiveState', '-p', 'TimersCalendar',
+                    '-p', 'RandomizedDelaySec', '-p', 'NextElapseUSecRealtime'], check=False, timeout=30)
+        result = {'dropin': str(TIMER_DROPIN), 'dropin_text': existing,
+                  'systemd': show.stdout.decode(errors='replace').strip().splitlines()}
+        print(json.dumps(result, indent=2))
+        return result
+    if at is None:
+        match = re.search(r'OnCalendar=\*-\*-\* (\d{2}):(\d{2}):00 UTC', existing)
+        require(match is not None, 'Jadwal saat ini tidak terbaca; sertakan --at HH:MM.')
+        at = match.group(1) + ':' + match.group(2)
+    if delay_minutes is None:
+        match = re.search(r'RandomizedDelaySec=(\d+)m', existing)
+        delay_minutes = int(match.group(1)) if match else 5
+    text = timer_dropin_text(at, delay_minutes)
+    previous = TIMER_DROPIN.read_bytes() if TIMER_DROPIN.exists() else None
+    if TIMER_DROPIN.is_symlink() or (TIMER_DROPIN.exists() and not TIMER_DROPIN.is_file()):
+        fail('Drop-in jadwal timer bukan berkas biasa.')
+    TIMER_DROPIN.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(TIMER_DROPIN.parent, 0o755)
+    fd, temporary = tempfile.mkstemp(prefix='.schedule-', dir=TIMER_DROPIN.parent)
+    try:
+        os.fchmod(fd, 0o644)
+        os.fchown(fd, 0, 0)
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, TIMER_DROPIN)
+        try:
+            systemctl('daemon-reload', check=True, timeout=60)
+            if not unit_active(TIMER_UNIT):
+                systemctl('start', TIMER_UNIT, check=True, timeout=60)
+        except BaseException:
+            if previous is None:
+                TIMER_DROPIN.unlink(missing_ok=True)
+            else:
+                TIMER_DROPIN.write_bytes(previous)
+                TIMER_DROPIN.chmod(0o644)
+            systemctl('daemon-reload', check=False, timeout=60)
+            if not unit_active(TIMER_UNIT):
+                systemctl('start', TIMER_UNIT, check=False, timeout=60)
+            raise
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+    result = {'at': at, 'delay_minutes': delay_minutes, 'dropin': str(TIMER_DROPIN),
+              'active': unit_active(TIMER_UNIT), 'next': run(
+                  ['systemctl', 'show', TIMER_UNIT, '-p', 'NextElapseUSecRealtime'], check=False, timeout=30
+              ).stdout.decode(errors='replace').strip()}
+    print(json.dumps(result, indent=2))
+    return result
+
+
+def cmd_trigger():
+    require(os.geteuid() == 0, 'Jalankan sebagai root.')
+    result = run(['systemctl', 'start', 'hera-state-backup.service'], check=False, timeout=7200)
+    details = run(['systemctl', 'show', 'hera-state-backup.service', '-p', 'Result', '-p', 'ExecMainStatus',
+                   '-p', 'ExecMainExitTimestamp'], check=False, timeout=30).stdout.decode(errors='replace').strip().splitlines()
+    print(json.dumps({'service': 'hera-state-backup.service', 'returncode': result.returncode, 'details': details}, indent=2))
+    require(result.returncode == 0, 'Layanan backup state gagal dijalankan.')
+
+
+def cmd_offsite_copy(repo_root=DEFAULT_ROOT, snapshot='latest', keep=0):
     with state_lock():
         check_repo_root(repo_root)
         snap = select_snapshot(repo_root, snapshot)
-        result = offsite_copy(repo_root, snap)
+        result = offsite_copy(repo_root, snap, keep)
         status = read_status()
         if status:
             previous = read_status()
@@ -1269,6 +1398,13 @@ def main(argv=None):
     sub.add_parser('offsite-init', help='inisialisasi repositori Restic offsite dari konfigurasi /etc/hera')
     copy_parser = sub.add_parser('offsite-copy', help='salin satu snapshot lokal ke repositori offsite')
     copy_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
+    copy_parser.add_argument('--keep', type=int, default=0,
+                             help='sisakan N snapshot terbaru di repositori offsite (0 = semua)')
+    schedule_parser = sub.add_parser('schedule', help='tampilkan atau atur jadwal harian timer backup state (UTC)')
+    schedule_parser.add_argument('--at', help='waktu harian UTC format HH:MM')
+    schedule_parser.add_argument('--delay-minutes', type=int, help='delay acak 0-60 menit')
+    schedule_parser.add_argument('--reset', action='store_true', help='hapus override dan kembali ke jadwal bawaan')
+    sub.add_parser('trigger', help='jalankan hera-state-backup.service sekarang')
     restore_parser = sub.add_parser('restore', help='pulihkan state panel ke host ini (layanan dihentikan sementara)')
     restore_parser.add_argument('--snapshot', default='latest', help='ID snapshot atau latest')
     restore_parser.add_argument('--yes', action='store_true', help='lewati konfirmasi interaktif')
@@ -1287,7 +1423,11 @@ def main(argv=None):
         elif args.command == 'offsite-init':
             offsite_init()
         elif args.command == 'offsite-copy':
-            cmd_offsite_copy(args.repo, args.snapshot)
+            cmd_offsite_copy(args.repo, args.snapshot, args.keep)
+        elif args.command == 'schedule':
+            cmd_schedule(args.at, args.delay_minutes, args.reset)
+        elif args.command == 'trigger':
+            cmd_trigger()
         else:
             restore(args.repo, args.snapshot, args.yes, args.keep_pre)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:

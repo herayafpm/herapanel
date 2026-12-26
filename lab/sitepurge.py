@@ -33,6 +33,8 @@ SITES = Path('/srv/hera/sites')
 CONTAINER_UNITS = Path('/etc/containers/systemd/users')
 TMPFILES = Path('/etc/tmpfiles.d')
 RUN = Path('/run/hera')
+ETC = Path('/etc/hera')
+GIT = Path('/var/lib/hera-git')
 NAME = re.compile(r'hp_panel_[1-9][0-9]{0,11}')
 
 
@@ -152,6 +154,9 @@ def filesystem(site):
     remove_tree(BASE / 'php' / name)
     unlink(TMPFILES / f'hera-{name}.conf')
     remove_tree(RUN / name)
+    remove_tree(ETC / 'tls' / name)
+    unlink(ETC / f'{name}.redirects')
+    remove_tree(GIT / name)
     dirprotect.remove(name)
     ipblock.remove(name)
     aliases.remove(name)
