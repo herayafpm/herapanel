@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
 import panelstate
+import sftpauth
 
 real_lstat = os.lstat
 
@@ -51,6 +52,20 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-test-') as tmp:
     expect_value_error(lambda: panelstate.validate_manifest({
         'format': 1, 'created': 'x', 'hostname': 'x', 'paths': ['/etc/hera'],
         'users': {'abc': 'root'}, 'groups': {}}), 'Peta')
+
+    # Dedicated MariaDB state path is allowed in manifests and its account is prepared on restore.
+    assert panelstate.validate_paths(['/var/lib/hera-lab-db-4']) == ['/var/lib/hera-lab-db-4']
+    for bad in (['/var/lib/hera-lab-db-4/extra'], ['/var/lib/hera-lab-db-4/../etc'], ['/var/lib/hera-lab-db-']):
+        expect_value_error(lambda bad=bad: panelstate.validate_paths(bad), 'jalur')
+    dedicated_stage = root / 'dedicated-stage'
+    (dedicated_stage / 'var/lib/hera-lab-db-4').mkdir(parents=True)
+    prepared = []
+    with patch.object(panelstate, 'ensure_dedicated_account',
+                      side_effect=lambda owner, data: prepared.append((owner, data))):
+        images, dedicated = panelstate.prepare_accounts(
+            dedicated_stage, {'paths': ['/var/lib/hera-lab-db-4']})
+    assert images == [] and dedicated == ['/var/lib/hera-lab-db-4']
+    assert prepared == [('4', Path('/var/lib/hera-lab-db-4'))], prepared
 
     # Snapshot selection: latest, unique prefix, ambiguity and missing snapshots.
     rows = [
@@ -242,6 +257,54 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-swap-') as temp:
     assert (pre_ok / 'extras/var/lib/hera-lab/php/hp_panel_9/stale.txt').read_text() == 'stale'
     assert not (target / 'var/lib/hera-lab/php/hp_panel_9').exists()
 
+# rollback_swapped restores the previous state and extras after restored services fail to start.
+with tempfile.TemporaryDirectory(prefix='hera-panelstate-postswap-') as temp:
+    base = Path(temp)
+    target = base / 'root'
+    manifest_paths = ['/etc/hera', '/var/lib/hera-panel', '/root/hera-panel-login']
+    (target / 'etc/hera').mkdir(parents=True)
+    (target / 'etc/hera/old.txt').write_text('old')
+    (target / 'var/lib/hera-panel').mkdir(parents=True)
+    (target / 'var/lib/hera-panel/old.db').write_text('olddb')
+    (target / 'root').mkdir()
+    (target / 'root/hera-panel-login').write_text('oldlogin')
+    stale = '/var/lib/hera-lab/php/hp_panel_9'
+    (target / stale.lstrip('/')).mkdir(parents=True)
+    (target / stale.lstrip('/') / 'stale.txt').write_text('stale')
+    stage = base / 'stage-postswap'
+    (stage / 'etc/hera').mkdir(parents=True)
+    (stage / 'etc/hera/new.txt').write_text('new')
+    (stage / 'var/lib/hera-panel').mkdir(parents=True)
+    (stage / 'var/lib/hera-panel/new.db').write_text('newdb')
+    (stage / 'root').mkdir()
+    (stage / 'root/hera-panel-login').write_text('newlogin')
+    pre = base / 'pre-postswap'
+    pre.mkdir()
+    with patch.object(panelstate, 'systemctl', return_value=SimpleNamespace(returncode=0)), \
+         patch.object(panelstate, 'source_paths', return_value=list(manifest_paths)), \
+         patch.object(panelstate, 'stale_extras', return_value=[stale]):
+        panelstate.swap_state(stage, {'paths': manifest_paths}, pre, root=target)
+    assert (target / 'etc/hera/new.txt').is_file()
+    generated = '/var/lib/hera-lab/php/hp_panel_7'
+    (target / generated.lstrip('/')).mkdir(parents=True)
+    (target / generated.lstrip('/') / 'runtime.txt').write_text('generated')
+    with patch.object(panelstate, 'systemctl', return_value=SimpleNamespace(returncode=0)), \
+         patch.object(panelstate, 'source_paths', return_value=list(manifest_paths)), \
+         patch.object(panelstate, 'stale_extras', return_value=[stale, generated]):
+        panelstate.rollback_swapped({'paths': manifest_paths}, pre, list(manifest_paths), [stale], root=target)
+    assert (target / 'etc/hera/old.txt').read_text() == 'old'
+    assert (target / 'var/lib/hera-panel/old.db').read_text() == 'olddb'
+    assert (target / 'root/hera-panel-login').read_text() == 'oldlogin'
+    assert (target / stale.lstrip('/') / 'stale.txt').read_text() == 'stale'
+    assert not (target / 'etc/hera/new.txt').exists()
+    assert not (target / 'var/lib/hera-panel/new.db').exists()
+    assert not (target / generated.lstrip('/')).exists()
+    assert (pre / 'failed/state/etc/hera/new.txt').read_text() == 'new'
+    assert (pre / 'failed/state/root/hera-panel-login').read_text() == 'newlogin'
+    assert (pre / 'failed/extras/var/lib/hera-lab/php/hp_panel_7/runtime.txt').read_text() == 'generated'
+    assert not (pre / 'state/etc/hera/old.txt').exists()
+    assert not (pre / 'extras/var/lib/hera-lab/php/hp_panel_9/stale.txt').exists()
+
 # Backup status keeps the last local success while failures and offsite failures make ok false.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-status-') as temp:
     status_path = Path(temp) / 'panel-backup-status.json'
@@ -295,6 +358,58 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-offsite-') as temp:
          patch.object(panelstate, 'offsite_cmd',
                       side_effect=lambda *a, **k: SimpleNamespace(stdout=b'[]' if a[:2] == ('snapshots', '--json') else b'', returncode=0)):
         expect_value_error(lambda: panelstate.offsite_copy('/local', snap), 'tidak ditemukan di repositori offsite')
+
+# SFTP account reconciliation warns only for newly created password accounts and locks created/key-only accounts.
+site = SimpleNamespace(pw_uid=1002, pw_gid=1002, pw_name='hp_panel_5')
+accounts = {'hp_panel_5': site}
+calls = []
+
+
+def fake_getpwnam(name):
+    if name in accounts:
+        return accounts[name]
+    raise KeyError(name)
+
+
+def fake_run(argv, **kwargs):
+    calls.append(argv)
+    if argv[0] == 'useradd':
+        accounts[argv[-1]] = SimpleNamespace(pw_uid=site.pw_uid, pw_gid=site.pw_gid, pw_name=argv[-1])
+    return SimpleNamespace(returncode=0)
+
+
+with patch.object(panelstate, 'pwd', SimpleNamespace(getpwnam=fake_getpwnam)), \
+     patch.object(panelstate, 'run', side_effect=fake_run), \
+     patch.object(sftpauth, 'load', return_value=['pwtest', 'keyonly']), \
+     patch.object(sftpauth, 'load_keys', return_value={}), \
+     patch.object(sftpauth, 'load_disabled', return_value=['keyonly']), \
+     patch.object(sftpauth, 'username_for', side_effect=lambda name, suffix: f'hs_5_{suffix}'):
+    warnings = panelstate.ensure_sftp_accounts('hp_panel_5')
+assert warnings == ['Akun SFTP hs_5_pwtest memakai sandi; atur ulang sandi lewat panel setelah restore.'], warnings
+assert any(argv[0] == 'useradd' and argv[-1] == 'hs_5_keyonly' for argv in calls), calls
+assert [argv for argv in calls if argv[0] == 'usermod'].count(['usermod', '-L', 'hs_5_pwtest']) == 1, calls
+assert [argv for argv in calls if argv[0] == 'usermod'].count(['usermod', '-L', 'hs_5_keyonly']) == 1, calls
+# Existing password accounts are left alone, with no false warning and no extra usermod.
+calls.clear()
+with patch.object(panelstate, 'pwd', SimpleNamespace(getpwnam=fake_getpwnam)), \
+     patch.object(panelstate, 'run', side_effect=fake_run), \
+     patch.object(sftpauth, 'load', return_value=['pwtest']), \
+     patch.object(sftpauth, 'load_keys', return_value={}), \
+     patch.object(sftpauth, 'load_disabled', return_value=[]), \
+     patch.object(sftpauth, 'username_for', side_effect=lambda name, suffix: f'hs_5_{suffix}'):
+    warnings = panelstate.ensure_sftp_accounts('hp_panel_5')
+assert warnings == [] and calls == [], (warnings, calls)
+# An existing account with a different UID is reported instead of reused.
+accounts['hs_5_pwtest'] = SimpleNamespace(pw_uid=9999, pw_gid=9999, pw_name='hs_5_pwtest')
+with patch.object(panelstate, 'pwd', SimpleNamespace(getpwnam=fake_getpwnam)), \
+     patch.object(panelstate, 'run', side_effect=fake_run), \
+     patch.object(sftpauth, 'load', return_value=['pwtest']), \
+     patch.object(sftpauth, 'load_keys', return_value={}), \
+     patch.object(sftpauth, 'load_disabled', return_value=[]), \
+     patch.object(sftpauth, 'username_for', side_effect=lambda name, suffix: f'hs_5_{suffix}'):
+    warnings = panelstate.ensure_sftp_accounts('hp_panel_5')
+assert any('UID tidak cocok' in warning for warning in warnings), warnings
+assert calls == [], calls
 
 # Pre-restore retention keeps the newest N folders, always protecting the current copy, and 0 keeps all.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-pre-') as temp:

@@ -987,6 +987,42 @@ def start_restored():
         print('PERINGATAN: panel belum menjawab HTTP 200; periksa journalctl -u hera-panel -u hera-agent.', file=sys.stderr)
 
 
+def ensure_sftp_accounts(name, warnings=None):
+    """Recreate Linux SFTP accounts for a site with the site UID; return warnings."""
+    import sftpauth
+    warnings = warnings if warnings is not None else []
+    try:
+        site = pwd.getpwnam(name)
+        suffixes = sftpauth.load(name)
+        sftpauth.load_keys(name)
+        disabled = sftpauth.load_disabled(name)
+    except (KeyError, ValueError) as exc:
+        warnings.append(f'Akun SFTP {name}: {exc}')
+        return warnings
+    for suffix in suffixes:
+        username = sftpauth.username_for(name, suffix)
+        try:
+            existing = pwd.getpwnam(username)
+            created = False
+        except KeyError:
+            try:
+                run(['useradd', '-M', '-o', '-u', str(site.pw_uid), '-g', str(site.pw_gid),
+                     '-d', '/home', '-s', '/usr/sbin/nologin', username], timeout=60)
+                existing = pwd.getpwnam(username)
+                created = True
+            except (OSError, subprocess.SubprocessError, KeyError, ValueError) as exc:
+                warnings.append(f'Akun SFTP {username}: {exc}')
+                continue
+        if existing.pw_uid != site.pw_uid:
+            warnings.append(f'Akun SFTP {username}: UID tidak cocok dengan {name}; periksa manual.')
+            continue
+        if created or suffix in disabled:
+            run(['usermod', '-L', username], check=False, timeout=30)
+        if created and suffix not in disabled:
+            warnings.append(f'Akun SFTP {username} memakai sandi; atur ulang sandi lewat panel setelah restore.')
+    return warnings
+
+
 def reapply_host_state():
     """Recreate host-level files that live outside the backed-up state paths."""
     warnings = []
@@ -1000,41 +1036,8 @@ def reapply_host_state():
             warnings.append(f'crontab {name}: {exc}')
     sftp_sites = sorted(path.name[:-len('.sftp.json')]
                         for path in Path('/var/lib/hera-agent').glob('hp_panel_*.sftp.json'))
-
-    def ensure_sftp_accounts(name):
-        # Linux SFTP accounts live in /etc/passwd, outside the backed-up state; recreate them with the site UID.
-        try:
-            site = pwd.getpwnam(name)
-            suffixes = sftpauth.load(name)
-            keys = sftpauth.load_keys(name)
-            disabled = sftpauth.load_disabled(name)
-        except (KeyError, ValueError) as exc:
-            warnings.append(f'Akun SFTP {name}: {exc}')
-            return
-        for suffix in suffixes:
-            username = sftpauth.username_for(name, suffix)
-            try:
-                existing = pwd.getpwnam(username)
-                created = False
-            except KeyError:
-                try:
-                    run(['useradd', '-M', '-o', '-u', str(site.pw_uid), '-g', str(site.pw_gid),
-                         '-d', '/home', '-s', '/usr/sbin/nologin', username], timeout=60)
-                    existing = pwd.getpwnam(username)
-                    created = True
-                except (OSError, subprocess.SubprocessError, KeyError, ValueError) as exc:
-                    warnings.append(f'Akun SFTP {username}: {exc}')
-                    continue
-            if existing.pw_uid != site.pw_uid:
-                warnings.append(f'Akun SFTP {username}: UID tidak cocok dengan {name}; periksa manual.')
-                continue
-            if created or suffix in disabled:
-                run(['usermod', '-L', username], check=False, timeout=30)
-            if created and suffix not in disabled:
-                warnings.append(f'Akun SFTP {username} memakai sandi; atur ulang sandi lewat panel setelah restore.')
-
     for name in sftp_sites:
-        ensure_sftp_accounts(name)
+        ensure_sftp_accounts(name, warnings)
     # Moving /var/lib/hera-sftp can detach its bind mounts; wait for agent volume mounts, then rebuild jails.
     for name in sftp_sites:
         deadline = time.time() + 60
@@ -1082,6 +1085,57 @@ def prune_pre_restore(repo_root, keep, protect=None):
     return removed
 
 
+def rollback_swapped(manifest, pre_root, previous_paths, previous_extras, root='/'):
+    """Undo a completed swap when restored services fail to start, putting the previous state back."""
+    base = Path(root)
+
+    def local(value):
+        return Path(value) if str(base) in ('', '.', '/') else base / value.lstrip('/')
+
+    failed = pre_root / 'failed'
+    moved = []
+    restored = []
+    try:
+        current_paths = sorted(set(source_paths()) | set(manifest['paths']))
+        for value in current_paths:
+            path = local(value)
+            if not (path.exists() or path.is_symlink()):
+                continue
+            target = failed / 'state' / value.lstrip('/')
+            move_path(path, target)
+            moved.append((path, target))
+        for value in stale_extras():
+            path = local(value)
+            if not (path.exists() or path.is_symlink()):
+                continue
+            target = failed / 'extras' / value.lstrip('/')
+            move_path(path, target)
+            moved.append((path, target))
+        for kind, values in (('state', previous_paths), ('extras', previous_extras)):
+            for value in values:
+                saved = pre_root / kind / value.lstrip('/')
+                if not (saved.exists() or saved.is_symlink()):
+                    continue
+                path = local(value)
+                move_path(saved, path)
+                restored.append((path, saved))
+        systemctl('daemon-reload', check=False)
+        systemctl('reset-failed', check=False)
+    except BaseException:
+        for path, saved in reversed(restored):
+            try:
+                move_path(path, saved)
+            except Exception:
+                pass
+        for path, target in reversed(moved):
+            try:
+                if target.exists() or target.is_symlink():
+                    move_path(target, path)
+            except Exception:
+                pass
+        raise
+
+
 def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pre=1):
     require(os.geteuid() == 0, 'Jalankan sebagai root.')
     with state_lock():
@@ -1123,6 +1177,10 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
             pre_root.mkdir(mode=0o700)
             saved_status = (STATUS_PATH.read_bytes()
                             if STATUS_PATH.is_file() and not STATUS_PATH.is_symlink() else None)
+            previous_paths = sorted(value for value in (set(source_paths()) | set(manifest['paths']))
+                                    if Path(value).exists() or Path(value).is_symlink())
+            previous_extras = [value for value in stale_extras()
+                               if Path(value).exists() or Path(value).is_symlink()]
             try:
                 swap_state(stage, manifest, pre_root)
                 # Status describes backup runs on this host, not state inside the restored snapshot.
@@ -1145,8 +1203,26 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
                           + str(restart_error), file=sys.stderr)
                     traceback.print_exc()
                 raise
-            start_restored()
-            warnings = reapply_host_state()
+            try:
+                start_restored()
+                warnings = reapply_host_state()
+            except BaseException as start_error:
+                print('PERINGATAN: restore gagal setelah penukaran state; mengembalikan state lama: '
+                      + str(start_error), file=sys.stderr)
+                try:
+                    try:
+                        stop_all_units()
+                    except Exception as stop_error:
+                        print('PERINGATAN: layanan hasil restore gagal dihentikan saat rollback: '
+                              + str(stop_error), file=sys.stderr)
+                    rollback_swapped(manifest, pre_root, previous_paths, previous_extras)
+                    start_restored()
+                    reapply_host_state()
+                except Exception as rollback_error:
+                    print('PERINGATAN: rollback state lama setelah restore gagal juga gagal: '
+                          + str(rollback_error), file=sys.stderr)
+                    traceback.print_exc()
+                raise
             pruned_pre = []
             try:
                 pruned_pre = prune_pre_restore(repo_root, keep_pre, pre_root)
