@@ -13,6 +13,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -362,8 +363,12 @@ def usage_from_db(db, config=Path('/etc/hera')):
     note('reseller', count("SELECT count(*) FROM users WHERE role='reseller'"), 'akun reseller masih ada.')
     dns = 0
     for path in Path(config).glob('hp_panel_*.json'):
+        # /etc/hera also stores non-profile JSON (e.g. hp_panel_ID.domains.json alias lists).
+        if re.fullmatch(r'hp_panel_[1-9][0-9]{0,11}\.json', path.name) is None:
+            continue
         try:
-            dns += json.loads(path.read_text()).get('provider') == 'powerdns'
+            profile = json.loads(path.read_text())
+            dns += isinstance(profile, dict) and profile.get('provider') == 'powerdns'
         except (OSError, ValueError):
             pass
     note('powerdns', dns, 'situs memakai zona PowerDNS.')

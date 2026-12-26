@@ -299,5 +299,13 @@ assert done['state'] == 'done' and json.loads(done['result'])['command'].startsw
 assert error['state'] == 'error' and 'error' in json.loads(error['result'])
 usage = modules.usage_from_db(db, tmp)
 assert usage['reseller'] and 'mail' not in usage, usage
-assert not modules.usage_from_db(sqlite3.connect(':memory:'), tmp), 'missing tables never raise'
+# Alias/domain files share the hp_panel_*.json glob; only a site ID profile may count as DNS state.
+(tmp / 'hp_panel_5.domains.json').write_text(json.dumps(['www.example.test']))
+(tmp / 'hp_panel_5.json').write_text(json.dumps({'provider': 'manual', 'domain': 'example.test', 'ipv4': '192.0.2.10'}))
+assert 'powerdns' not in modules.usage_from_db(db, tmp)
+(tmp / 'hp_panel_5.json').write_text('[]')
+assert 'powerdns' not in modules.usage_from_db(db, tmp), 'non-object profile is ignored'
+(tmp / 'hp_panel_5.json').write_text(json.dumps({'provider': 'powerdns', 'domain': 'example.test', 'ipv4': '192.0.2.10'}))
+assert 'powerdns' in modules.usage_from_db(db, tmp)
+assert not modules.usage_from_db(sqlite3.connect(':memory:'), tmp / 'empty'), 'missing tables never raise'
 print('modules OK')
