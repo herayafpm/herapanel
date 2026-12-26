@@ -819,7 +819,7 @@ fn apply(
             }
             let php_version: String = db
                 .query_row(
-                    "SELECT version FROM php_versions WHERE enabled=1 ORDER BY version LIMIT 1",
+                    "SELECT version FROM php_versions WHERE enabled=1 ORDER BY CASE WHEN version='8.3' THEN 0 ELSE 1 END, version DESC LIMIT 1",
                     [],
                     |r| r.get(0),
                 )

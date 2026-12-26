@@ -266,6 +266,13 @@ def stage_volume(work, site, state, source, size):
         require(not source.stat().st_mode & 0o022, 'Izin akar volume snapshot tidak valid.')
         cmd('cp', '-a', '--reflink=auto', '--', str(source) + '/.', mount, timeout=1800)
         user = pwd.getpwnam(site['linux_user'])
+        # Numeric UIDs can differ on another host; map restored ownership to the target site account.
+        for current, dirs, files in os.walk(mount, followlinks=False):
+            if current == str(mount) and 'lost+found' in dirs:
+                dirs.remove('lost+found')
+            os.lchown(current, user.pw_uid, user.pw_gid)
+            for entry in [*dirs, *files]:
+                os.lchown(os.path.join(current, entry), user.pw_uid, user.pw_gid)
         os.chown(mount, user.pw_uid, user.pw_gid)
         mount.chmod(0o700)
     finally:
