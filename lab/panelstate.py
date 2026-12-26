@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
@@ -286,7 +287,8 @@ def source_paths():
                     continue
                 require(path.is_dir() and not path.is_symlink(), f'Jalur database khusus tidak valid: {value}')
             else:
-                require(path.is_file() and not path.is_symlink(), f'Berkas SFTP tidak valid: {value}')
+                # sftpauth keeps /etc/ssh/hera-sftp-authorized-keys as a directory of per-account key files.
+                require((path.is_file() or path.is_dir()) and not path.is_symlink(), f'Berkas SFTP tidak valid: {value}')
             paths.append(value)
     return paths
 
@@ -643,7 +645,8 @@ def backup(repo_root=DEFAULT_ROOT, keep=0):
                 require(paths, 'Tidak ada state panel yang dapat dibackup.')
                 manifest = build_manifest(paths)
                 write_json(MANIFEST, manifest)
-                raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system', *paths, timeout=3600)
+                raw = restic(repo_root, 'backup', '--json', '--tag', TAG, '--one-file-system',
+                         '--exclude', str(STATUS_PATH), *paths, timeout=3600)
                 lines = [line for line in raw.decode(errors='replace').splitlines() if line.strip()]
                 require(lines, 'Restic tidak mengembalikan ringkasan backup.')
                 summary = json.loads(lines[-1])
@@ -657,6 +660,8 @@ def backup(repo_root=DEFAULT_ROOT, keep=0):
                 try:
                     start_unit_list(active)
                     start_container_units(active_containers)
+                    # Stopping site volumes also stops dependent SFTP jail mounts; rebuild them after restart.
+                    reapply_host_state()
                 except Exception:
                     print('PERINGATAN: backup selesai tetapi sebagian layanan gagal dimulai ulang.', file=sys.stderr)
                     raise
@@ -919,6 +924,13 @@ def swap_state(stage, manifest, pre_root, root='/'):
                     move_path(saved, original)
                 except Exception:
                     pass
+        # Remove only leftover empty directory skeletons from the failed pre-restore tree.
+        for current, _dirs, files in os.walk(pre_root, topdown=False):
+            if not files:
+                try:
+                    os.rmdir(current)
+                except OSError:
+                    pass
         try:
             systemctl('daemon-reload', check=False)
         except Exception:
@@ -985,7 +997,21 @@ def reapply_host_state():
             cron.write_crontab(name, cron.load(name))
         except Exception as exc:
             warnings.append(f'crontab {name}: {exc}')
-    if list(Path('/var/lib/hera-agent').glob('hp_panel_*.sftp.json')) or Path('/etc/ssh/hera-sftp_config').is_file():
+    sftp_sites = sorted(path.name[:-len('.sftp.json')]
+                        for path in Path('/var/lib/hera-agent').glob('hp_panel_*.sftp.json'))
+    # Moving /var/lib/hera-sftp can detach its bind mounts; wait for agent volume mounts, then rebuild jails.
+    for name in sftp_sites:
+        deadline = time.time() + 60
+        while time.time() < deadline and not Path('/srv/hera/sites', name).is_mount():
+            time.sleep(.5)
+        if not Path('/srv/hera/sites', name).is_mount():
+            warnings.append(f'SFTP jail {name}: volume situs belum terpasang; sinkronkan ulang akun SFTP.')
+            continue
+        try:
+            sftpauth.ensure_jail(name)
+        except Exception as exc:
+            warnings.append(f'SFTP jail {name}: {exc}')
+    if sftp_sites or Path('/etc/ssh/hera-sftp_config').is_file():
         try:
             sftpauth.sync_sshd()
         except Exception as exc:
@@ -1034,7 +1060,30 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False):
             if pre_root.exists():
                 pre_root = pre_root.with_name(pre_root.name + '-' + secrets.token_hex(3))
             pre_root.mkdir(mode=0o700)
-            swap_state(stage, manifest, pre_root)
+            saved_status = (STATUS_PATH.read_bytes()
+                            if STATUS_PATH.is_file() and not STATUS_PATH.is_symlink() else None)
+            try:
+                swap_state(stage, manifest, pre_root)
+                # Status describes backup runs on this host, not state inside the restored snapshot.
+                try:
+                    if saved_status is None:
+                        STATUS_PATH.unlink(missing_ok=True)
+                    else:
+                        STATUS_PATH.write_bytes(saved_status)
+                        os.chown(STATUS_PATH, 0, 0)
+                        os.chmod(STATUS_PATH, 0o644)
+                except OSError as exc:
+                    print('PERINGATAN: status backup host gagal dipertahankan setelah restore: ' + str(exc), file=sys.stderr)
+            except BaseException:
+                # The rolled-back target still has its old state; bring its services back before failing.
+                try:
+                    start_restored()
+                    reapply_host_state()
+                except Exception as restart_error:
+                    print('PERINGATAN: state lama sudah dikembalikan, tetapi layanan gagal dimulai ulang: '
+                          + str(restart_error), file=sys.stderr)
+                    traceback.print_exc()
+                raise
             start_restored()
             reapply_host_state()
             result = {'snapshot': snap, 'restored': manifest['paths'],
