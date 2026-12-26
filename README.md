@@ -48,7 +48,7 @@ Installer memasang paket profil **Standard** (panel, Nginx, PHP 8.2-8.5 dari PPA
 ssh -i <private-key> -L 8787:127.0.0.1:8787 -L 19444:127.0.0.1:19444 <user>@<IP_VPS>
 ```
 
-lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan database panel. Installer diuji pada VPS Ubuntu 24.04.5 1 vCPU/4 GB: instalasi bersih, pemasangan ulang idempoten, deploy situs Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, modul Email + Roundcube, PowerDNS manual, ACME Let's Encrypt nyata, dan HTTPS lokal. Pengukuran profil RAM 1-2 GB pada VM nyata, pemasangan Container (tertahan gate RAM 4096 MiB pada VPS 3915 MiB), restore ke host terpisah, dan audit independen belum dilakukan; jangan membuka panel ke internet sebelum audit selesai.
+lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan database panel. Installer diuji pada VPS Ubuntu 24.04.5 1 vCPU/4 GB: instalasi bersih, pemasangan ulang idempoten, deploy situs Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, modul Email + Roundcube, PowerDNS manual, ACME Let's Encrypt nyata, dan HTTPS lokal. Profil RAM ringan diuji pada VPS yang sama dengan batas boot kernel `mem=1024M` (MemTotal 895 MiB, profil compact) dan `mem=2048M` (MemTotal 1902 MiB, profil light), termasuk PHP 8.3/8.4 dan batas MariaDB/FPM/OPcache/monitor tanpa OOM. Pemasangan Container (tertahan gate RAM 4096 MiB pada VPS 3915 MiB), VM/VPS dengan RAM fisik 1-2 GB, restore ke host terpisah, dan audit independen belum dilakukan; jangan membuka panel ke internet sebelum audit selesai.
 
 | Fitur | Panduan |
 | --- | --- |

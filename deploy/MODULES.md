@@ -75,4 +75,4 @@ langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` menc
 **Belum teruji di lab/VPS:** pemasangan Container/Podman di host >=4096 MiB, penerapan PowerDNS otomatis dari dashboard,
 serta modul OpenLiteSpeed/Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
 penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore ke host terpisah, PWA yang
-dipasang di perangkat fisik, dan pengukuran profil RAM 1-2 GB pada VM nyata.
+dipasang di perangkat fisik, dan VM/VPS dengan RAM fisik 1-2 GB (uji batas kernel `mem=1024M`/`2048M` pada VPS 4 GB sudah lulus untuk profil Standard; lihat SERVER-UJI.md).
