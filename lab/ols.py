@@ -13,10 +13,35 @@ import time
 from pathlib import Path
 
 BIN = '/usr/local/lsws/bin/openlitespeed'
+LSWS_ROOT = Path('/usr/local/lsws')
 FRONTEND = 'hera-nginx'          # the unprivileged identity the web workers drop to (shared with Nginx)
 LOGS = Path('/var/log/hera-sites')
 PUBLIC, PROBE, SECURE = 18788, 18789, 18443
 KEEP = 3
+
+
+def default_config():
+    """OpenLiteSpeed reads its active config from its installed default path (runtime ignores -c)."""
+    return LSWS_ROOT / 'conf' / 'httpd_config.conf'
+
+
+def prepare_lsws(gid=None):
+    """Create OLS runtime/log directories and make them writable by the frontend group."""
+    for folder in ('logs', 'cgid', 'autoupdate', 'tmp'):
+        path = LSWS_ROOT / folder
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chown(path, 0, gid) if gid is not None else None
+        except OSError:
+            pass
+        path.chmod(0o775)
+    log = LSWS_ROOT / 'logs' / 'error.log'
+    log.touch(exist_ok=True)
+    try:
+        os.chown(log, 0, gid) if gid is not None else None
+    except OSError:
+        pass
+    log.chmod(0o660)
 
 NAME = re.compile(r'[a-z][a-z0-9_]{0,31}')
 DOMAIN = re.compile(r'[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?')
@@ -246,12 +271,12 @@ Description=Hera lab loopback frontend (OpenLiteSpeed)
 [Service]
 RuntimeDirectory=hera-sites hera-sites/swap
 ExecStartPre={bin} -t -c {config}
-ExecStart={bin} -n -c {config}
+ExecStart={bin} -n
 ExecReload=/bin/kill -USR1 $MAINPID
 ProtectSystem=strict
 ProtectHome=yes
 InaccessiblePaths=/srv/hera/sites {base}/homes {base}/php
-ReadWritePaths={root}/log
+ReadWritePaths={root} {logs} /usr/local/lsws
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
@@ -276,8 +301,21 @@ def apply(base, units, sites, private=None):
         gid = pwd.getpwnam(FRONTEND).pw_gid
     except KeyError:
         pass
+    prepare_lsws(gid)
+    default_path = default_config()
+    default_path.parent.mkdir(parents=True, exist_ok=True)
+    previous_default = default_path.read_bytes() if default_path.exists() else None
     revision = root / 'revisions' / str(time.time_ns())
     revision.mkdir(mode=0o750)
+    for folder in ('log', 'empty'):
+        created = revision / folder
+        created.mkdir(mode=0o775 if folder == 'log' else 0o755)
+        if folder == 'log':
+            if gid is not None:
+                try:
+                    os.chown(created, 0, gid)
+                except OSError:
+                    pass
     try:
         for relative, text in render(models, revision).items():
             target = revision / relative
@@ -296,18 +334,44 @@ def apply(base, units, sites, private=None):
         temp.unlink(missing_ok=True)
         os.symlink(target, temp)
         os.replace(temp, current)
+
+    def install_default(text):
+        temp = default_path.with_name(default_path.name + '.hera-new')
+        temp.unlink(missing_ok=True)
+        temp.write_text(text)
+        temp.chmod(0o640)
+        if gid is not None:
+            try:
+                os.chown(temp, 0, gid)
+            except OSError:
+                pass
+        os.replace(temp, default_path)
+
     unit = Path(units) / 'hera-sites.service'
+    previous_unit = unit.read_text() if unit.exists() else None
     point(str(revision))
     try:
-        unit.write_text(UNIT.format(bin=BIN, config=current / 'httpd_config.conf', base=base, root=root))
+        install_default(config.read_text())
+        unit.write_text(UNIT.format(bin=BIN, config=current / 'httpd_config.conf',
+                                    base=base, root=root, logs=LOGS))
         for args in (('daemon-reload',), ('enable', 'hera-sites.service'), ('reload-or-restart', 'hera-sites.service')):
             subprocess.run(['systemctl', *args], check=True)
     except BaseException:
         if previous:
             point(previous)
-            subprocess.run(['systemctl', 'reload-or-restart', 'hera-sites.service'], check=False)
         else:
             current.unlink(missing_ok=True)
+        if previous_default is None:
+            default_path.unlink(missing_ok=True)
+        else:
+            default_path.write_bytes(previous_default)
+            default_path.chmod(0o640)
+        if previous_unit is None:
+            unit.unlink(missing_ok=True)
+        else:
+            unit.write_text(previous_unit)
+        subprocess.run(['systemctl', 'daemon-reload'], check=False)
+        subprocess.run(['systemctl', 'reload-or-restart', 'hera-sites.service'], check=False)
         shutil.rmtree(revision, ignore_errors=True)
         raise
     revisions = sorted((p for p in (root / 'revisions').iterdir() if p.is_dir()), key=lambda p: p.name)

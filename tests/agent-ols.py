@@ -165,6 +165,7 @@ def fake_run(argv, **kwargs):
 
 ols.subprocess = type('S', (), {'run': staticmethod(fake_run), 'CalledProcessError': subprocess.CalledProcessError})
 ols.pwd = None
+ols.LSWS_ROOT = tmp / 'lsws'
 web.panel_model = lambda site, private=None: model(site['linux_user'], site['domain'], restore=private[1] if private else None)
 os.fchown = lambda fd, uid, gid: None
 base, units = tmp / 'base', tmp / 'units'
@@ -178,11 +179,16 @@ check(current.is_symlink() and (Path(first) / 'httpd_config.conf').exists(), 'th
 check([c for c in calls if c[0] == ols.BIN] == [[ols.BIN, '-t', '-c', f'{first}/httpd_config.conf']], 'checked before it was switched in')
 check(calls.index([c for c in calls if c[0] == ols.BIN][0]) < calls.index(['systemctl', 'daemon-reload']), 'and the check came first')
 check(f'{first}/vhosts/hp_panel_1/vhconf.conf' in (Path(first) / 'httpd_config.conf').read_text(), 'the revision points at itself')
+installed = ols.LSWS_ROOT / 'conf' / 'httpd_config.conf'
+check(installed.is_file() and first in installed.read_text(), 'OpenLiteSpeed default config is copied from the live revision')
+check((Path(first) / 'log').is_dir() and (Path(first) / 'empty').is_dir(), 'revision runtime log and default docroot directories exist')
+check((ols.LSWS_ROOT / 'logs' / 'error.log').is_file(), 'OpenLiteSpeed logs directory is prepared')
 check(oct((Path(first) / 'httpd_config.conf').stat().st_mode & 0o777) == '0o640', 'not world readable')
 unit = (units / 'hera-sites.service').read_text()
 for line in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'PrivateDevices=yes', 'RestrictAddressFamilies=AF_INET AF_UNIX', 'ExecReload=/bin/kill -USR1 $MAINPID',
-             f'ExecStartPre={ols.BIN} -t -c {current}/httpd_config.conf'):
+             f'ExecStartPre={ols.BIN} -t -c {current}/httpd_config.conf', f'ExecStart={ols.BIN} -n', 'ReadWritePaths='):
     check(line in unit, 'unit: ' + line)
+check(' -c ' not in next(line for line in unit.splitlines() if line.startswith('ExecStart=')), 'runtime does not rely on ignored -c flag')
 
 # A configuration that fails its check never goes live and leaves no revision behind.
 state['fail_check'] = True

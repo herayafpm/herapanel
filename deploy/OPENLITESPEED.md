@@ -54,7 +54,7 @@ menjalankan OpenLiteSpeed Docker dengan soket PHP-FPM situs nyata dari lab dan m
 PHP/statis, fallback `404`, Host alias, dan Basic Auth 401/404 untuk folder `/members-*` beserta subjalurnya. Ketiga
 uji belum menjalankan unit systemd produksi atau login staging.
 
-**Belum teruji, harus dilihat pertama kali di lab:**
+**Uji systemd VPS (26 Desember 2026, panel2):** paket OpenLiteSpeed 1.9.6 resmi diunduh dari `openlitespeed.org`, dipasang dengan `install.sh` (`USE_LSPHP7=no`), lalu sebuah unit systemd smoke dengan konfigurasi hasil `lab/ols.py` dijalankan. Uji ini menemukan dan memperbaiki bug produksi: runtime OLS mengabaikan `-c` sehingga konfigurasi harus disalin ke `/usr/local/lsws/conf/httpd_config.conf`; direktori `logs/error.log`, `cgid`, `autoupdate`, `tmp` membutuhkan izin tulis saat `ProtectSystem=strict`; `ols.apply` harus membuat `log`/`empty` di dalam revisi; unit memakai `ExecStart={bin} -n` dan `ReadWritePaths={root} {logs} /usr/local/lsws`. Setelah perbaikan, unit aktif, listener `127.0.0.1:28788`/`28789` terbuka, `/` menjawab 503 tanpa PHP-FPM, `/promo` 301 ke `http://shop.test/baru`, dan `/old/x` 302 ke `https://example.org/base/x`. Semua berkas/unit/proses uji dihapus; Nginx panel2 tetap aktif. Belum diuji end-to-end: instalasi baru dengan pilihan OpenLiteSpeed, situs nyata/staging login lewat OLS, dan rotasi log jangka panjang. **Belum teruji, harus dilihat pertama kali di lab:**
 
 - Paket OpenLiteSpeed tidak ada di Ubuntu; repositori LiteSpeed tidak terjangkau dari sesi pengembangan, jadi
   pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian memakai image Docker, bukan
@@ -63,7 +63,7 @@ uji belum menjalankan unit systemd produksi atau login staging.
   realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; permintaan PHP dan statis nyata lewat gateway
   `/app/front.php`, fallback `404`, dan variabel routing teruji pada situs uji. Login staging, `$_SERVER`/header
   aplikasi selain uji gateway, dan isolasi Container systemd lewat OLS tetap belum diuji end-to-end.
-- Unit systemd (kapabilitas yang dibuang, `ProtectSystem=strict`) belum dicoba dengan proses OpenLiteSpeed nyata.
+- Unit systemd dengan proses OpenLiteSpeed nyata kini sudah dicoba lewat smoke test di panel2 (lihat atas), tetapi instalasi baru penuh dengan pilihan OpenLiteSpeed dan situs nyata belum dijalankan.
 - Perlindungan folder, blokir IP, pengalihan, dan log akses/error per situs dirender pada vhost OpenLiteSpeed dan
   diuji runtime HTTP di container Docker; rotasi logrotate jangka panjang untuk OLS dan uji layanan produksi belum
   dilakukan. Tab **Log** kini membaca log OLS maupun error PHP.

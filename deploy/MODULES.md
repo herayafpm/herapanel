@@ -72,7 +72,6 @@ Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, ACME Let's Enc
 keduanya sehat dan layanan aktif setelah reboot. Modul `container` dipasang lewat Module Manager setelah gate minimum disesuaikan ke 3584 MiB; situs Container `bumi.example` siap dan HTTP 200. PowerDNS tetap
 langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` mencatatnya sehat.
 
-**Belum teruji di lab/VPS:** penerapan PowerDNS otomatis dari dashboard,
-serta modul OpenLiteSpeed/Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
+**Belum teruji di lab/VPS:** penerapan PowerDNS otomatis dari dashboard, instalasi baru penuh dengan pilihan OpenLiteSpeed (smoke systemd OpenLiteSpeed 1.9.6 di panel2 sudah lulus setelah perbaikan `ols.py`), serta modul Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
 penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore lintas host dengan modul email/Container dan seluruh state host (restore state panel Standard + Native lintas host sudah lulus; restore state lengkap dengan Email/Container diuji pada host yang sama), PWA yang
 dipasang di perangkat fisik. Profil RAM fisik 1 GB dan 2 GB sudah diuji di VPS kedua (lihat SERVER-UJI.md).
