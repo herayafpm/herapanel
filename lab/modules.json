@@ -33,7 +33,7 @@
       "install": {"packages": ["e2fsprogs"]}},
     "container": {"name": "Isolasi Container (Podman)", "group": "Inti", "description": "Sandbox Podman rootless dan Quadlet untuk situs Container.",
       "requires": ["native", "php"], "disk_mb": 190, "ports": [], "services": [],
-      "min_ram_mb": 4096, "recommended_ram_mb": 4096,
+      "min_ram_mb": 3584, "recommended_ram_mb": 4096,
       "check": [{"command": "podman"}, {"command": "systemd-run"}],
       "install": {"packages": ["podman", "uidmap"]}},
     "backup": {"name": "Backup Restic", "group": "Inti", "required": true, "description": "Backup lokal terenkripsi dan salinan eksternal.",

@@ -1488,6 +1488,7 @@ export const en: Record<string, string> = {
   "Nama paket, misalnya Basic": "Plan name, e.g. Basic",
   "Ketik ulang domain": "Type the domain again",
   "Memuat panel.": "Loading panel.",
+  "Memuat editor.": "Loading editor.",
   "Tab menu": "Menu tabs",
   "Tab baru": "New tab",
 };

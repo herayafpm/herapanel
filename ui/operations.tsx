@@ -6,9 +6,9 @@ import { Staging } from "./staging";
 import { CloudflareDns } from "./cloudflare";
 import { readTabState, writeTabState } from "./tabState";
 import { siteTabs as tabs } from "./siteTabs";
-import React, { useEffect, useRef, useState } from "react";
-import { basicSetup } from "codemirror";
-import { EditorView } from "@codemirror/view";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+
+const CodeEditor = lazy(() => import("./codeeditor").then((module) => ({ default: module.CodeEditor })));
 
 type Site = { id: number; domain?: string; volume?: number; stagingOf?: number | null };
 type Info = {
@@ -73,30 +73,6 @@ function encode(data: Uint8Array) {
 }
 function editBytes(raw: string) {
   return Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
-}
-function Code({
-  initial,
-  change,
-}: {
-  initial: string;
-  change: (text: string) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const editor = new EditorView({
-      parent: ref.current!,
-      doc: initial,
-      extensions: [
-        basicSetup,
-        EditorView.lineWrapping,
-        EditorView.updateListener.of((v) => {
-          if (v.docChanged) change(v.state.doc.toString());
-        }),
-      ],
-    });
-    return () => editor.destroy();
-  }, []);
-  return <div ref={ref} className="codebox" />;
 }
 type OpsDraft = {
   path: string;
@@ -854,14 +830,16 @@ export function Operations({
                     {t("Simpan")}{dirty ? " *" : ""}
                   </button>
                 </div>
-                <Code
-                  initial={text}
-                  change={(value) => {
-                    edit(value);
-                    mark(true);
-                    saveDraft(draftBase.current, filename, value, version);
-                  }}
-                />
+                <Suspense fallback={<div className="codebox" role="status">{t("Memuat editor.")}</div>}>
+                  <CodeEditor
+                    initial={text}
+                    change={(value) => {
+                      edit(value);
+                      mark(true);
+                      saveDraft(draftBase.current, filename, value, version);
+                    }}
+                  />
+                </Suspense>
               </>
             ) : creatingFolder ? (
               <form className="file-transfer" onSubmit={(event) => {

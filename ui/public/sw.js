@@ -1,5 +1,5 @@
 const CACHE = "hera-static-v1";
-const STATIC_ROOT = ["/", "/manifest.webmanifest"];
+const STATIC_ROOT = ["/", "/app.js", "/manifest.webmanifest"];
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => {

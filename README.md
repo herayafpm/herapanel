@@ -20,8 +20,8 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 - Mencoba koneksi akun GitHub dan pemilihan repositori baca saja; integrasi dengan GitHub sungguhan masih perlu divalidasi.
 - Meninjau monitoring, rencana modul dan gerbang RAM, versi PHP 8.2-8.5 yang dapat dinonaktifkan, serta email internal ketika layanan terkait tersedia; pengguna dapat mengatur filter folder/buang dan balasan otomatis mailbox dari panel.
 - Admin dan reseller membuka **Panel pelanggan** untuk memilih akun pelanggan, menambah situs sebagai admin, dan mengelola alat situs dengan kerangka tampilan yang sama seperti ringkasan admin; halaman login dan seluruh halaman alat memakai ikon dan layout terpadu.
-- Tampilan responsif mobile/tablet (diuji 320-1024 px) dan PWA: manifest, ikon, service worker untuk aset statis, safe-area, header dua baris, tab aktif otomatis terlihat, direktori 2-3 kolom, panel bertumpuk, tabel lebar bergulir di kartu.
-- Bundle UI dipecah per menu (lazy-load) sehingga app.js awal turun dari sekitar 934 KB menjadi sekitar 259 KB; state tab dan draf formulir non-rahasia disimpan per tab di sessionStorage.
+- Tampilan responsif mobile/tablet (diuji 320-1024 px) dan PWA: manifest, ikon, service worker untuk index/app.js/chunk statis, safe-area, header dua baris, tab aktif otomatis terlihat, direktori 2-3 kolom, panel bertumpuk, tabel lebar bergulir di kartu. Diuji di Chrome nyata termasuk reload offline shell.
+- Bundle UI dipecah per menu (lazy-load): app.js awal sekitar 259 KB, Operations sekitar 77 KB, dan CodeMirror (sekitar 382 KB) baru dimuat saat editor berkas dibuka. State tab, folder/filter File Manager, serta draf formulir non-rahasia (editor situs/akun/paket, alat situs, Mail, Module Manager) disimpan per tab di sessionStorage.
 
 ### Untuk kontributor
 
@@ -48,7 +48,7 @@ Installer memasang paket profil **Standard** (panel, Nginx, PHP 8.2-8.5 dari PPA
 ssh -i <private-key> -L 8787:127.0.0.1:8787 -L 19444:127.0.0.1:19444 <user>@<IP_VPS>
 ```
 
-lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan database panel. Installer diuji pada VPS Ubuntu 24.04.5 1 vCPU/4 GB: instalasi bersih, pemasangan ulang idempoten, deploy situs Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, modul Email + Roundcube, PowerDNS manual, ACME Let's Encrypt nyata, dan HTTPS lokal. Profil RAM ringan diuji pada VPS yang sama dengan batas boot kernel `mem=1024M` (MemTotal 895 MiB, profil compact) dan `mem=2048M` (MemTotal 1902 MiB, profil light), termasuk PHP 8.3/8.4 dan batas MariaDB/FPM/OPcache/monitor tanpa OOM. Pemasangan Container (tertahan gate RAM 4096 MiB pada VPS 3915 MiB), VM/VPS dengan RAM fisik 1-2 GB, restore ke host terpisah, dan audit independen belum dilakukan; jangan membuka panel ke internet sebelum audit selesai.
+lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan database panel. Installer diuji pada VPS Ubuntu 24.04.5 1 vCPU/4 GB: instalasi bersih, pemasangan ulang idempoten, deploy situs Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, modul Email + Roundcube, PowerDNS manual, modul Container + Podman (situs Container siap dan HTTP 200), ACME Let's Encrypt nyata, dan HTTPS lokal. Profil RAM ringan diuji pada VPS yang sama dengan batas boot kernel `mem=1024M` (MemTotal 895 MiB, profil compact) dan `mem=2048M` (MemTotal 1902 MiB, profil light), termasuk PHP 8.3/8.4 dan batas MariaDB/FPM/OPcache/monitor tanpa OOM; deteksi batas cgroup v2/v1 juga diuji di container Docker 1024m/2048m. PWA diuji di Chrome nyata (manifest, service worker, aset cache, reload offline shell). VM/VPS dengan RAM fisik 1-2 GB, restore ke host terpisah, PWA sebagai aplikasi terpasang di perangkat fisik, dan audit independen belum dilakukan; Cloudflare/GitHub nyata tetap memerlukan kredensial akun. Jangan membuka panel ke internet sebelum audit selesai.
 
 | Fitur | Panduan |
 | --- | --- |

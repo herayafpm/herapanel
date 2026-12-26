@@ -859,11 +859,11 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     assert.deepEqual(opsRequests.filter((entry) => entry.kind === "aliases").at(-1).payload, { aliases: [] });
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "site page overflows on mobile");
-    assert.equal(await page.evaluate(() => {
+    await page.waitForFunction(() => {
       const box = document.querySelector(".tab-scroll").getBoundingClientRect();
       const active = document.querySelector(".menu-tab.on").getBoundingClientRect();
       return active.left >= box.left - 1 && active.right <= box.right + 1;
-    }), true, "the active menu tab scrolls into view on mobile");
+    });
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.getByRole("navigation", { name: "Alat situs" }).getByRole("button", { name: "Pengalihan", exact: true }).click();
     await page.getByRole("heading", { name: "Pengalihan URL" }).waitFor();
@@ -1064,6 +1064,14 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         await phpPanel.getByRole("button", { name: "Aktifkan PHP 8.4" }).click();
         await panel.getByText("PHP 8.4 diaktifkan.").waitFor();
         assert.deepEqual(phpRequests.at(-1), { action: "set", version: "8.4", enabled: true });
+        const profileSelect = panel.locator("label").filter({ hasText: "Profil" }).locator("select");
+        await profileSelect.selectOption("minimal");
+        await page.locator(".brand-button").click();
+        await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+        await page.locator(".menu-tab").filter({ hasText: "Module Manager" }).getByRole("tab").click();
+        await page.getByRole("region", { name: "Module Manager" }).waitFor();
+        assert.equal(await page.getByRole("region", { name: "Module Manager" }).locator("label").filter({ hasText: "Profil" }).locator("select").inputValue(), "minimal", "module plan selection survives tab switch");
+        await page.getByRole("region", { name: "Module Manager" }).locator("label").filter({ hasText: "Profil" }).locator("select").selectOption("");
       }
       assert.equal(await page.locator("dialog[open]").count(), 0);
       await panel.getByRole("button", { name: name === "Monitoring" ? "Kembali" : "Tutup", exact: true }).click();
@@ -1077,6 +1085,18 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
     await antispamForm.getByLabel("Tandai subjek spam", { exact: true }).check();
     await antispamForm.getByLabel("Daftar putih antispam", { exact: true }).fill("friend@example.test");
     await antispamForm.getByLabel("Daftar hitam antispam", { exact: true }).fill("spammer@example.test");
+    await page.locator(".brand-button").click();
+    await page.getByRole("heading", { name: "Semua alat" }).waitFor();
+    await page.locator(".menu-tab").filter({ hasText: "Email internal" }).getByRole("tab").click();
+    mailPanel.waitFor();
+    await mailPanel.getByLabel("Skor spam minimum").waitFor();
+    await page.waitForFunction(() => {
+      const label = [...document.querySelectorAll("label")].find((node) => node.textContent?.includes("Skor spam minimum"));
+      return label?.querySelector("input")?.value === "4";
+    });
+    assert.equal(await antispamForm.locator("textarea").nth(0).inputValue(), "friend@example.test", "mail form draft survives tab switch");
+    assert.equal(await antispamForm.locator("textarea").nth(1).inputValue(), "spammer@example.test");
+    assert.equal(await mailPanel.getByLabel("Aktifkan antispam", { exact: true }).isChecked(), true);
     await antispamForm.getByRole("button", { name: "Simpan antispam", exact: true }).click();
     await mailPanel.getByText("Pengaturan antispam tersimpan.", { exact: true }).waitFor();
     assert.deepEqual(antispamRequests.at(-1), {

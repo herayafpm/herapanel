@@ -2,7 +2,8 @@ import { t, stamp } from "./i18n";
 import { Icon } from "./icons";
 import {cleanupCSV, cleanupSources, emptyCleanup, filterCleanups, type CleanupRecord, auditActions, auditResults, auditCSV, emptyFilters, filterAudit, type NoticeAudit} from "./noticeAudit";
 import {cleanupReasons, previewCSV, type CleanupDetail} from "./noticeAudit";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useFormDraft } from "./formDraft";
 
 type Mailbox = { address: string; quota: number; usedKiB: number | null };
 type Alias = { address: string; target: string };
@@ -801,13 +802,16 @@ function AntispamSettings({ antispam, perform, busy }: { antispam: Antispam; per
 
 export function MailSettings({
   webmail, backups, setBackups, close, admin,
-  request,
+  request, tabId,
 }: {
   webmail?: string;
   backups:BackupStatus[]; setBackups:(rows:BackupStatus[])=>void; close: () => void;
   admin: boolean;
   request: (body?: object) => Promise<MailReply>;
+  tabId: string;
 }) {
+  const root = useRef<HTMLElement>(null);
+  useFormDraft("hera.mail." + tabId, root);
   const [auditVersion,refreshAudit] = useState(0);
   const [data, setData] = useState<MailData>();
   const [mailbox, editMailbox] = useState<Mailbox>();
@@ -895,7 +899,7 @@ export function MailSettings({
   }
 
   return (
-    <section className="ops workspace-card" aria-label={t("Email internal")}>
+    <section ref={root} className="ops workspace-card" aria-label={t("Email internal")}>
       <div className="row between">
         <h2><span className="title-icon"><Icon name="mail" /></span><span>{t("Email internal")}</span></h2>
         <button disabled={busy} onClick={close}>{t("Tutup")}</button>

@@ -33,6 +33,7 @@ jobs:
           node tests/monitoring-ui.mjs
           node tests/mail-cleanup-preview.cjs
           node tests/tool-directory-browser.cjs
+          node tests/pwa-browser.cjs
           node tests/mfa-browser.cjs
           TEST_BROWSER=1 node tests/session.cjs
       - name: Uji pekerja berkas pada volume ext4 terisolasi

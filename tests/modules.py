@@ -81,8 +81,12 @@ raises(lambda: modules.plan(catalog, fresh(), dict(add=['git'], remove=['git']))
 base_1g = modules.plan(catalog, fresh(), dict(profile='standard'), memory_mb=1024)
 assert base_1g['ok'] and not base_1g['blocked'], base_1g
 blocked_container = modules.plan(catalog, fresh(), dict(add=['container']), memory_mb=2048)
-assert not blocked_container['ok'] and any(b['module'] == 'container' and 'RAM minimal 4096' in b['reason']
+assert not blocked_container['ok'] and any(b['module'] == 'container' and 'RAM minimal 3584' in b['reason']
                                            for b in blocked_container['blocked']), blocked_container
+# A 4 GB VPS commonly reports ~3.9 GiB; allow the module with a warning below the recommended 4096 MiB.
+allowed_4g = modules.plan(catalog, fresh(), dict(add=['container']), memory_mb=3915)
+assert allowed_4g['ok'] and 'container' in [s['module'] for s in allowed_4g['steps']], allowed_4g
+assert any('RAM disarankan 4096' in w for w in allowed_4g['warnings']), allowed_4g
 allowed_container = modules.plan(catalog, fresh(), dict(add=['container']), memory_mb=4096)
 assert allowed_container['ok'] and 'container' in [s['module'] for s in allowed_container['steps']], allowed_container
 blocked_mail = modules.plan(catalog, fresh(), dict(add=['mail']), memory_mb=1024)

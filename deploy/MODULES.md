@@ -20,7 +20,7 @@ belakangan.
 Modul wajib (Core, Nginx, PHP, Isolasi Native, Backup, Monitoring) tidak bisa dinonaktifkan. Memilih profil menambah
 modulnya tanpa mencopot modul lain yang sudah ada. Setiap modul memiliki batas RAM minimum (`min_ram_mb`) dan saran RAM
 (`recommended_ram_mb`); rencana yang melampaui RAM host ditolak untuk modul berat atau diberi peringatan. Contohnya
-Container membutuhkan minimal 4096 MiB dan email minimal 2048 MiB dengan saran 4096 MiB.
+Container membutuhkan minimal 3584 MiB dan email minimal 2048 MiB dengan saran 4096 MiB; 4 GB VPS yang terbaca ~3915 MiB lolos dengan peringatan.
 
 ## Aturan rencana
 
@@ -69,10 +69,10 @@ Teruji di VPS Ubuntu 24.04.5 1 vCPU/4 GB: `deploy/install-vps.sh` memasang profi
 dijalankan ulang tanpa menimpa database, toggle `apply --remove phpmyadmin`/`apply --add phpmyadmin` bekerja, deploy situs
 Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, ACME Let's Encrypt nyata, serta HTTPS lokal. Modul
 `mail` + `roundcube` dipasang lewat Module Manager setelah memperbaiki urutan paket `postfix` sebelum `spamass-milter`;
-keduanya sehat dan layanan aktif setelah reboot. Modul `container` ditolak gate RAM (3915 < 4096 MiB). PowerDNS tetap
+keduanya sehat dan layanan aktif setelah reboot. Modul `container` dipasang lewat Module Manager setelah gate minimum disesuaikan ke 3584 MiB; situs Container `bumi.example` siap dan HTTP 200. PowerDNS tetap
 langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` mencatatnya sehat.
 
-**Belum teruji di lab/VPS:** pemasangan Container/Podman di host >=4096 MiB, penerapan PowerDNS otomatis dari dashboard,
+**Belum teruji di lab/VPS:** penerapan PowerDNS otomatis dari dashboard,
 serta modul OpenLiteSpeed/Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
 penggantian web server pada instalasi berjalan, penerapan langsung dari dashboard, restore ke host terpisah, PWA yang
 dipasang di perangkat fisik, dan VM/VPS dengan RAM fisik 1-2 GB (uji batas kernel `mem=1024M`/`2048M` pada VPS 4 GB sudah lulus untuk profil Standard; lihat SERVER-UJI.md).

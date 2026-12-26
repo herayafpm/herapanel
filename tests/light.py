@@ -1,6 +1,7 @@
 """Host memory profile helpers for light VPS installations."""
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -33,6 +34,29 @@ try:
     os.environ['HERA_RAM_MB'] = 'not-a-number'
     # Invalid override falls back to /proc/meminfo; every tier still yields a valid profile.
     assert sysinfo.profile(0) == 'standard' and sysinfo.profile(512) == 'compact'
+
+    # Container cgroup limits cap detected host RAM (Docker/Kubernetes memory limits).
+    with tempfile.TemporaryDirectory() as tmp:
+        info = Path(tmp) / 'meminfo'
+        info.write_text('MemTotal:       16384000 kB\n')
+        cg = Path(tmp) / 'memory.max'
+        v1 = Path(tmp) / 'memory.limit_in_bytes'
+        old_info, old_cg, old_v1 = sysinfo.PROC_MEMINFO, sysinfo.CGROUP_MAX, sysinfo.CGROUP_V1_MAX
+        try:
+            os.environ['HERA_RAM_MB'] = ''
+            sysinfo.PROC_MEMINFO, sysinfo.CGROUP_MAX, sysinfo.CGROUP_V1_MAX = info, cg, v1
+            cg.write_text('1073741824\n')
+            assert sysinfo.memory_mb() == 1024 and sysinfo.profile() == 'compact'
+            cg.write_text('2147483648\n')
+            assert sysinfo.memory_mb() == 2048 and sysinfo.profile() == 'light'
+            cg.write_text('max\n')
+            assert sysinfo.memory_mb() == 16000 and sysinfo.profile() == 'standard'
+            v1.write_text('2147483648\n')
+            assert sysinfo.memory_mb() == 2048 and sysinfo.profile() == 'light'
+            v1.write_text('9223372036854771712\n')
+            assert sysinfo.memory_mb() == 16000
+        finally:
+            sysinfo.PROC_MEMINFO, sysinfo.CGROUP_MAX, sysinfo.CGROUP_V1_MAX = old_info, old_cg, old_v1
 finally:
     if old is None:
         os.environ.pop('HERA_RAM_MB', None)

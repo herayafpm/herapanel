@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { readTabState, writeTabState } from "./tabState";
 import { t, stamp } from "./i18n";
 import { Icon } from "./icons";
 
@@ -58,18 +59,31 @@ function why(reason: string) {
   return t(reason);
 }
 
+type ModulesDraft = { profile: string; server: string; add: string[]; remove: string[] };
 /** Admin-only. Plans module changes; applying them is a command the admin runs on the server. */
-export function Modules({ close }: { close: () => void }) {
+export function Modules({ close, tabId }: { close: () => void; tabId: string }) {
+  const storageKey = "hera.modules." + tabId;
+  const [saved] = useState(() => {
+    const raw = readTabState<ModulesDraft>(storageKey);
+    const profile = ["", "minimal", "standard", "full"].includes(raw.profile ?? "") ? raw.profile! : "";
+    const server = ["", "nginx", "openlitespeed"].includes(raw.server ?? "") ? raw.server! : "";
+    const list = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    return { profile, server, add: list(raw.add), remove: list(raw.remove) };
+  });
   const [view, setView] = useState<View>();
   const [php, setPhp] = useState<PhpView>();
   const [phpBusy, setPhpBusy] = useState(false);
   const [phpNotice, setPhpNotice] = useState("");
-  const [profile, setProfile] = useState("");
-  const [server, setServer] = useState("");
-  const [add, setAdd] = useState<string[]>([]);
-  const [remove, setRemove] = useState<string[]>([]);
+  const [profile, setProfile] = useState(saved.profile);
+  const [server, setServer] = useState(saved.server);
+  const [add, setAdd] = useState<string[]>(saved.add);
+  const [remove, setRemove] = useState<string[]>(saved.remove);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    writeTabState(storageKey, { profile, server, add, remove } satisfies ModulesDraft);
+  }, [storageKey, profile, server, add, remove]);
 
   useEffect(() => {
     const load = () => {
