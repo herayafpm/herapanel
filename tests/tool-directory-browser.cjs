@@ -47,6 +47,8 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
   let databaseUsers = [];
   let extraDatabases = [];
   let backupSchedule = { hours: 0, next: 0, keep: 0 };
+  let backupControl = { schedule: { at: "02:30", delay_minutes: 5 }, request: null };
+  const backupRequests = [];
   let routing = "index.php";
   let phpVersions = [{ version: "8.5", enabled: true, sites: 0 }, { version: "8.4", enabled: true, sites: 0 }, { version: "8.3", enabled: true, sites: 2 }, { version: "8.2", enabled: true, sites: 0 }];
   const phpRequests = [];
@@ -123,7 +125,15 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         }
         return route.fulfill({ json: { versions: phpVersions } });
       }
-      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [{ scope: "site:1", domain: "one.example", kind: "volume_inode", opened: 1699999000, updated: 1700000000, resolved: null, detail: "Inode volume terpakai 90%." }], backup: { available: true, ok: true, last_attempt: 1700000000, last_success: 1700000000, stale: false, error: null, snapshot: "a".repeat(64), hostname: "srv", offsite: { configured: false, ok: null, last_success: null, error: null } } } });
+      if (pathname === "/api/backup") {
+        const body = route.request().postDataJSON();
+        backupRequests.push(body);
+        if (body.action === "schedule") backupControl = { schedule: { at: body.at, delay_minutes: body.delay_minutes }, request: { action: "schedule", state: "done", at: body.at, delay_minutes: body.delay_minutes, message: "Jadwal backup disimpan." } };
+        if (body.action === "reset") backupControl = { schedule: { at: "02:30", delay_minutes: 5 }, request: { action: "reset", state: "done", message: "Jadwal backup dikembalikan ke bawaan." } };
+        if (body.action === "trigger") backupControl = { ...backupControl, request: { action: "trigger", state: "done", message: "Permintaan backup dikirim; status diperbarui setelah layanan selesai." } };
+        return route.fulfill({ json: { ok: true, state: "queued", action: body.action } });
+      }
+      if (pathname === "/api/monitor") return route.fulfill({ json: { now: 1700000000, collector: { state: "ok", last: 1700000000 }, server: null, sites: session.sites.map((site) => ({ ...site, stopped: 0, metrics: { volume_used_pct: { v: 75, ts: 1700000000, stale: false }, volume_used_mib: { v: 3, ts: 1700000000, stale: false }, volume_total_mib: { v: 4, ts: 1700000000, stale: false }, volume_inode_pct: { v: 25, ts: 1699999000, stale: true } } })), totals: null, alerts: [{ scope: "site:1", domain: "one.example", kind: "volume_inode", opened: 1699999000, updated: 1700000000, resolved: null, detail: "Inode volume terpakai 90%." }], backup: { available: true, ok: true, last_attempt: 1700000000, last_success: 1700000000, stale: false, error: null, snapshot: "a".repeat(64), hostname: "srv", offsite: { configured: false, ok: null, last_success: null, error: null } }, backup_control: backupControl } });
       if (pathname === "/api/staging") return route.fulfill({ json: { role: "production", staging: null } });
       if (pathname === "/api/ops") {
         const body = route.request().postDataJSON();
@@ -1051,6 +1061,22 @@ const customer = { id: 2, name: "customer", role: "customer", linux: true, mail:
         await panel.getByText(/Inode volume situs/).waitFor();
         await panel.getByRole("region", { name: "Backup state panel" }).getByText(/Backup state panel terakhir berhasil/).waitFor();
         await panel.getByRole("region", { name: "Backup state panel" }).getByText("Salinan offsite belum dikonfigurasi.").waitFor();
+        const backupPanel = panel.getByRole("region", { name: "Backup state panel" });
+        await backupPanel.getByText("Jadwal: 02:30 UTC, delay acak 5 menit").waitFor();
+        await backupPanel.getByRole("button", { name: "Jalankan backup sekarang" }).click();
+        await backupPanel.getByText("Permintaan backup dikirim; status diperbarui setelah layanan selesai.").waitFor();
+        assert.deepEqual(backupRequests.at(-1), { action: "trigger" });
+        await backupPanel.getByLabel("Jadwal harian (UTC)").fill("03:15");
+        await backupPanel.getByLabel("Delay acak (menit)").fill("2");
+        await backupPanel.getByRole("button", { name: "Simpan jadwal" }).click();
+        await backupPanel.getByText("Jadwal: 03:15 UTC, delay acak 2 menit").waitFor();
+        assert.deepEqual(backupRequests.at(-1), { action: "schedule", at: "03:15", delay_minutes: 2 });
+        await backupPanel.getByRole("button", { name: "Reset jadwal" }).click();
+        await backupPanel.getByText("Jadwal: 02:30 UTC, delay acak 5 menit").waitFor();
+        assert.deepEqual(backupRequests.at(-1), { action: "reset" });
+        await page.setViewportSize({ width: 390, height: 844 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "monitoring backup controls overflow on mobile");
+        await page.setViewportSize({ width: 1280, height: 850 });
         const row = panel.getByRole("row").filter({ hasText: "one.example" });
         await row.getByText("75.0 % (3.0 / 4.0 MiB)").waitFor();
         await row.getByText(/Kedaluwarsa \(terakhir 25.0 %/).waitFor();
