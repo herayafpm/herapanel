@@ -779,6 +779,100 @@ def ensure_dedicated_account(owner, data):
     return account
 
 
+WEB_SERVERS = ('nginx', 'openlitespeed')
+
+
+def read_web_server(root='/'):
+    """The target's installation-time web server choice, if it has one."""
+    path = Path(root) / 'etc/hera/web_server'
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        value = path.read_text(encoding='ascii').strip()
+    except (OSError, UnicodeError):
+        return None
+    return value if value in WEB_SERVERS else None
+
+
+def read_agent_state(root='/'):
+    path = Path(root) / 'var/lib/hera-agent/modules.json'
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def snapshot_web_server(root='/'):
+    """The web server a snapshot implies: explicit choice first, then the recorded web server module."""
+    choice = read_web_server(root)
+    if choice:
+        return choice
+    state = read_agent_state(root)
+    modules = state.get('modules') if isinstance(state.get('modules'), dict) else {}
+    entry = modules.get('openlitespeed')
+    if isinstance(entry, dict) and entry.get('enabled'):
+        return 'openlitespeed'
+    return 'nginx'
+
+
+def preserve_target_web_server(stage, choice, target_state):
+    """Keep the target's web server choice and module entry in the staged snapshot.
+
+    The web server package is installed on the host and is not carried in snapshots from hosts that used another
+    server. Restoring the snapshot's module registry blindly would silently switch the target's selected server.
+    Return the web server choice implied by the snapshot before it was adjusted.
+    """
+    require(choice in WEB_SERVERS, 'Pilihan web server target tidak dikenal.')
+    source_choice = snapshot_web_server(stage)
+    conf = Path(stage) / 'etc/hera'
+    require(conf.is_dir() and not conf.is_symlink(), 'Direktori /etc/hera di snapshot tidak valid.')
+    conf_file = conf / 'web_server'
+    if conf_file.is_dir() and not conf_file.is_symlink():
+        fail('Berkas /etc/hera/web_server di snapshot tidak valid.')
+    if conf_file.is_symlink() or conf_file.exists():
+        conf_file.unlink()
+    conf_file.write_text(choice + '\n', encoding='ascii')
+    conf_file.chmod(0o644)
+    agent_dir = Path(stage) / 'var/lib/hera-agent'
+    require(agent_dir.is_dir() and not agent_dir.is_symlink(), 'Direktori /var/lib/hera-agent di snapshot tidak valid.')
+    state_path = agent_dir / 'modules.json'
+    if state_path.is_symlink() or (state_path.exists() and not state_path.is_file()):
+        fail('Berkas modules.json di snapshot tidak valid.')
+    state = read_agent_state(stage)
+    modules = state.get('modules')
+    if not isinstance(modules, dict):
+        modules = {}
+        state['modules'] = modules
+    target_modules = (target_state.get('modules')
+                      if isinstance(target_state, dict) and isinstance(target_state.get('modules'), dict) else {})
+    selected, dropped = (('openlitespeed', 'webserver') if choice == 'openlitespeed'
+                         else ('webserver', 'openlitespeed'))
+    modules.pop(dropped, None)
+    entry = target_modules.get(selected)
+    if not (isinstance(entry, dict) and entry.get('enabled')):
+        entry = dict(enabled=True, version='1', time=int(time.time()))
+    modules[selected] = dict(entry)
+    state['web_server'] = choice
+    fd, temporary = tempfile.mkstemp(prefix='modules.', suffix='.tmp', dir=agent_dir)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
+            json.dump(state, out, indent=1)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, state_path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return source_choice
+
+
 def drop_ephemeral(stage):
     """Drop generated markers so the target agent rebuilds PHP runtime roots with its own profile."""
     agent = stage / 'var/lib/hera-agent'
@@ -811,6 +905,60 @@ def prepare_accounts(stage, manifest):
             ensure_dedicated_account(match.group(1), Path(value))
             dedicated.append(value)
     return images, dedicated
+
+
+def remap_mail_users(stage, manifest):
+    """Remap numeric uid/gid columns in the mail passwd-file to target accounts.
+
+    Dovecot's passwd-file stores numeric ids: the file owner changes through name-based remapping, but after a
+    cross-host restore its content would still name the source host's uid/gid (possibly another account on the
+    target), so logins succeed while mailbox access is denied.
+    """
+    path = Path(stage) / 'etc/hera-mail/users'
+    if path.is_symlink() or not path.is_file():
+        return
+    info = path.stat()
+    users = manifest.get('users') if isinstance(manifest.get('users'), dict) else {}
+    groups = manifest.get('groups') if isinstance(manifest.get('groups'), dict) else {}
+    lines = []
+    changed = False
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if not line.strip():
+            lines.append(line)
+            continue
+        fields = line.split(':', 7)
+        require(len(fields) == 8, 'Format berkas pengguna email tidak valid.')
+        for index, names, kind in ((2, users, 'pengguna'), (3, groups, 'grup')):
+            raw = fields[index]
+            if not raw.isdigit() or raw not in names:
+                continue
+            name = names[raw]
+            try:
+                target = pwd.getpwnam(name).pw_uid if index == 2 else grp.getgrnam(name).gr_gid
+            except KeyError:
+                fail(f'Akun sistem di host tujuan belum tersedia: {kind} {name}. '
+                     'Pasang modul/paket yang sama di host tujuan lebih dulu.')
+            if str(target) != raw:
+                fields[index] = str(target)
+                changed = True
+        lines.append(':'.join(fields))
+    if not changed:
+        return
+    fd, temporary = tempfile.mkstemp(prefix='users.', suffix='.tmp', dir=path.parent)
+    try:
+        os.fchown(fd, info.st_uid, info.st_gid)
+        os.fchmod(fd, stat.S_IMODE(info.st_mode))
+        with os.fdopen(fd, 'w', encoding='utf-8') as out:
+            out.write('\n'.join(lines) + '\n')
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def remap_tree(root, users, groups, lookup_uid, lookup_gid, chown=None):
@@ -847,8 +995,16 @@ def remap_tree(root, users, groups, lookup_uid, lookup_gid, chown=None):
         apply(str(root))
     else:
         for current, dirs, files in os.walk(root, followlinks=False):
-            for path in [current, *(os.path.join(current, entry) for entry in [*dirs, *files])]:
-                apply(path)
+            # Every real directory is applied once when os.walk visits it as `current`; applying it in its
+            # parent too would remap the freshly mapped numeric id a second time when target ids collide with
+            # other source account ids. Symlinked directories are never visited as `current`, so map those here.
+            apply(current)
+            for entry in files:
+                apply(os.path.join(current, entry))
+            for entry in dirs:
+                path = os.path.join(current, entry)
+                if os.path.islink(path):
+                    apply(path)
     if missing:
         fail('Akun sistem di host tujuan belum tersedia: ' + ', '.join(sorted(set(missing))) +
              '. Pasang modul/paket yang sama di host tujuan lebih dulu.')
@@ -1181,8 +1337,17 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
                 require(restored.exists() or restored.is_symlink(), f'Jalur snapshot tidak dipulihkan: {value}')
             check_manifest_db(stage / 'var/lib/hera-panel/data/hera.db')
             drop_ephemeral(stage)
+            target_web = read_web_server('/')
+            target_web_state = read_agent_state('/') if target_web else {}
             images, _dedicated = prepare_accounts(stage, manifest)
             remap_stage(stage, manifest, images)
+            remap_mail_users(stage, manifest)
+            web_warning = None
+            if target_web:
+                source_web = preserve_target_web_server(stage, target_web, target_web_state)
+                if source_web != target_web:
+                    web_warning = (f'Pilihan web server target dipertahankan: {target_web} '
+                                   f'(snapshot memakai {source_web}).')
             # Everything has been validated; only now put the target into maintenance.
             active_units = [name for name in loaded_units() if unit_active(name)]
             active_containers = active_container_units()
@@ -1235,6 +1400,8 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
             try:
                 start_restored()
                 warnings = reapply_host_state()
+                if web_warning:
+                    warnings.append(web_warning)
             except BaseException as start_error:
                 print('PERINGATAN: restore gagal setelah penukaran state; mengembalikan state lama: '
                       + str(start_error), file=sys.stderr)

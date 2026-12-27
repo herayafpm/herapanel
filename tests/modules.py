@@ -14,6 +14,7 @@ sys.path.insert(0, str(LAB))
 sys.dont_write_bytecode = True
 tmp = Path(tempfile.mkdtemp())
 os.environ['HERA_MODULES_STATE'] = str(tmp / 'modules.json')
+os.environ['HERA_WEB_SERVER_FILE'] = str(tmp / 'web_server')
 os.environ['HERA_RAM_MB'] = '8192'
 import modules  # noqa: E402
 
@@ -158,6 +159,27 @@ assert not used['ok'] and '2 domain' in used['blocked'][0]['reason'], used
 state['modules']['roundcube']['enabled'] = False
 again = modules.plan(catalog, state, dict(add=['roundcube']))
 assert names(again) == [('roundcube', 'enable')], again
+
+# Detection follows the installation choice: an OpenLiteSpeed unit named hera-sites must not be recorded
+# as the Nginx module (and a stray OLS binary must not appear on an Nginx installation).
+original_health = modules.health
+seen = []
+def detect_health(catalog, mid, runner=modules.run):
+    seen.append(mid)
+    return (mid == 'openlitespeed', '')
+modules.health = detect_health
+try:
+    modules.webserver.write('openlitespeed')
+    state = fresh()
+    found = modules.detect(catalog, state, runner=lambda argv: 0)
+    assert found == ['openlitespeed'] and 'webserver' not in seen and 'openlitespeed' in seen, (found, seen)
+    modules.webserver.write('nginx')
+    state = fresh()
+    seen.clear()
+    found = modules.detect(catalog, state, runner=lambda argv: 0)
+    assert found == [] and 'webserver' in seen and 'openlitespeed' not in seen, (found, seen)
+finally:
+    modules.health = original_health
 
 # Required modules cannot be asked away by naming a profile either.
 assert all(m in {s['module'] for s in modules.plan(catalog, fresh(), dict(profile='minimal'))['steps']} for m in required)

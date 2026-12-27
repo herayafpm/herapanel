@@ -20,8 +20,11 @@ didukung dan ditolak perencana; itu memerlukan rencana migrasi tersendiri (lihat
   situs), persis seperti Nginx. Isolasi situs tidak berubah. LSAPI/LSPHP tidak dipakai, sehingga tidak ada
   identitas bersama atau suEXEC yang perlu dibuktikan.
 - `lab/ols.py` menulis satu **revisi** konfigurasi lengkap di `<base>/ols/revisions/<waktu>/`, mengujinya, lalu
-  menukar symlink `current` secara atomik dan memuat ulang `hera-sites`. Bila uji atau muat ulang gagal, revisi sebelumnya
-  tetap atau dipulihkan. Tiga revisi terakhir disimpan.
+  menukar symlink `current` secara atomik dan me-restart `hera-sites`. Bila uji atau restart gagal, revisi sebelumnya
+  tetap atau dipulihkan. Tiga revisi terakhir disimpan. Unit memakai `ExecStart=... -n`; `reload`/SIGUSR1 pada mode itu
+  meninggalkan master lama dan tidak memuat konfigurasi baru, sehingga setiap perubahan rute memakai `systemctl restart`
+  singkat. `prepare_gateway` menyalin gateway generik ke `/app/front.php` di host (PHP-FPM situs melihat salinannya di
+  chroot masing-masing).
 - Setiap nilai yang masuk ke berkas konfigurasi (domain, nama, jalur, token) diperiksa ketat; nilai yang memuat baris
   baru, spasi atau kurung ditolak.
 
@@ -64,25 +67,25 @@ Nginx, OLS tidak memakai header rahasia di listener publik (agen memakai listene
 klien terautentikasi tidak dianggap rahasia. `tests/wsl-logrotate.py` menguji kebijakan `/etc/logrotate.d/hera-sites`
 dari `sitelogs.prepare()` dengan biner `logrotate` nyata dan penulis yang menahan file log terbuka: `copytruncate`,
 `delaycompress`, `compress`, dan `rotate 4` menghasilkan `.1` plus `.2.gz`–`.4.gz` tanpa log aktif sparse/terlalu besar.
-Uji-uji Docker tersebut belum menjalankan unit systemd produksi; uji situs nyata + PHP-FPM + staging pada instalasi VPS
-penuh dengan pilihan OLS tetap belum ada.
+Uji Docker tersebut memakai biner OpenLiteSpeed asli tetapi bukan unit systemd VPS; hasil instalasi VPS nyata di bawah
+melengkapi jalur tersebut.
 
-**Uji systemd VPS (26 Desember 2026, panel2):** paket OpenLiteSpeed 1.9.6 resmi diunduh dari `openlitespeed.org`, dipasang dengan `install.sh` (`USE_LSPHP7=no`), lalu sebuah unit systemd smoke dengan konfigurasi hasil `lab/ols.py` dijalankan. Uji ini menemukan dan memperbaiki bug produksi: runtime OLS mengabaikan `-c` sehingga konfigurasi harus disalin ke `/usr/local/lsws/conf/httpd_config.conf`; direktori `logs/error.log`, `cgid`, `autoupdate`, `tmp` membutuhkan izin tulis saat `ProtectSystem=strict`; `ols.apply` harus membuat `log`/`empty` di dalam revisi; unit memakai `ExecStart={bin} -n` dan `ReadWritePaths={root} {logs} /usr/local/lsws`. Setelah perbaikan, unit aktif, listener `127.0.0.1:28788`/`28789` terbuka, `/` menjawab 503 tanpa PHP-FPM, `/promo` 301 ke `http://shop.test/baru`, dan `/old/x` 302 ke `https://example.org/base/x`. Semua berkas/unit/proses uji dihapus; Nginx panel2 tetap aktif. Belum diuji end-to-end: instalasi baru dengan pilihan OpenLiteSpeed, situs nyata lewat OLS produksi, dan lalu lintas nyata jangka panjang; gerbang login staging dan staging ke PHP-FPM sudah diuji di Docker (`tests/wsl-ols-staging.py`, `tests/wsl-ols-staging-php.py`) dan rotasi log disimulasikan dengan logrotate nyata (`tests/wsl-logrotate.py`). **Belum teruji, harus dilihat pertama kali di lab:**
+**Uji systemd VPS (26 Desember 2026, panel2):** paket OpenLiteSpeed 1.9.6 resmi diunduh dari `openlitespeed.org`, dipasang dengan `install.sh` (`USE_LSPHP7=no`), lalu unit systemd smoke dengan konfigurasi hasil `lab/ols.py` dijalankan. Uji ini menemukan dan memperbaiki bug produksi: runtime OLS mengabaikan `-c` sehingga konfigurasi harus disalin ke `/usr/local/lsws/conf/httpd_config.conf`; direktori `logs/error.log`, `cgid`, `autoupdate`, `tmp` membutuhkan izin tulis saat `ProtectSystem=strict`; `ols.apply` harus membuat `log`/`empty` di dalam revisi; unit memakai `ExecStart={bin} -n` dan `ReadWritePaths={root} {logs} /usr/local/lsws`. Smoke unit aktif, listener `127.0.0.1:28788`/`28789` terbuka, `/` menjawab 503 tanpa PHP-FPM, `/promo` 301, dan `/old/x` 302. Semua berkas/unit/proses uji dihapus setelah smoke.
 
-- Paket OpenLiteSpeed tidak ada di Ubuntu; repositori LiteSpeed tidak terjangkau dari sesi pengembangan, jadi
-  pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian fungsional memakai image Docker;
-  smoke systemd terbatas di panel2 dicatat di atas.
-- Konfigurasi hasil `lab/ols.py` sudah dimuat biner nyata di container Docker (`mime`, listener, vhost, rewrite,
-  realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; permintaan PHP dan statis nyata lewat gateway
-  `/app/front.php`, fallback `404`, dan variabel routing teruji pada situs uji. Gerbang login staging dan permintaan
-  staging terautentikasi ke PHP-FPM situs nyata sudah diuji di Docker (`tests/wsl-ols-staging.py`,
-  `tests/wsl-ols-staging-php.py`), tetapi instalasi VPS penuh dengan pilihan OLS, `$_SERVER`/header aplikasi selain uji
-  gateway, dan isolasi Container systemd lewat OLS tetap belum diuji end-to-end.
-- Unit systemd dengan proses OpenLiteSpeed nyata kini sudah dicoba lewat smoke test di panel2 (lihat atas), tetapi instalasi baru penuh dengan pilihan OpenLiteSpeed dan situs nyata belum dijalankan.
-- Perlindungan folder, blokir IP, pengalihan, dan log akses/error per situs dirender pada vhost OpenLiteSpeed dan
-  diuji runtime HTTP di container Docker; rotasi log disimulasikan dengan `logrotate` nyata dan penulis fd terbuka
-  (`tests/wsl-logrotate.py`), tetapi lalu lintas OLS nyata jangka panjang di VPS dan uji layanan produksi penuh belum
-  dilakukan. Tab **Log** kini membaca log OLS maupun error PHP.
-- Tidak ada ukuran RAM atau latensi dibanding Nginx.
+**Instalasi bersih VPS dengan pilihan OpenLiteSpeed (27 Desember 2026, panel2):** Ubuntu 24.04.5, 1 vCPU, RAM 4 GB (3916 MiB), disk 19 GB. Paket OpenLiteSpeed 1.9.6 resmi dipasang manual (`openlitespeed-1.9.6.tgz`, `USE_LSPHP7=no`, `install.sh`), lalu `deploy/install-vps.sh <binary> --web-server openlitespeed` dijalankan dari source. Hasil:
+
+- Installer menolak pergantian pilihan, memeriksa `/usr/local/lsws/bin/openlitespeed`, menambah PPA `ondrej/php` manual lewat Launchpad API + keyserver Ubuntu dengan IPv4 paksa (tanpa `launchpadlib` yang menggantung), menulis `/etc/hera/web_server=openlitespeed`, dan menjalankan `modules.py detect/apply --profile standard --web-server openlitespeed`. Pengujian menemukan `nginx.service` masih aktif di port 80 dan webAdmin OLS masih bind `*:7080`; installer kemudian diperbaiki untuk menonaktifkan `nginx.service`/`lshttpd.service`/`openlitespeed.service` dan memindahkan webAdmin ke `127.0.0.1:7080`, lalu perbaikan diterapkan manual di panel2. Installer final dengan baris-baris ini baru diverifikasi `bash -n` + tes unit/konfigurasi, belum dijalankan ulang dari VPS kosong kedua.
+- Modul sehat: `core`, `openlitespeed`, `php`, `native`, `backup`, `monitoring`, `mariadb`, `git`, `phpmyadmin`; `webserver` belum terpasang. Panel 8787, phpMyAdmin 19444, dan backup awal (status `ok=true`) berfungsi.
+- Situs Native panel2 (`selaras.example`) di-deploy lewat API sampai `ready`, HTTP 200; staging (`staging.selaras.example`) dibuat dan siap: tanpa kredensial 401 dengan `WWW-Authenticate: Basic realm="Staging"` dan `X-Robots-Tag: noindex, nofollow`, kredensial salah/header `X-Hera-Probe` 401, kredensial benar 200, listener probe terpisah `18789` 200 tanpa login. Hanya satu master OLS hidup, listener loopback saja (`8787`, `18788`, `18789`, `18443`, `19444`, `7080`), log OLS tanpa `ERROR`.
+- Bug yang ditemukan dan diperbaiki pada uji nyata ini: (1) OLS memerlukan salinan gateway di `/app/front.php` host (`prepare_gateway`); (2) unit memerlukan `BindPaths=/dev/shm`, `CAP_FOWNER`, `SuccessExitStatus=255`, dan konfigurasi server-level `accesslog` agar startup bersih; (3) `systemctl reload-or-restart` dengan `ExecReload=kill -USR1` pada mode `-n` membuat master baru yatim dan tidak memuat rute baru — `ols.apply` sekarang `systemctl restart` dan `ExecReload` dihapus; (4) installer menonaktifkan Nginx port 80 dan membatasi webAdmin ke loopback; (5) `modules.py detect` melewati modul web server lawan pilihan. Regresi: `tests/agent-ols.py`, `tests/modules.py`.
+
+**Restore lintas host penuh ke target OpenLiteSpeed (27 Desember 2026, panel2):** snapshot state lengkap VPS utama `fa61265d...` (situs 3/4/5, Email + Roundcube, Container, data host) dipulihkan ke panel2 4 GB yang sudah memasang modul `mail`, `roundcube`, `container` dan paket PowerDNS manual. Restore mempertahankan pilihan web server target (`openlitespeed`) dan modul web server target meskipun snapshot sumber memakai Nginx; hasil JSON mencantumkan peringatan pilihan target dipertahankan. Setelah dua bug restore lintas host diperbaiki (`remap_tree` memetakan ulang direktori dua kali saat UID target bertabrakan; UID/GID numerik di `/etc/hera-mail/users` Dovecot harus dipetakan), restore final lulus: situs 3, 4 (Container/Podman rootless), dan 5 `ready` serta HTTP 200 dengan isi sama seperti sumber; HTTPS 18443 dan rantai sertifikat sama; volume ext4 dan baris database `restore_check` terpulihkan; login IMAP/SMTP kedua akun email berhasil; panel, phpMyAdmin, dan webmail 200; modul `mail`, `roundcube`, `container`, `powerdns` sehat; alert Monitoring kosong. Detail bukti dan batasan ada di [SERVER-UJI.md](SERVER-UJI.md).
+
+**Yang belum diuji atau masih terbatas:**
+
+- Paket OpenLiteSpeed tetap pemasangan manual (tidak ada di repo Ubuntu; paket resmi 1.9.6 dipakai di atas).
+- Belum ada uji lalu lintas jangka panjang, benchmark RAM/latensi dibanding Nginx, atau uji beban produksi.
+- Restore dengan pilihan web server target Nginx dari snapshot OpenLiteSpeed belum diuji; yang diuji adalah snapshot Nginx/legacy ke target OpenLiteSpeed. State host-level PowerDNS (config/zona/API key) tetap di luar snapshot dan tidak ikut dipulihkan.
+- Uji Docker/CI tidak menjalankan systemd VPS; verifikasi VPS di atas dilakukan manual pada panel2.
 
 Karena itu modul ditandai **eksperimental** di Module Manager dan setiap rencana yang memuatnya membawa peringatan.

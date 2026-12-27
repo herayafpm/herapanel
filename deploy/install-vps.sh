@@ -1,10 +1,59 @@
 #!/bin/bash
-# Install HeraPanel Standard profile on a fresh Ubuntu 24.04 VPS. Run as root from the repo root.
-#   sudo bash deploy/install-vps.sh target/debug/hera
+# Install HeraPanel on a fresh Ubuntu 24.04 VPS. Run as root from the repo root.
+#   sudo bash deploy/install-vps.sh [target/debug/hera] [--web-server nginx|openlitespeed]
 # Installs packages, system users, the shared MariaDB socket service, the panel/agent/monitor
 # units, and then applies the Standard module profile. Existing panel data is preserved.
+# OpenLiteSpeed must be installed first from the official package (see deploy/OPENLITESPEED.md).
 set -euo pipefail
-binary=${1:-target/debug/hera}
+binary=target/debug/hera
+web_server=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --web-server)
+            [ "$#" -ge 2 ] || { echo "--web-server memerlukan nginx atau openlitespeed." >&2; exit 2; }
+            web_server=$2
+            shift 2
+            ;;
+        --web-server=*)
+            web_server=${1#*=}
+            shift
+            ;;
+        -*)
+            echo "Opsi tidak dikenal: $1" >&2
+            exit 2
+            ;;
+        *)
+            binary=$1
+            shift
+            ;;
+    esac
+done
+case "$web_server" in
+    ""|nginx|openlitespeed) ;;
+    *) echo "Web server tidak dikenal: $web_server" >&2; exit 2 ;;
+esac
+if [ -z "$web_server" ]; then
+    if [ -s /etc/hera/web_server ]; then
+        web_server=$(tr -d '[:space:]' < /etc/hera/web_server)
+    else
+        web_server=nginx
+    fi
+elif [ -s /etc/hera/web_server ]; then
+    existing=$(tr -d '[:space:]' < /etc/hera/web_server)
+    if [ "$existing" != "$web_server" ]; then
+        echo "Web server instalasi ini sudah $existing; pergantian memerlukan rencana migrasi tersendiri." >&2
+        exit 1
+    fi
+fi
+case "$web_server" in
+    nginx|openlitespeed) ;;
+    *) echo "Isi /etc/hera/web_server tidak dikenal: $web_server" >&2; exit 1 ;;
+esac
+if [ "$web_server" = openlitespeed ] && [ ! -x /usr/local/lsws/bin/openlitespeed ]; then
+    echo "OpenLiteSpeed belum terpasang di /usr/local/lsws/bin/openlitespeed." >&2
+    echo "Pasang paket resmi OpenLiteSpeed lebih dulu (lihat deploy/OPENLITESPEED.md), lalu jalankan ulang installer." >&2
+    exit 1
+fi
 test -x "$binary"
 test "$(id -u)" = 0
 . /etc/os-release
@@ -12,16 +61,30 @@ test "${ID:-}" = ubuntu
 test "${VERSION_ID:-}" = 24.04
 export DEBIAN_FRONTEND=noninteractive
 
-apt-get update
-apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 ca-certificates curl gnupg software-properties-common
+apt-get update -o Acquire::ForceIPv4=true
+apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 ca-certificates curl gnupg software-properties-common
 if ! grep -Rqs 'ondrej/php' /etc/apt/sources.list /etc/apt/sources.list.d; then
-    add-apt-repository -y ppa:ondrej/php
+    # Add the PHP PPA without launchpadlib (which may hang on an unreachable IPv6 route).
+    install -d -m 0755 /etc/apt/keyrings
+    fingerprint=$(curl -4fsSL --retry 3 --max-time 30 'https://api.launchpad.net/1.0/~ondrej/+archive/ubuntu/php' \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["signing_key_fingerprint"])')
+    test -n "$fingerprint"
+    curl -4fsSL --retry 3 --max-time 30 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint" \
+        | gpg --dearmor --yes -o /etc/apt/keyrings/ondrej-php.gpg
+    cat > /etc/apt/sources.list.d/ondrej-php.sources <<'EOF'
+Types: deb
+URIs: https://ppa.launchpadcontent.net/ondrej/php/ubuntu/
+Suites: noble
+Components: main
+Signed-By: /etc/apt/keyrings/ondrej-php.gpg
+EOF
+    chmod 0644 /etc/apt/sources.list.d/ondrej-php.sources
 fi
-apt-get update
+apt-get update -o Acquire::ForceIPv4=true
 printf '%s\n' \
     'phpmyadmin phpmyadmin/dbconfig-install boolean false' \
     'phpmyadmin phpmyadmin/reconfigure-webserver multiselect ' | debconf-set-selections
-apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 \
+apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 \
     git restic certbot python3-certbot-dns-cloudflare e2fsprogs \
     nginx mariadb-server mariadb-client \
     php8.2-fpm php8.2-cli php8.2-opcache php8.2-mysql php8.2-mbstring php8.2-xml php8.2-curl php8.2-zip \
@@ -31,6 +94,20 @@ apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 \
     phpmyadmin
 # The shared MariaDB instance uses its own unit, datadir and Unix socket.
 systemctl disable --now mariadb.service >/dev/null 2>&1 || true
+# OpenLiteSpeed is started only by the Hera frontend unit with its generated configuration.
+# The distro Nginx package stays installed for phpMyAdmin's private unit, but its port 80 service is not needed.
+if [ "$web_server" = openlitespeed ]; then
+    systemctl disable --now nginx.service >/dev/null 2>&1 || true
+    systemctl disable --now lshttpd.service >/dev/null 2>&1 || true
+    systemctl disable --now openlitespeed.service >/dev/null 2>&1 || true
+    # The packaged webAdmin listener is bound to all interfaces by default. The panel never uses it;
+    # keep it on loopback so a fresh VPS does not expose port 7080 to the network.
+    for admin_conf in /usr/local/lsws/admin/conf/admin_config.conf /usr/local/lsws/admin/conf/admin_config.conf.txt; do
+        if [ -s "$admin_conf" ]; then
+            sed -i -E 's/(address[[:space:]]+)\*:7080/\1127.0.0.1:7080/' "$admin_conf"
+        fi
+    done
+fi
 
 # System accounts.
 getent group hera-data >/dev/null || groupadd -r hera-data
@@ -50,6 +127,11 @@ install -d -m755 /var/lib/hera-lab /var/lib/hera-lab/homes /var/lib/hera-lab/php
 install -d -m2750 -g hera-panel /var/lib/hera-monitor
 install -d -m755 /srv/hera /srv/hera/sites /etc/hera /etc/hera/tls
 install -d -m700 /var/backups/hera
+# The web server choice is fixed for this installation before the agent first renders routes.
+if [ ! -s /etc/hera/web_server ]; then
+    printf '%s\n' "$web_server" > /etc/hera/web_server
+    chmod 0644 /etc/hera/web_server
+fi
 printf 'd /run/hera 0711 root root -\n' > /etc/tmpfiles.d/hera-panel.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/hera-panel.conf
 
@@ -97,11 +179,11 @@ for unit in hera-panel hera-agent hera-monitor hera-sites; do
 done
 systemctl restart hera-state-backup.timer
 
-python3 -B /opt/hera/lab/modules.py detect
-python3 -B /opt/hera/lab/modules.py apply --profile standard
+python3 -B /opt/hera/lab/modules.py detect --web-server "$web_server"
+python3 -B /opt/hera/lab/modules.py apply --profile standard --web-server "$web_server"
 # Create an initial baseline status/snapshot; the daily timer keeps it fresh afterwards.
 if ! systemctl start hera-state-backup.service; then
     echo "Peringatan: backup awal state panel gagal; periksa journalctl -u hera-state-backup." >&2
 fi
-echo "HeraPanel Standard terpasang. Panel loopback http://127.0.0.1:8787/"
+echo "HeraPanel Standard terpasang dengan web server $web_server. Panel loopback http://127.0.0.1:8787/"
 echo "Kredensial awal ada di /root/hera-panel-login (root 0600)."

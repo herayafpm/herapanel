@@ -458,10 +458,14 @@ def apply(catalog, state, the_plan, runner=None, check=None, dry_run=False, out=
     return True, 'Selesai (uji coba, tidak ada yang diubah).' if dry_run else f'Selesai. {len(done)} modul diubah.'
 
 
-def detect(catalog, state, runner=run):
+def detect(catalog, state, runner=run, choice=None):
     """Record modules that are already installed and healthy, for servers set up before the Module Manager."""
+    choice = choice or webserver.name()
+    other = WEB_SERVERS['openlitespeed' if choice == 'nginx' else 'nginx']
     found = []
     for mid, m in catalog['modules'].items():
+        if mid == other:
+            continue
         if mid in state['modules'] or m.get('available', True) is False or not m.get('check'):
             continue
         if health(catalog, mid, runner)[0]:
@@ -530,7 +534,7 @@ def main(argv=None):
     try:
         state = load_state()
         if args.command == 'detect':
-            found = detect(catalog, state)
+            found = detect(catalog, state, choice=args.web_server)
             save_state(state)
             print('Tercatat: ' + (', '.join(found) or 'tidak ada yang baru'))
             return 0

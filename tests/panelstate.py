@@ -111,6 +111,56 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-test-') as tmp:
         panelstate.remap_tree(tree, users, groups, target_uids.__getitem__, target_gids.__getitem__, fake_chown)
     assert calls == []
 
+    # Mail passwd-file content carries numeric ids that must follow the target accounts, not only file ownership.
+    mail_stage = root / 'mail-stage'
+    mail_conf = mail_stage / 'etc/hera-mail'
+    mail_conf.mkdir(parents=True)
+    mail_users = mail_conf / 'users'
+    mail_users.write_text('alice@example.test:{SHA512-CRYPT}$6$hash:992:982::/var/lib/hera-mail/mail/example.test/alice::\n')
+    mail_users.chmod(0o640)
+    mail_manifest = {'users': {'992': 'hera-mail'}, 'groups': {'982': 'dovecot'}}
+    fake_account = SimpleNamespace(pw_uid=987)
+    fake_group = SimpleNamespace(gr_gid=981)
+    with patch.object(panelstate.pwd, 'getpwnam', return_value=fake_account), \
+         patch.object(panelstate.grp, 'getgrnam', return_value=fake_group):
+        panelstate.remap_mail_users(mail_stage, mail_manifest)
+    assert mail_users.read_text() == (
+        'alice@example.test:{SHA512-CRYPT}$6$hash:987:981::/var/lib/hera-mail/mail/example.test/alice::\n')
+    assert oct(mail_users.stat().st_mode & 0o777) == '0o640'
+    mail_users.write_text('alice@example.test:{SHA512-CRYPT}$6$hash:992:982::/home::\n')
+    with patch.object(panelstate.pwd, 'getpwnam', side_effect=KeyError('hera-mail')):
+        expect_value_error(lambda: panelstate.remap_mail_users(mail_stage, mail_manifest), 'hera-mail')
+    panelstate.remap_mail_users(root / 'no-mail-stage', mail_manifest)
+
+    # A mapped numeric id that happens to collide with another source account's id must not be remapped again
+    # when the walk reaches a nested directory after its parent entry.
+    deep = root / 'deep'
+    nested = deep / 'mysql' / 'nested'
+    nested.mkdir(parents=True)
+    marker = nested / 'table.frm'
+    marker.write_text('x')
+    owners = {str(item): (994, 984) for item in (deep, deep / 'mysql', nested, marker)}
+    remapped_once = []
+
+    def tracked_stat(path):
+        info = real_lstat(path)
+        uid, gid = owners[str(path)]
+        return SimpleNamespace(st_mode=info.st_mode, st_uid=uid, st_gid=gid)
+
+    def tracked_chown(path, uid, gid):
+        remapped_once.append(str(path))
+        owners[str(path)] = (uid, gid)
+
+    collision_users = {'994': 'hera-db', '992': 'hera-mail'}
+    collision_groups = {'984': 'hera-db', '983': 'hera-phpmyadmin'}
+    name_uids = {'hera-db': 992, 'hera-mail': 987}
+    name_gids = {'hera-db': 983, 'hera-phpmyadmin': 982}
+    with patch.object(panelstate.os, 'lstat', side_effect=tracked_stat):
+        panelstate.remap_tree(deep, collision_users, collision_groups,
+                              name_uids.__getitem__, name_gids.__getitem__, tracked_chown)
+    assert sorted(remapped_once) == sorted(owners), remapped_once
+    assert all(owners[str(item)] == (992, 983) for item in (deep, deep / 'mysql', nested, marker)), owners
+
     calls.clear()
     with patch.object(panelstate.os, 'lstat', side_effect=fake_stat(1001, 1001)):
         panelstate.remap_tree(single, users, groups, target_uids.__getitem__, target_gids.__getitem__, fake_chown)
@@ -135,6 +185,35 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-test-') as tmp:
     panelstate.drop_ephemeral(stage)
     assert sorted(path.name for path in agent.iterdir()) == [
         'hp_panel_5.cron', 'hp_panel_5.json', 'modules.json', 'modules.lock']
+
+    # Restoring a snapshot from another web server keeps the target's installation choice and module registry.
+    web_stage = root / 'web-stage'
+    (web_stage / 'etc/hera').mkdir(parents=True)
+    (web_stage / 'var/lib/hera-agent').mkdir(parents=True)
+    (web_stage / 'var/lib/hera-agent/modules.json').write_text(json.dumps({
+        'profile': 'standard',
+        'modules': {'webserver': {'enabled': True, 'version': '1', 'time': 10},
+                    'mail': {'enabled': True, 'version': '1', 'time': 11}},
+        'history': [],
+    }))
+    assert panelstate.read_web_server(web_stage) is None
+    assert panelstate.snapshot_web_server(web_stage) == 'nginx'
+    target_state = {'modules': {'openlitespeed': {'enabled': True, 'version': '1', 'time': 20},
+                                'mail': {'enabled': True, 'version': '1', 'time': 21}}}
+    assert panelstate.preserve_target_web_server(web_stage, 'openlitespeed', target_state) == 'nginx'
+    assert panelstate.read_web_server(web_stage) == 'openlitespeed'
+    state = panelstate.read_agent_state(web_stage)
+    assert 'webserver' not in state['modules'] and 'mail' in state['modules'], state
+    assert state['modules']['openlitespeed'] == {'enabled': True, 'version': '1', 'time': 20}, state
+    assert state['web_server'] == 'openlitespeed' and state['history'] == [], state
+    assert panelstate.snapshot_web_server(web_stage) == 'openlitespeed'
+    # Switching the staged snapshot back to Nginx works the other way and recreates a missing target entry.
+    assert panelstate.preserve_target_web_server(web_stage, 'nginx', {'modules': {}}) == 'openlitespeed'
+    state = panelstate.read_agent_state(web_stage)
+    assert 'openlitespeed' not in state['modules'] and state['modules']['webserver']['enabled'], state
+    assert panelstate.read_web_server(web_stage) == 'nginx' and state['web_server'] == 'nginx'
+    expect_value_error(lambda: panelstate.preserve_target_web_server(web_stage, 'apache', target_state),
+                       'web server')
 
     # Mounted ext4 remap skips lost+found and chowns the root and all other entries.
     volume = root / 'volume'

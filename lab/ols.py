@@ -9,11 +9,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 BIN = '/usr/local/lsws/bin/openlitespeed'
 LSWS_ROOT = Path('/usr/local/lsws')
+GATEWAY_DIR = Path('/app')       # host path checked by OpenLiteSpeed before FastCGI; PHP-FPM sees it in its chroot
 FRONTEND = 'hera-nginx'          # the unprivileged identity the web workers drop to (shared with Nginx)
 LOGS = Path('/var/log/hera-sites')
 PUBLIC, PROBE, SECURE = 18788, 18789, 18443
@@ -42,6 +44,46 @@ def prepare_lsws(gid=None):
     except OSError:
         pass
     log.chmod(0o660)
+
+def prepare_gateway(gid=None):
+    """Expose lab/front.php at the /app host path OpenLiteSpeed checks for rewritten /front.php requests.
+
+    PHP-FPM mounts the site root as its chroot, so its /app/front.php is per-site; OpenLiteSpeed still needs the
+    generic host file that vhost docRoot /app/ points at before it forwards the request to FastCGI.
+    """
+    source = Path(__file__).with_name('front.php')
+    target = GATEWAY_DIR / 'front.php'
+    if GATEWAY_DIR.is_symlink():
+        raise ValueError('Unsafe gateway directory')
+    GATEWAY_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+    data = source.read_bytes()
+    if target.is_symlink():
+        target.unlink()
+    elif target.is_file():
+        try:
+            info = target.stat()
+            if (target.read_bytes() == data and info.st_uid == 0
+                    and (gid is None or info.st_gid == gid) and info.st_mode & 0o777 == 0o640):
+                return
+        except OSError:
+            pass
+    fd, temporary = tempfile.mkstemp(prefix='.front-', dir=GATEWAY_DIR)
+    try:
+        os.fchmod(fd, 0o640)
+        if gid is not None:
+            os.fchown(fd, 0, gid)
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
 
 NAME = re.compile(r'[a-z][a-z0-9_]{0,31}')
 DOMAIN = re.compile(r'[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?')
@@ -225,6 +267,12 @@ errorlog {root}/log/error.log {{
   rollingSize 5M
   keepDays 7
 }}
+accesslog {root}/log/access.log {{
+  useServer 0
+  rollingSize 5M
+  keepDays 7
+  compressArchive 0
+}}
 tuning {{
   maxConnections 256
   maxSSLConnections 128
@@ -272,15 +320,16 @@ Description=Hera lab loopback frontend (OpenLiteSpeed)
 RuntimeDirectory=hera-sites hera-sites/swap
 ExecStartPre={bin} -t -c {config}
 ExecStart={bin} -n
-ExecReload=/bin/kill -USR1 $MAINPID
 ProtectSystem=strict
 ProtectHome=yes
 InaccessiblePaths=/srv/hera/sites {base}/homes {base}/php
 ReadWritePaths={root} {logs} /usr/local/lsws
 PrivateTmp=yes
 PrivateDevices=yes
+BindPaths=/dev/shm
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
+SuccessExitStatus=255
 RestrictAddressFamilies=AF_INET AF_UNIX
 Restart=on-failure
 [Install]
@@ -289,7 +338,7 @@ WantedBy=multi-user.target
 
 
 def apply(base, units, sites, private=None):
-    """Write a new revision, check it, switch to it, reload. The previous revision comes back if anything fails."""
+    """Write a new revision, check it, switch to it, restart. The previous revision comes back if anything fails."""
     import web
     models = [web.panel_model(site, private) for site in sites]
     root = Path(base) / 'ols'
@@ -302,6 +351,7 @@ def apply(base, units, sites, private=None):
     except KeyError:
         pass
     prepare_lsws(gid)
+    prepare_gateway(gid)
     default_path = default_config()
     default_path.parent.mkdir(parents=True, exist_ok=True)
     previous_default = default_path.read_bytes() if default_path.exists() else None
@@ -354,7 +404,7 @@ def apply(base, units, sites, private=None):
         install_default(config.read_text())
         unit.write_text(UNIT.format(bin=BIN, config=current / 'httpd_config.conf',
                                     base=base, root=root, logs=LOGS))
-        for args in (('daemon-reload',), ('enable', 'hera-sites.service'), ('reload-or-restart', 'hera-sites.service')):
+        for args in (('daemon-reload',), ('enable', 'hera-sites.service'), ('restart', 'hera-sites.service')):
             subprocess.run(['systemctl', *args], check=True)
     except BaseException:
         if previous:
@@ -371,7 +421,7 @@ def apply(base, units, sites, private=None):
         else:
             unit.write_text(previous_unit)
         subprocess.run(['systemctl', 'daemon-reload'], check=False)
-        subprocess.run(['systemctl', 'reload-or-restart', 'hera-sites.service'], check=False)
+        subprocess.run(['systemctl', 'restart', 'hera-sites.service'], check=False)
         shutil.rmtree(revision, ignore_errors=True)
         raise
     revisions = sorted((p for p in (root / 'revisions').iterdir() if p.is_dir()), key=lambda p: p.name)
