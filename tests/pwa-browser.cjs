@@ -68,6 +68,9 @@ const exe = path.resolve(process.env.HERA_BIN || ("target/debug/hera" + (process
     const manifest = await client.send("Page.getAppManifest");
     assert.match(manifest.url, /\/manifest\.webmanifest$/);
     assert.deepEqual(manifest.errors, []);
+    const manifestJson = JSON.parse(manifest.data);
+    assert.equal(manifestJson.display, "standalone");
+    assert.equal(manifestJson.start_url, "/");
     const installability = await client.send("Page.getInstallabilityErrors");
     const blockingErrors = installability.installabilityErrors.filter((item) => item.errorId !== "in-incognito");
     assert.deepEqual(blockingErrors, [], "Chrome reports no installability errors besides the incognito test session");

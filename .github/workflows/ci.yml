@@ -39,6 +39,7 @@ jobs:
           node tests/dedicated.cjs
           node tests/dns-ops.cjs
           node tests/modules.cjs
+          python3 -B tests/backup-control.py
       - name: Uji helper database bersama dan pengalihan
         run: |
           python3 -B tests/dbconnect.py

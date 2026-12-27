@@ -56,22 +56,32 @@ PHP/statis, fallback `404`, Host alias, dan Basic Auth 401/404 untuk folder `/me
 staging di lapisan OLS: tanpa kredensial atau kredensial salah menjawab 401 dengan `WWW-Authenticate: Basic realm="Staging"`,
 header `X-Hera-Probe` salah tetap 401, kredensial benar lolos ke gateway (503 karena container uji ini tidak menyediakan
 PHP-FPM), listener probe terpisah `18789` tetap dapat dijangkau tanpa login/rahasia, dan staging tertutup tanpa htpasswd
-menjawab 403 baik tanpa maupun dengan kredensial. Keempat uji Docker tersebut belum menjalankan unit systemd produksi;
-uji situs nyata + PHP-FPM + staging lewat OLS produksi tetap belum ada.
+menjawab 403 baik tanpa maupun dengan kredensial. `tests/wsl-ols-staging-php.py` melanjutkan uji yang sama ke soket
+PHP-FPM situs nyata: tanpa kredensial/salah atau hanya header `X-Hera-Probe` tetap 401, kredensial benar menjalankan
+PHP (`sapi=fpm-fcgi`), header `X-Robots-Tag: noindex, nofollow` terkirim, berkas statis terlayani, dan listener probe
+`18789` melayani PHP tanpa login; header `X-Hera-Probe` yang disuntikkan klien tidak pernah membuka login. Berbeda dengan
+Nginx, OLS tidak memakai header rahasia di listener publik (agen memakai listener probe terpisah), sehingga header dari
+klien terautentikasi tidak dianggap rahasia. `tests/wsl-logrotate.py` menguji kebijakan `/etc/logrotate.d/hera-sites`
+dari `sitelogs.prepare()` dengan biner `logrotate` nyata dan penulis yang menahan file log terbuka: `copytruncate`,
+`delaycompress`, `compress`, dan `rotate 4` menghasilkan `.1` plus `.2.gz`–`.4.gz` tanpa log aktif sparse/terlalu besar.
+Uji Docker tersebut belum menjalankan unit systemd produksi; uji situs nyata + PHP-FPM + staging pada instalasi VPS
+penuh dengan pilihan OLS tetap belum ada.
 
-**Uji systemd VPS (26 Desember 2026, panel2):** paket OpenLiteSpeed 1.9.6 resmi diunduh dari `openlitespeed.org`, dipasang dengan `install.sh` (`USE_LSPHP7=no`), lalu sebuah unit systemd smoke dengan konfigurasi hasil `lab/ols.py` dijalankan. Uji ini menemukan dan memperbaiki bug produksi: runtime OLS mengabaikan `-c` sehingga konfigurasi harus disalin ke `/usr/local/lsws/conf/httpd_config.conf`; direktori `logs/error.log`, `cgid`, `autoupdate`, `tmp` membutuhkan izin tulis saat `ProtectSystem=strict`; `ols.apply` harus membuat `log`/`empty` di dalam revisi; unit memakai `ExecStart={bin} -n` dan `ReadWritePaths={root} {logs} /usr/local/lsws`. Setelah perbaikan, unit aktif, listener `127.0.0.1:28788`/`28789` terbuka, `/` menjawab 503 tanpa PHP-FPM, `/promo` 301 ke `http://shop.test/baru`, dan `/old/x` 302 ke `https://example.org/base/x`. Semua berkas/unit/proses uji dihapus; Nginx panel2 tetap aktif. Belum diuji end-to-end: instalasi baru dengan pilihan OpenLiteSpeed, situs nyata + PHP-FPM + staging lewat OLS produksi, dan rotasi log jangka panjang; gerbang login staging di lapisan OLS sudah diuji di Docker lewat `tests/wsl-ols-staging.py`. **Belum teruji, harus dilihat pertama kali di lab:**
+**Uji systemd VPS (26 Desember 2026, panel2):** paket OpenLiteSpeed 1.9.6 resmi diunduh dari `openlitespeed.org`, dipasang dengan `install.sh` (`USE_LSPHP7=no`), lalu sebuah unit systemd smoke dengan konfigurasi hasil `lab/ols.py` dijalankan. Uji ini menemukan dan memperbaiki bug produksi: runtime OLS mengabaikan `-c` sehingga konfigurasi harus disalin ke `/usr/local/lsws/conf/httpd_config.conf`; direktori `logs/error.log`, `cgid`, `autoupdate`, `tmp` membutuhkan izin tulis saat `ProtectSystem=strict`; `ols.apply` harus membuat `log`/`empty` di dalam revisi; unit memakai `ExecStart={bin} -n` dan `ReadWritePaths={root} {logs} /usr/local/lsws`. Setelah perbaikan, unit aktif, listener `127.0.0.1:28788`/`28789` terbuka, `/` menjawab 503 tanpa PHP-FPM, `/promo` 301 ke `http://shop.test/baru`, dan `/old/x` 302 ke `https://example.org/base/x`. Semua berkas/unit/proses uji dihapus; Nginx panel2 tetap aktif. Belum diuji end-to-end: instalasi baru dengan pilihan OpenLiteSpeed, situs nyata lewat OLS produksi, dan lalu lintas nyata jangka panjang; gerbang login staging dan staging ke PHP-FPM sudah diuji di Docker (`tests/wsl-ols-staging.py`, `tests/wsl-ols-staging-php.py`) dan rotasi log disimulasikan dengan logrotate nyata (`tests/wsl-logrotate.py`). **Belum teruji, harus dilihat pertama kali di lab:**
 
 - Paket OpenLiteSpeed tidak ada di Ubuntu; repositori LiteSpeed tidak terjangkau dari sesi pengembangan, jadi
-  pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian memakai image Docker, bukan
-  layanan systemd di host.
+  pemasangan paket adalah langkah manual (`modules.py detect` mencatatnya). Pengujian fungsional memakai image Docker;
+  smoke systemd terbatas di panel2 dicatat di atas.
 - Konfigurasi hasil `lab/ols.py` sudah dimuat biner nyata di container Docker (`mime`, listener, vhost, rewrite,
   realm/auth, accessControl, log per situs) dan lolos `openlitespeed -t`; permintaan PHP dan statis nyata lewat gateway
-  `/app/front.php`, fallback `404`, dan variabel routing teruji pada situs uji. Gerbang login staging OLS diuji di Docker
-  (`tests/wsl-ols-staging.py`), tetapi permintaan staging terautentikasi ke situs nyata + PHP-FPM lewat OLS produksi,
-  `$_SERVER`/header aplikasi selain uji gateway, dan isolasi Container systemd lewat OLS tetap belum diuji end-to-end.
+  `/app/front.php`, fallback `404`, dan variabel routing teruji pada situs uji. Gerbang login staging dan permintaan
+  staging terautentikasi ke PHP-FPM situs nyata sudah diuji di Docker (`tests/wsl-ols-staging.py`,
+  `tests/wsl-ols-staging-php.py`), tetapi instalasi VPS penuh dengan pilihan OLS, `$_SERVER`/header aplikasi selain uji
+  gateway, dan isolasi Container systemd lewat OLS tetap belum diuji end-to-end.
 - Unit systemd dengan proses OpenLiteSpeed nyata kini sudah dicoba lewat smoke test di panel2 (lihat atas), tetapi instalasi baru penuh dengan pilihan OpenLiteSpeed dan situs nyata belum dijalankan.
 - Perlindungan folder, blokir IP, pengalihan, dan log akses/error per situs dirender pada vhost OpenLiteSpeed dan
-  diuji runtime HTTP di container Docker; rotasi logrotate jangka panjang untuk OLS dan uji layanan produksi belum
+  diuji runtime HTTP di container Docker; rotasi log disimulasikan dengan `logrotate` nyata dan penulis fd terbuka
+  (`tests/wsl-logrotate.py`), tetapi lalu lintas OLS nyata jangka panjang di VPS dan uji layanan produksi penuh belum
   dilakukan. Tab **Log** kini membaca log OLS maupun error PHP.
 - Tidak ada ukuran RAM atau latensi dibanding Nginx.
 
