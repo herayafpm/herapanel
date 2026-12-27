@@ -68,6 +68,7 @@ jobs:
           sudo python3 -B tests/wsl-ols-config.py
           sudo python3 -B tests/wsl-ols-runtime.py
           sudo python3 -B tests/wsl-ols-php.py
+          sudo python3 -B tests/wsl-ols-staging.py
           sudo python3 -B tests/wsl-extra-db.py
           sudo unshare --mount --propagation private python3 -B tests/wsl-restore.py
           sudo python3 -B tests/wsl-apps.py

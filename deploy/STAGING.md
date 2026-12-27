@@ -13,5 +13,5 @@ Admin dapat membuat satu situs staging untuk setiap situs produksi (tab Git).
 Tombol "Promosikan ke produksi" membuat produksi menerbitkan commit yang sedang aktif di staging, dari mirror Git produksi sendiri. Commit selalu diambil dari staging, bukan dari permintaan, dan harus leluhur dari kepala cabang produksi; jika tidak, promosi ditolak ("Gabungkan dulu."). Kegagalan pemeriksaan rute mengembalikan rilis sebelumnya (perilaku `publish`).
 
 ## Status uji
-Diuji: `tests/staging.cjs` (panel asli), `tests/agent-staging.py` (teks Nginx, htpasswd, header probe, promosi dengan Git palsu), dengan uji mutasi.
-Belum diuji: `nginx -t`, login peramban, `openssl` dan Git di Ubuntu lab, promosi nyata.
+Diuji: `tests/staging.cjs` (panel asli), `tests/agent-staging.py` (teks Nginx, htpasswd, header probe, promosi dengan Git palsu), dengan uji mutasi; `tests/agent-ols.py` dan `tests/wsl-ols-staging.py` menguji render OLS serta OpenLiteSpeed asli di Docker untuk staging: tanpa/salah kredensial → 401 `Basic realm="Staging"`, header `X-Hera-Probe` salah tetap 401, kredensial benar lolos ke gateway (503 tanpa PHP-FPM di container uji), listener probe `127.0.0.1:18789` tanpa login/rahasia, dan staging tertutup tanpa htpasswd → 403.
+Belum diuji: staging OLS end-to-end dengan situs nyata + PHP-FPM + login peramban di VPS produksi/OLS penuh, serta promosi lewat Git pada OLS.
