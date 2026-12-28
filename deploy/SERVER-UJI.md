@@ -204,3 +204,24 @@ OLS median sekitar 4,4% lebih tinggi dalam variasi antar-run; tidak cukup untuk 
 
 Semua run 100% HTTP 200 tanpa error; post-check situs 200. Memori frontend naik selama tiga run untuk keduanya (OLS lebih tinggi), tetapi 90 detik tanpa restart belum cukup menyimpulkan kebocoran memori; perlu soak berjam-jam. Rata-rata RPS OLS 701,7 vs Nginx 670,1 pada 3 x 30 detik ini, dengan CPU OLS lebih tinggi (~6,5 s vs ~5,7 s per 30 detik).
 - **Keadaan akhir.** `panel2` berisi state restore `ad181...` yang dilayani **OpenLiteSpeed**; repo Nginx di `/root/keep-nginx-c716`, repo OLS di `/root/keep-ols-ad181`. VPS utama kembali ke state aslinya (snapshot `b8be03d3...`, PowerDNS tanpa zona, situs/panel/webmail sehat).
+
+## Alur email end-to-end dan soak 15 menit OLS vs Nginx (28 Desember 2026)
+
+- **Email end-to-end lulus.** Pada panel2 state OLS `ad181...`, kredensial mailbox dibaca read-only dari VPS utama tanpa dicetak. Skrip mengirim email `alice@aksara.mail.test -> budi@selaras.mail.test` lewat SMTP submission STARTTLS `127.0.0.1:1587` (login SASL alice), menunggu pengiriman ke mailbox budi, login IMAP TLS `127.0.0.1:1993` sebagai budi, mencari subjek unik, mengambil RFC822 dan mencocokkan marker body, lalu menghapus pesan uji (`\Deleted` + EXPUNGE). Hasil: `SMTP_SUBMIT_OK`, `IMAP_DELIVER_DELETE_OK`, `postqueue -c /etc/hera-mail/postfix -p` = `Mail queue is empty`, output akhir `MAIL_E2E_OK`. Percobaan pertama hanya gagal di perintah `postqueue` yang lupa `-c /etc/hera-mail/postfix`; pengiriman dan penerimaan sudah berhasil, lalu diulang dengan konfigurasi benar.
+- **Soak 15 menit (900 detik, 40 worker, koneksi baru per request, 3 Host situs).** Masing-masing web server dijalankan pada state restore penuh hasil reset/restore (`ad181...` untuk OLS, `c716...` untuk Nginx), sampling cgroup `hera-sites` tiap 30 detik.
+
+| Metrik | OpenLiteSpeed | Nginx |
+| --- | ---: | ---: |
+| Request / error | 658.961 / 0 | 645.324 / 0 |
+| Status | semua 200 | semua 200 |
+| Throughput | 732,2 req/s | 717,0 req/s |
+| p50 / p95 / p99 (ms) | 42,9 / 156,1 / 228,5 | 44,4 / 156,6 / 224,8 |
+| avg / max (ms) | 54,62 / 840,1 | 55,78 / 743,6 |
+| CPU frontend 900 detik | 204,39 s | 188,80 s |
+| MemoryCurrent awal -> akhir (byte) | 3.153.920 -> 55.857.152 | 2.023.424 -> 53.022.720 |
+| MemoryPeak cgroup (byte) | 56.352.768 | 53.551.104 |
+| HTTP situs setelah soak | 3/3 situs 200 | 3/3 situs 200 |
+
+- **Kenaikan memori bukan kebocoran anon (terukur pada Nginx).** Setelah soak Nginx, `memory.stat` cgroup `hera-sites`: `anon=2.174.976`, `file=49.053.696` (`inactive_file=49.045.504`), `kernel=1.794.048`, `slab=1.599.240` dari `memory.current=53.022.720`. Log akses tiga situs masing-masing 16 MiB (total ~47 MiB) karena selama 15 menit beban tinggi log melewati 5 MiB; rotasi `logrotate` berjalan harian lewat timer, bukan pemantau ukuran kontinu. Jadi pertumbuhan `MemoryCurrent` yang linear di kedua web server konsisten dengan page cache log akses, bukan kenaikan memori anon frontend; `memory.stat` OLS tidak sempat diambil sebelum reset, sehingga klaim setara untuk OLS hanya berdasarkan pola total dan ukuran log. Tetap disarankan pantau `memory.stat`/logrotate pada soak berjam-jam.
+- **Kesimpulan terbatas.** Pada soak 15 menit ini OLS sedikit lebih tinggi throughput (~2,1%) tetapi memakai CPU ~8% lebih banyak; latensi persentil mirip; keduanya nol error. Uji ini masih satu mesin 1 vCPU loopback, bukan benchmark produksi berjam-jam atau bukti bebas kebocoran jangka panjang.
+- **Keadaan akhir.** Setelah soak Nginx, `panel2` berisi state restore `c7168c7f...` yang dilayani **Nginx**; repo OLS di `/root/keep-ols-ad181`, repo Nginx di `/root/keep-nginx-c716`. VPS utama tidak diubah pada pengujian ini.
