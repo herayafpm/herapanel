@@ -4,6 +4,7 @@ pub mod github;
 pub mod hooks;
 pub mod modules;
 pub mod monitor;
+pub mod notify;
 pub mod php;
 pub mod staging;
 use crate::web::{token, Db};

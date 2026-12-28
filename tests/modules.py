@@ -192,7 +192,43 @@ assert all(m in {s['module'] for s in modules.plan(catalog, fresh(), dict(profil
 
 # The command shown to the admin repeats the request exactly and cannot be shaped by it.
 command = modules.command_for(dict(profile='standard', add=['mail'], remove=['git']))
-assert command.startswith('sudo python3 ') and '--profile standard' in command and '--add mail' in command and '--remove git' in command, command
+assert command.startswith('sudo python3 ') and '--checkpoint' in command and '--profile standard' in command and '--add mail' in command and '--remove git' in command, command
+
+# A checkpoint must be created and verified before the risky apply runs.
+class FakeRunner:
+    def __init__(self, backup_ok=True, listed=True):
+        self.calls = []
+        self.backup_ok = backup_ok
+        self.listed = listed
+    def __call__(self, argv, **kwargs):
+        self.calls.append(argv)
+        class Done:
+            returncode = 0
+            stderr = ''
+            stdout = ''
+        if 'backup' in argv:
+            if not self.backup_ok:
+                Done.returncode = 1
+                Done.stdout = '{"error":"disk penuh"}'
+            else:
+                Done.stdout = json.dumps({'snapshot': 'a' * 64})
+        elif 'list' in argv:
+            Done.stdout = ('a' * 64) if self.listed else 'b' * 64
+        return Done()
+fake_runner = FakeRunner()
+checkpoint_id = modules.create_checkpoint(runner=fake_runner, out=lambda *_: None)
+assert checkpoint_id == 'a' * 64 and len(fake_runner.calls) == 2
+assert fake_runner.calls[0][-3:] == ['panelstate.py', 'backup', '--keep'] or 'backup' in fake_runner.calls[0]
+try:
+    modules.create_checkpoint(runner=FakeRunner(backup_ok=False), out=lambda *_: None)
+    raise AssertionError('failed backup accepted as checkpoint')
+except RuntimeError as error:
+    assert 'gagal' in str(error).lower()
+try:
+    modules.create_checkpoint(runner=FakeRunner(listed=False), out=lambda *_: None)
+    raise AssertionError('unlisted snapshot accepted as checkpoint')
+except RuntimeError as error:
+    assert 'tidak terverifikasi' in str(error)
 import shlex  # noqa: E402
 assert shlex.split(modules.command_for(dict(add=['mail; reboot'])))[-1] == 'mail; reboot', 'quoted as one argument'
 

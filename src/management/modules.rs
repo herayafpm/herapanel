@@ -16,6 +16,8 @@ pub struct Request {
     add: Vec<String>,
     #[serde(default)]
     remove: Vec<String>,
+    #[serde(default)]
+    plan_id: Option<i64>,
 }
 
 fn id_ok(id: &str) -> bool {
@@ -80,10 +82,23 @@ fn view(db: &Connection, actor: i64) -> Result<Value> {
         )
         .optional()
         .map_err(|_| ERR)?;
+    let action: Option<Value> = db
+        .query_row(
+            "SELECT id,state,result FROM module_actions WHERE actor=? ORDER BY id DESC LIMIT 1",
+            [actor],
+            |r| {
+                let state: String = r.get(1)?;
+                let result: String = r.get(2)?;
+                Ok(json!({"id": r.get::<_, i64>(0)?, "state": state, "result": parsed(result)}))
+            },
+        )
+        .optional()
+        .map_err(|_| ERR)?;
     Ok(json!({
         "modules": modules,
         "collector": {"state": state, "updated": updated},
         "plan": plan.map(|(id, state, result)| json!({"id": id, "state": state, "result": parsed(result)})),
+        "action": action,
     }))
 }
 
@@ -115,6 +130,7 @@ pub async fn configure(
                 if !profile_ok
                     || !server_ok
                     || !ids_ok
+                    || input.plan_id.is_some()
                     || (input.profile.is_none()
                         && input.web_server.is_none()
                         && input.add.is_empty()
@@ -136,6 +152,48 @@ pub async fn configure(
                 db.execute(
                     "INSERT INTO module_plans(actor,request) VALUES(?,?)",
                     params![user.id, request.to_string()],
+                )
+                .map_err(|_| ERR)?;
+            }
+            "apply" => {
+                if input.profile.is_some()
+                    || input.web_server.is_some()
+                    || !input.add.is_empty()
+                    || !input.remove.is_empty()
+                {
+                    return Err(INVALID);
+                }
+                let plan_id = input.plan_id.ok_or(INVALID)?;
+                let row: Option<(String, String)> = db
+                    .query_row(
+                        "SELECT request,result FROM module_plans WHERE id=? AND actor=? AND state='done'",
+                        params![plan_id, user.id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|_| ERR)?;
+                let (request, result) = row.ok_or(INVALID)?;
+                let result_value: Value = serde_json::from_str(&result).map_err(|_| INVALID)?;
+                let has_steps = result_value["ok"] == true
+                    && result_value["steps"]
+                        .as_array()
+                        .is_some_and(|steps| !steps.is_empty());
+                if !has_steps {
+                    return Err(INVALID);
+                }
+                let busy: bool = db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM module_actions WHERE state IN ('queued','running'))",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| ERR)?;
+                if busy {
+                    return Err((Code::CONFLICT, "Penerapan modul lain masih berjalan."));
+                }
+                db.execute(
+                    "INSERT INTO module_actions(actor,plan_id,request) VALUES(?,?,?)",
+                    params![user.id, plan_id, request],
                 )
                 .map_err(|_| ERR)?;
             }

@@ -27,6 +27,24 @@ export type BackupControl = {
   schedule?: { at: string; delay_minutes: number };
   request?: BackupControlRequest | null;
 };
+export type NotifyAction = {
+  state: "queued" | "running" | "done" | "error";
+  result: unknown;
+  created?: number;
+  updated?: number;
+};
+export type NotifyEmail = {
+  host: string; port: number; ssl: boolean; starttls: boolean;
+  username: string; password_set: boolean; from: string; to: string;
+};
+export type NotifyConfig = {
+  configured: boolean; enabled: boolean; notify_resolved: boolean;
+  webhook_url: string; webhook_secret_set: boolean;
+  telegram_token_set: boolean; telegram_chat: string;
+  email: NotifyEmail;
+  applied: boolean; sync_error: boolean; message: string; updated: number;
+  action?: NotifyAction | null;
+};
 export type MonitorReply = {
   now: number;
   collector: { state: "ok" | "stale" | "missing"; last: number | null; historyPaused?: boolean };
@@ -36,8 +54,18 @@ export type MonitorReply = {
   alerts: AlertRow[];
   backup?: BackupStatus | null;
   backup_control?: BackupControl | null;
+  notify?: NotifyConfig | null;
   series?: { range: "day" | "month"; since: number | null; metrics: Record<string, Point[]> };
 };
+
+/** Complete notification channels in words; secrets are never part of this view. */
+export function configuredChannels(config: NotifyConfig): string[] {
+  const out: string[] = [];
+  if (config.webhook_url) out.push("Webhook");
+  if (config.telegram_token_set && config.telegram_chat) out.push("Telegram");
+  if (config.email.host && config.email.from && config.email.to) out.push("Email");
+  return out;
+}
 
 
 /** Status in words and a symbol, never colour alone. */

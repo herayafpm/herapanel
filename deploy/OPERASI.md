@@ -104,7 +104,11 @@ Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris
 
 Log per situs di `/var/log/hera-sites` diputar saat mencapai 5 MiB oleh `/etc/logrotate.d/hera-sites` (`rotate 4`, `copytruncate`, kompresi tertunda). Installer memasang dan mengaktifkan `hera-logrotate.timer` yang memeriksa ukuran setiap 15 menit lewat `hera-logrotate.service` (`logrotate -s /var/lib/hera-logrotate.state /etc/logrotate.d/hera-sites`), tanpa menunggu timer harian global; status dapat diperiksa dengan `systemctl status hera-logrotate.timer` dan `systemctl list-timers hera-logrotate.timer`. Pada trafik ~700 req/s, tiga log akses dapat tumbuh ~184 MiB/jam, jadi pantau `/var/log` dan ruang disk; timer ini membatasi tunggakan antara pemeriksaan.
 
-Notifikasi peringatan Monitoring (email, Telegram, webhook) diatur operator lewat `/var/lib/hera-monitor/notify.json` milik root 0600; format, validasi, retry, dan batasnya dijelaskan di [MONITORING.md](MONITORING.md). Jangan menaruh token atau sandi di Git/chat dan jangan membuat berkas dapat dibaca pengguna lain.
+Notifikasi peringatan Monitoring (email, Telegram, webhook) dapat diatur admin dari bagian **Notifikasi peringatan** di menu Monitoring; panel menyimpan konfigurasi tervalidasi di SQLite dan agen root menulis `/var/lib/hera-monitor/notify.json` milik root 0600 serta menjalankan tes lewat unit transient. Operator juga dapat menulis berkas JSON yang sama secara manual (format, validasi, retry, dan batas di [MONITORING.md](MONITORING.md)), tetapi penyimpanan dari UI berikutnya akan menimpanya. Jangan menaruh token atau sandi di Git/chat dan jangan membuat berkas dapat dibaca pengguna lain.
+
+Prometheus dapat mengambil metrik dari `GET /metrics` pada panel dengan header `Authorization: Bearer <HERA_PROMETHEUS_TOKEN>` setelah token disetel pada drop-in systemd panel; tanpa token endpoint mengembalikan 404 dan token salah 401. Daftar metrik ada di [MONITORING.md](MONITORING.md).
+
+Migrasi web server pada instalasi berjalan (Nginx↔OpenLiteSpeed) dilakukan operator dengan `sudo python3 /opt/hera/lab/webserver-migrate.py --to nginx` atau `--to openlitespeed`; target binary harus sudah terpasang terlebih dahulu. Alat membuat checkpoint state panel terverifikasi, menghentikan frontend lama, memperbarui registry modul dan `/etc/hera/web_server`, restart agen, memverifikasi situs `ready` 200, dan rollback otomatis bila gagal (lihat [MODULES.md](MODULES.md) dan [SERVER-UJI.md](SERVER-UJI.md)).
 
 ## Verifikasi
 

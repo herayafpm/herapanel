@@ -192,6 +192,18 @@ CREATE TABLE IF NOT EXISTS module_plans(
  result TEXT NOT NULL DEFAULT '{}',
  created INTEGER NOT NULL DEFAULT (unixepoch())
 );
+-- Admin apply requests for a reviewed module plan. The agent starts a transient systemd unit that
+-- creates a verified panel state checkpoint and runs modules.py apply; the helper records the result.
+CREATE TABLE IF NOT EXISTS module_actions(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ plan_id INTEGER NOT NULL REFERENCES module_plans(id) ON DELETE CASCADE,
+ request TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','done','error')),
+ result TEXT NOT NULL DEFAULT '',
+ created INTEGER NOT NULL DEFAULT (unixepoch()),
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
 
 -- Admin requests from the Monitoring page for panel state backup control. The root agent
 -- validates and executes them (trigger service or update the timer drop-in), then records the result.
@@ -203,6 +215,38 @@ CREATE TABLE IF NOT EXISTS backup_controls(
  delay_minutes INTEGER,
  state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','done','error')),
  message TEXT NOT NULL DEFAULT '',
+ created INTEGER NOT NULL DEFAULT (unixepoch()),
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+-- Admin notification settings for Monitoring alerts. The panel validates and stores the settings;
+-- the root agent writes /var/lib/hera-monitor/notify.json (root 0600) when applied=0 and runs test requests.
+CREATE TABLE IF NOT EXISTS monitor_notify(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ enabled INTEGER NOT NULL DEFAULT 0,
+ notify_resolved INTEGER NOT NULL DEFAULT 1,
+ webhook_url TEXT NOT NULL DEFAULT '',
+ webhook_secret TEXT NOT NULL DEFAULT '',
+ telegram_token TEXT NOT NULL DEFAULT '',
+ telegram_chat TEXT NOT NULL DEFAULT '',
+ email_host TEXT NOT NULL DEFAULT '',
+ email_port INTEGER NOT NULL DEFAULT 587,
+ email_ssl INTEGER NOT NULL DEFAULT 0,
+ email_starttls INTEGER NOT NULL DEFAULT 1,
+ email_username TEXT NOT NULL DEFAULT '',
+ email_password TEXT NOT NULL DEFAULT '',
+ email_from TEXT NOT NULL DEFAULT '',
+ email_to TEXT NOT NULL DEFAULT '',
+ applied INTEGER NOT NULL DEFAULT 1,
+ message TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS monitor_notify_actions(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id),
+ action TEXT NOT NULL CHECK(action IN ('test')),
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','done','error')),
+ result TEXT NOT NULL DEFAULT '',
  created INTEGER NOT NULL DEFAULT (unixepoch()),
  updated INTEGER NOT NULL DEFAULT (unixepoch())
 );

@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from http.client import HTTPConnection
@@ -113,8 +114,15 @@ def volume(site, size, uid, gid):
     if path.resolve()!=path:
         raise ValueError('Unexpected volume path')
     if not image.exists():
-        if path.exists():
-            raise ValueError('Existing volume')
+        if path.exists() or path.is_symlink():
+            # A restore can leave an unmounted empty directory from a site ID that is no longer in the
+            # snapshot. Remove only an empty plain directory; anything else is retained for the operator.
+            if path.is_symlink() or not path.is_dir() or path.is_mount():
+                raise ValueError('Existing volume')
+            try:
+                path.rmdir()
+            except OSError:
+                raise ValueError('Existing volume') from None
         tmp = image.with_suffix('.building')
         run('truncate','-s',f'{size}G',tmp)
         run('mkfs.ext4','-q','-m','0','-F',tmp)
@@ -308,13 +316,24 @@ def stop(site):
         return
     unit = 'hera-'+name+'.service'
     if site['backend']=='systemd':
-        run('systemctl','disable','--now',unit)
+        try:
+            run('systemctl','disable','--now',unit)
+        except subprocess.CalledProcessError:
+            # A purge interrupted after runtime cleanup has no unit file left; only fail if it still exists.
+            if (units/unit).exists():
+                raise
     else:
-        uid,_ = linux.account(name)
+        try:
+            uid,_ = linux.account(name)
+        except KeyError:
+            return
         user = as_user(name,uid)
         path = Path('/etc/containers/systemd/users')/str(uid)/('hera-'+name+'.container')
         if path.exists():
-            run(*user,'systemctl','--user','stop',unit)
+            try:
+                run(*user,'systemctl','--user','stop',unit)
+            except subprocess.CalledProcessError:
+                pass
             path.unlink()
             run(*user,'systemctl','--user','daemon-reload')
 
@@ -528,6 +547,98 @@ def backup_control_task(db):
     db.execute("UPDATE backup_controls SET state=?,message=?,updated=unixepoch() WHERE id=?", (state, message, row['id']))
 
 
+MODULE_RUNNER = '/opt/hera/lab/module-runner.py'
+
+
+def module_actions_task(db):
+    """Start an approved module plan in a transient unit outside hera-agent so a checkpoint can stop Hera."""
+    row = db.execute("SELECT id FROM module_actions WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+    if not row:
+        return
+    if db.execute("UPDATE module_actions SET state='running',updated=unixepoch() WHERE id=? AND state='queued'",
+                  (row['id'],)).rowcount != 1:
+        return
+    unit = f'hp-modules-{row["id"]}'
+    try:
+        proc = subprocess.run(['systemd-run', '--unit', unit, '--collect', '--quiet',
+                               '--description', 'HeraPanel Module Manager apply',
+                               sys.executable, '-B', MODULE_RUNNER, str(row['id'])],
+                              capture_output=True, text=True, timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError('systemd-run failed')
+    except Exception:
+        db.execute("UPDATE module_actions SET state='error',result=?,updated=unixepoch() WHERE id=?",
+                   (json.dumps({'ok': False, 'error': 'Gagal memulai penerapan modul.'}), row['id']))
+
+
+NOTIFY_FILE = Path('/var/lib/hera-monitor/notify.json')
+NOTIFY_MONITOR = '/opt/hera/lab/monitor.py'
+
+
+def monitor_notify_tasks(db):
+    """Apply notification settings to the collector config and answer queued test requests."""
+    row = db.execute("SELECT * FROM monitor_notify WHERE id=1 AND applied=0").fetchone()
+    if row:
+        try:
+            if row['enabled']:
+                payload = {'enabled': True, 'notify_resolved': bool(row['notify_resolved'])}
+                if row['webhook_url']:
+                    payload['webhook'] = {'url': row['webhook_url'], 'secret': row['webhook_secret']}
+                if row['telegram_token'] and row['telegram_chat']:
+                    payload['telegram'] = {'token': row['telegram_token'], 'chat_id': row['telegram_chat']}
+                if row['email_host'] and row['email_from'] and row['email_to']:
+                    recipients = [item.strip() for item in row['email_to'].split(',') if item.strip()]
+                    payload['email'] = {
+                        'host': row['email_host'], 'port': int(row['email_port']),
+                        'ssl': bool(row['email_ssl']), 'starttls': bool(row['email_starttls']),
+                        'username': row['email_username'], 'password': row['email_password'],
+                        'from': row['email_from'], 'to': recipients,
+                    }
+            else:
+                payload = {'enabled': False}
+            NOTIFY_FILE.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(prefix='.notify.', suffix='.tmp', dir=NOTIFY_FILE.parent)
+            try:
+                os.fchown(fd, 0, 0)
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, 'w', encoding='utf-8') as out:
+                    json.dump(payload, out, indent=2)
+                    out.write('\n')
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(temporary, NOTIFY_FILE)
+            except BaseException:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
+                raise
+            db.execute("UPDATE monitor_notify SET applied=1,message='',updated=unixepoch() WHERE id=1")
+        except Exception:
+            traceback.print_exc()
+            db.execute("UPDATE monitor_notify SET applied=2,message=?,updated=unixepoch() WHERE id=1",
+                       ('Gagal menerapkan konfigurasi notifikasi.',))
+    action = db.execute("SELECT id FROM monitor_notify_actions WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+    if not action:
+        return
+    if db.execute("UPDATE monitor_notify_actions SET state='running',updated=unixepoch() WHERE id=? AND state='queued'",
+                  (action['id'],)).rowcount != 1:
+        return
+    state, result = 'error', json.dumps({'ok': False, 'error': 'Tes notifikasi gagal dijalankan.'})
+    try:
+        proc = subprocess.run([sys.executable, '-B', NOTIFY_MONITOR, '--notify-test'],
+                              capture_output=True, text=True, timeout=90)
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        data = json.loads(lines[-1]) if lines else None
+        if isinstance(data, dict):
+            state = 'done'
+            result = json.dumps(data, ensure_ascii=False)[:4000]
+    except Exception:
+        pass
+    db.execute("UPDATE monitor_notify_actions SET state=?,result=?,updated=unixepoch() WHERE id=?",
+               (state, result, action['id']))
+
+
 def webhook_task(db,pending,site):
     def reload(site):
         routes(db)
@@ -627,12 +738,15 @@ def main():
             if time.time() - control_cleanup > 3600:
                 control_cleanup = time.time()
                 db.execute("DELETE FROM backup_controls WHERE created<unixepoch()-604800 AND state IN ('done','error')")
+                db.execute("DELETE FROM monitor_notify_actions WHERE created<unixepoch()-604800 AND state IN ('done','error')")
+            monitor_notify_tasks(db)
         except Exception as exc:
             traceback.print_exc()
             obs.event('error', 'agent.backup_control_failed', error=str(exc))
-        try:    # Module Manager: planning and status only, the server is never changed from here
+        try:    # Module Manager: planning, status refresh and approved apply jobs
             module_state = modules.load_state()
             modules.process(db,catalog,module_state,lambda: modules.usage_from_db(db))
+            module_actions_task(db)
             if time.time()-refreshed >= 30:
                 refreshed = time.time()
                 modules.refresh(db,catalog,module_state)

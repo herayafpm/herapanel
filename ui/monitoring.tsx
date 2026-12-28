@@ -1,17 +1,23 @@
 import { t, stamp } from "./i18n";
 import { Icon } from "./icons";
 import React, { useEffect, useState } from "react";
-import { segments, siteStatus } from "./monitoringLogic";
-import type { AlertRow, BackupControl, BackupStatus, Metric, Metrics, MonitorReply, Point, SiteStatus } from "./monitoringLogic";
+import { configuredChannels, segments, siteStatus } from "./monitoringLogic";
+import type { AlertRow, BackupControl, BackupStatus, Metric, Metrics, MonitorReply, NotifyConfig, Point, SiteStatus } from "./monitoringLogic";
 export type { MonitorReply } from "./monitoringLogic";
 
 const names: Record<string, [string, string]> = {
   cpu_pct: ["CPU", "%"], mem_avail_pct: ["RAM tersedia", "%"], mem_psi: ["Tekanan memori", "%"],
   swap_used_pct: ["Swap terpakai", "%"], disk_used_pct: ["Disk terpakai", "%"], inode_used_pct: ["Inode terpakai", "%"],
+  disk_total_mib: ["Kapasitas filesystem", "MiB"], disk_free_mib: ["Ruang filesystem bebas", "MiB"],
   net_rx_kbps: ["Jaringan masuk", "kbps"], net_tx_kbps: ["Jaringan keluar", "kbps"],
+  disk_read_kbps: ["Baca disk", "kB/s"], disk_write_kbps: ["Tulis disk", "kB/s"],
+  mail_queue_messages: ["Antrean email", "pesan"], mail_queue_oldest_s: ["Antrean email tertua", "detik"],
+  backup_ok: ["Status backup", ""], backup_age_seconds: ["Umur backup", "detik"],
   mem_mib: ["Memori", "MiB"], pids: ["Proses", ""], http_up: ["HTTP lokal", ""], http_ms: ["Waktu respons", "ms"],
   volume_used_pct: ["Volume terpakai", "%"], volume_inode_pct: ["Inode volume terpakai", "%"],
   volume_used_mib: ["Volume terpakai", "MiB"], volume_total_mib: ["Kapasitas filesystem", "MiB"],
+  log_requests: ["Permintaan log", ""], log_bytes: ["Byte log", "B"], log_errors: ["Error log", ""],
+  cert_days_left: ["Sertifikat tersisa", "hari"],
 };
 const clock = (ts: number) => stamp(ts * 1000);
 const number = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(1));
@@ -113,7 +119,148 @@ function BackupStatusPanel({ backup, now, controlData, control, onDone }: { back
   );
 }
 
-export function Monitoring({ close, load, control }: { close: () => void; load: (query: string) => Promise<MonitorReply | null>; control?: (body: object) => Promise<unknown> }) {
+type TestChannel = { channel: string; ok: boolean; error?: string };
+type TestResult = { ok?: boolean; error?: string; channels?: TestChannel[] };
+
+function channelName(channel: string) {
+  if (channel === "webhook") return t("Webhook");
+  if (channel === "telegram") return t("Telegram");
+  if (channel === "email") return t("Email");
+  return channel;
+}
+
+function NotifyPanel({ notify, control, onDone }: { notify: NotifyConfig; control?: (body: object) => Promise<unknown>; onDone?: () => void }) {
+  const [enabled, setEnabled] = useState(notify.enabled);
+  const [resolved, setResolved] = useState(notify.notify_resolved);
+  const [webhookUrl, setWebhookUrl] = useState(notify.webhook_url);
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [telegramToken, setTelegramToken] = useState("");
+  const [telegramChat, setTelegramChat] = useState(notify.telegram_chat);
+  const [emailHost, setEmailHost] = useState(notify.email.host);
+  const [emailPort, setEmailPort] = useState(String(notify.email.port));
+  const [emailSsl, setEmailSsl] = useState(notify.email.ssl);
+  const [emailStarttls, setEmailStarttls] = useState(notify.email.starttls);
+  const [emailUsername, setEmailUsername] = useState(notify.email.username);
+  const [emailPassword, setEmailPassword] = useState("");
+  const [emailFrom, setEmailFrom] = useState(notify.email.from);
+  const [emailTo, setEmailTo] = useState(notify.email.to);
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(notify.updated);
+  useEffect(() => {
+    if (notify.updated === loaded) return;
+    setEnabled(notify.enabled);
+    setResolved(notify.notify_resolved);
+    setWebhookUrl(notify.webhook_url);
+    setWebhookSecret("");
+    setTelegramToken("");
+    setTelegramChat(notify.telegram_chat);
+    setEmailHost(notify.email.host);
+    setEmailPort(String(notify.email.port));
+    setEmailSsl(notify.email.ssl);
+    setEmailStarttls(notify.email.starttls);
+    setEmailUsername(notify.email.username);
+    setEmailPassword("");
+    setEmailFrom(notify.email.from);
+    setEmailTo(notify.email.to);
+    setLoaded(notify.updated);
+    if (busy === "save") {
+      setBusy("");
+      setMessage(t("Notifikasi disimpan; agen akan menerapkan konfigurasi."));
+    }
+  }, [notify.updated, loaded, notify, busy]);
+  async function send(body: object, label: string) {
+    if (!control) return;
+    setBusy(label);
+    setMessage("");
+    setError("");
+    try {
+      await control(body);
+      if (label === "save") {
+        setWebhookSecret("");
+        setTelegramToken("");
+        setEmailPassword("");
+        setBusy("");
+        setMessage(t("Notifikasi disimpan; agen akan menerapkan konfigurasi."));
+      } else {
+        setMessage(t("Tes notifikasi sedang diproses."));
+        setBusy("");
+      }
+      onDone?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Permintaan gagal."));
+      setBusy("");
+    }
+  }
+  function save() {
+    const payload: Record<string, unknown> = {
+      action: "save", enabled, notify_resolved: resolved, webhook_url: webhookUrl,
+      telegram_chat: telegramChat, email_host: emailHost, email_port: Number(emailPort),
+      email_ssl: emailSsl, email_starttls: emailStarttls, email_username: emailUsername,
+      email_from: emailFrom, email_to: emailTo,
+    };
+    if (webhookSecret.trim()) payload.webhook_secret = webhookSecret.trim();
+    if (telegramToken.trim()) payload.telegram_token = telegramToken.trim();
+    if (emailPassword) payload.email_password = emailPassword;
+    void send(payload, "save");
+  }
+  const action = notify.action;
+  const result = action && typeof action.result === "object" && action.result !== null ? action.result as TestResult : null;
+  const channels = configuredChannels(notify);
+  const secretPlaceholder = t("Tersimpan; kosongkan untuk mempertahankan.");
+  return (
+    <section aria-label={t("Notifikasi peringatan")}>
+      <h3>{t("Notifikasi peringatan")}</h3>
+      <p>{channels.length ? t("Kanal terkonfigurasi: {channels}", { channels: channels.map(channelName).join(", ") }) : t("Belum ada kanal notifikasi yang lengkap.")}</p>
+      {notify.configured && !notify.applied && <p role="status">{t("Konfigurasi notifikasi belum diterapkan ke pengumpul.")}</p>}
+      {notify.sync_error && <p role="alert">{t("Gagal menerapkan konfigurasi notifikasi.")}</p>}
+      {notify.message && <p role="status">{notify.message}</p>}
+      <div style={{ display: "grid", gap: 8 }}>
+        <label><input type="checkbox" checked={enabled} disabled={!!busy} onChange={(e) => setEnabled(e.target.checked)} /> {t("Aktifkan notifikasi")}</label>
+        <label><input type="checkbox" checked={resolved} disabled={!!busy} onChange={(e) => setResolved(e.target.checked)} /> {t("Kirim saat peringatan selesai")}</label>
+        <fieldset><legend>{t("Webhook")}</legend>
+          <label>{t("URL webhook")} <input type="url" value={webhookUrl} disabled={!!busy} maxLength={2048} onChange={(e) => setWebhookUrl(e.target.value)} /></label>
+          <label>{t("Rahasia HMAC (opsional)")} <input type="password" autoComplete="new-password" value={webhookSecret} disabled={!!busy} maxLength={256} placeholder={notify.webhook_secret_set ? secretPlaceholder : ""} onChange={(e) => setWebhookSecret(e.target.value)} /></label>
+        </fieldset>
+        <fieldset><legend>{t("Telegram")}</legend>
+          <label>{t("Token bot")} <input type="password" autoComplete="new-password" value={telegramToken} disabled={!!busy} maxLength={256} placeholder={notify.telegram_token_set ? secretPlaceholder : ""} onChange={(e) => setTelegramToken(e.target.value)} /></label>
+          <label>{t("Chat ID")} <input value={telegramChat} disabled={!!busy} maxLength={64} onChange={(e) => setTelegramChat(e.target.value)} /></label>
+        </fieldset>
+        <fieldset><legend>{t("Email")}</legend>
+          <label>{t("Host SMTP")} <input value={emailHost} disabled={!!busy} maxLength={255} onChange={(e) => setEmailHost(e.target.value)} /></label>
+          <label>{t("Port SMTP")} <input type="number" min={1} max={65535} value={emailPort} disabled={!!busy} onChange={(e) => setEmailPort(e.target.value)} /></label>
+          <label><input type="checkbox" checked={emailSsl} disabled={!!busy} onChange={(e) => setEmailSsl(e.target.checked)} /> {t("SMTP SSL")}</label>
+          <label><input type="checkbox" checked={emailStarttls} disabled={!!busy} onChange={(e) => setEmailStarttls(e.target.checked)} /> {t("SMTP STARTTLS")}</label>
+          <label>{t("Nama pengguna SMTP")} <input autoComplete="off" value={emailUsername} disabled={!!busy} maxLength={255} onChange={(e) => setEmailUsername(e.target.value)} /></label>
+          <label>{t("Kata sandi SMTP")} <input type="password" autoComplete="new-password" value={emailPassword} disabled={!!busy} maxLength={512} placeholder={notify.email.password_set ? secretPlaceholder : ""} onChange={(e) => setEmailPassword(e.target.value)} /></label>
+          <label>{t("Pengirim")} <input type="email" value={emailFrom} disabled={!!busy} maxLength={254} onChange={(e) => setEmailFrom(e.target.value)} /></label>
+          <label>{t("Penerima (pisahkan dengan koma)")} <input value={emailTo} disabled={!!busy} maxLength={512} onChange={(e) => setEmailTo(e.target.value)} /></label>
+        </fieldset>
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert">{error}</p>}
+        {action && (
+          <p role="status">
+            {action.state === "queued" && t("Tes notifikasi menunggu agen.")}
+            {action.state === "running" && t("Tes notifikasi sedang diproses.")}
+            {action.state === "error" && t("Tes notifikasi gagal dijalankan.")}
+            {action.state === "done" && (result?.ok ? t("Tes notifikasi terkirim.") : t("Tes notifikasi gagal."))}
+            {action.state === "done" && result?.error ? ` ${result.error}` : ""}
+            {action.state === "done" && result?.channels?.map((item) => (
+              <span key={item.channel}> {channelName(item.channel)}: {item.ok ? t("Berhasil") : t("Gagal")}{item.error ? ` (${item.error})` : ""}</span>
+            ))}
+          </p>
+        )}
+      </div>
+      <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+        <button type="button" disabled={!!busy || !control} onClick={() => save()}>{busy === "save" ? t("Menyimpan notifikasi…") : t("Simpan notifikasi")}</button>
+        <button type="button" disabled={!!busy || !control || !notify.enabled || action?.state === "queued" || action?.state === "running"} onClick={() => void send({ action: "test" }, "test")}>{busy === "test" ? t("Mengirim tes…") : t("Kirim tes notifikasi")}</button>
+      </div>
+    </section>
+  );
+}
+
+export function Monitoring({ close, load, control, notify }: { close: () => void; load: (query: string) => Promise<MonitorReply | null>; control?: (body: object) => Promise<unknown>; notify?: (body: object) => Promise<unknown> }) {
   const [data, setData] = useState<MonitorReply>();
   const [error, fail] = useState("");
   const [scope, pick] = useState<string>();
@@ -158,6 +305,7 @@ export function Monitoring({ close, load, control }: { close: () => void; load: 
             {collector.historyPaused && t(" Riwayat dijeda karena anggaran disk habis. Peringatan tetap berjalan.")}
           </p>
           {data.backup && <BackupStatusPanel backup={data.backup} now={data.now} controlData={data.backup_control} control={control} onDone={() => setRevision((value) => value + 1)} />}
+          {data.notify && <NotifyPanel notify={data.notify} control={notify} onDone={() => setRevision((value) => value + 1)} />}
           <h3>{t("Peringatan aktif")}</h3>
           {open.length === 0 ? <p>{t("Tidak ada peringatan aktif.")}</p> : (
             <ul>{open.map((a) => (
@@ -179,7 +327,7 @@ export function Monitoring({ close, load, control }: { close: () => void; load: 
           )}
           {data.sites.length === 0 ? <p>{t("Belum ada situs yang diukur.")}</p> : (
             <div className="table-scroll"><table>
-              <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("Volume terpakai")}</th><th>{t("Inode volume terpakai")}</th><th>{t("HTTP")}</th><th></th></tr></thead>
+              <thead><tr><th>{t("Situs")}</th><th>{t("Status")}</th><th>{t("CPU (batas)")}</th><th>{t("Memori (batas)")}</th><th>{t("Proses (batas)")}</th><th>{t("Volume terpakai")}</th><th>{t("Inode volume terpakai")}</th><th>{t("HTTP")}</th><th>{t("Log tersimpan")}</th><th>{t("Sertifikat")}</th><th></th></tr></thead>
               <tbody>{data.sites.map((site) => (
                 <tr key={site.id}>
                   <td>{site.domain}</td>
@@ -190,6 +338,8 @@ export function Monitoring({ close, load, control }: { close: () => void; load: 
                   <td>{show("volume_used_pct", site.metrics.volume_used_pct)}{site.metrics.volume_used_mib && site.metrics.volume_total_mib && !site.metrics.volume_used_mib.stale && !site.metrics.volume_total_mib.stale ? t(" ({used} / {total} MiB)", { used: number(site.metrics.volume_used_mib.v), total: number(site.metrics.volume_total_mib.v) }) : ""}</td>
                   <td>{show("volume_inode_pct", site.metrics.volume_inode_pct)}</td>
                   <td>{show("http_up", site.metrics.http_up)}{site.metrics.http_ms && !site.metrics.http_ms.stale ? `, ${number(site.metrics.http_ms.v)} ms` : ""}</td>
+                  <td>{show("log_requests", site.metrics.log_requests)}{site.metrics.log_errors && !site.metrics.log_errors.stale && site.metrics.log_errors.v > 0 ? `, ${number(site.metrics.log_errors.v)} ${t("error")}` : ""}</td>
+                  <td>{show("cert_days_left", site.metrics.cert_days_left)}</td>
                   <td><button aria-pressed={scope === `site:${site.id}`} onClick={() => pick(scope === `site:${site.id}` ? undefined : `site:${site.id}`)}>{t("Grafik")}</button></td>
                 </tr>
               ))}</tbody>

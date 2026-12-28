@@ -654,9 +654,9 @@ def backup(repo_root=DEFAULT_ROOT, keep=0):
             init_repo(repo_root)
             active = [name for name in loaded_units() if unit_active(name)]
             active_containers = active_container_units()
-            stop_all_units()
             snapshot = None
             try:
+                stop_all_units()
                 checkpoint_db()
                 paths = source_paths()
                 require(paths, 'Tidak ada state panel yang dapat dibackup.')

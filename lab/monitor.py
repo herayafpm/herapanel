@@ -13,11 +13,13 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import signal
 import smtplib
 import socket
 import sqlite3
 import ssl
+import subprocess
 import sys
 import time
 import traceback
@@ -25,6 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webserver
+import sitelogs
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from email.message import EmailMessage
@@ -132,6 +135,42 @@ class Host:
             rx, tx = rx + int(fields[0]), tx + int(fields[8])
         return rx, tx
 
+    def disk_io(self):
+        read = written = 0
+        for line in self.read(self.proc, 'diskstats').splitlines():
+            fields = line.split()
+            if len(fields) < 14:
+                continue
+            name = fields[2]
+            if re.fullmatch(r'(?:sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)', name) is None:
+                continue
+            read += int(fields[5]) * 512
+            written += int(fields[9]) * 512
+        return read, written
+
+    def mail_queue(self, now):
+        if not Path('/etc/hera-mail/postfix/main.cf').is_file():
+            return None
+        binary = shutil.which('postqueue') or '/usr/sbin/postqueue'
+        if not Path(binary).is_file():
+            return None
+        result = subprocess.run([binary, '-c', '/etc/hera-mail/postfix', '-j'],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode != 0:
+            return None
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        oldest = None
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            arrival = item.get('arrival_time')
+            if isinstance(arrival, (int, float)):
+                age = max(0.0, now - float(arrival))
+                oldest = age if oldest is None else max(oldest, age)
+        return len(lines), oldest
+
     def group(self, site):
         name = f"hp_panel_{site['id']}"
         if site['mode'] == 'Native':
@@ -200,6 +239,9 @@ class Sampler:
             out = []
             if stat.f_blocks:
                 out.append(('disk_used_pct', 100.0 * (stat.f_blocks - stat.f_bfree) / (stat.f_blocks - stat.f_bfree + stat.f_bavail)))
+                frsize = getattr(stat, 'f_frsize', 4096) or 4096
+                out.append(('disk_total_mib', stat.f_blocks * frsize / 1048576))
+                out.append(('disk_free_mib', stat.f_bavail * frsize / 1048576))
             if stat.f_files:
                 out.append(('inode_used_pct', 100.0 * (stat.f_files - stat.f_ffree) / stat.f_files))
             return out
@@ -213,8 +255,31 @@ class Sampler:
                     out.append((name, rate[0] * 8 / 1000))
             return out
 
+        def disk_io():
+            if not hasattr(host, 'disk_io'):
+                return []
+            read, written = host.disk_io()
+            out = []
+            for name, value in (('disk_read_kbps', read), ('disk_write_kbps', written)):
+                rate = self.delta(name, now, value)
+                if rate:
+                    out.append((name, rate[0] / 1000))
+            return out
+
+        def mail():
+            if not hasattr(host, 'mail_queue'):
+                return []
+            result = host.mail_queue(now)
+            if not result:
+                return []
+            count, oldest = result
+            out = [('mail_queue_messages', float(count))]
+            if oldest is not None:
+                out.append(('mail_queue_oldest_s', float(oldest)))
+            return out
+
         found = []
-        for produce in (cpu, memory, disk, network, lambda: [('mem_psi', self.host.pressure())]):
+        for produce in (cpu, memory, disk, network, disk_io, mail, lambda: [('mem_psi', self.host.pressure())]):
             found += self.guarded(produce)
         return [('server', metric, value) for metric, value in found]
 
@@ -617,10 +682,28 @@ class Alerts:
             self.close(now, scope, kind, note)
 
 
+def certificate_days(site, now):
+    """Days until the site certificate expires; None when no certificate is installed or it is unreadable."""
+    try:
+        site_id = site['id']
+        if type(site_id) is not int or not 0 < site_id < 10**12:
+            return None
+        path = Path('/etc/hera/tls') / f'hp_panel_{site_id}' / 'fullchain.pem'
+        if not path.is_file():
+            return None
+        info = ssl._ssl._test_decode_cert(str(path))
+        expiry = ssl.cert_time_to_seconds(info['notAfter'])
+        return round((expiry - now) / 86400, 1)
+    except (OSError, ValueError, KeyError, AttributeError, ssl.SSLError):
+        return None
+
+
 class Monitor:
-    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch, backup_status=BACKUP_STATUS, notify_config=None):
+    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch, backup_status=BACKUP_STATUS,
+                 notify_config=None, log_summary=None):
         self.db, self.host, self.panel_db, self.budget, self.check = db, host, panel_db, budget, check
         self.backup_status = backup_status
+        self.log_summary = log_summary or sitelogs.summary
         self.notifier = Notifier(db, notify_config)
         self.sampler, self.alerts = Sampler(host), Alerts(db, on_event=self.notifier.record)
         self.sites, self.next_check = [], 0
@@ -658,6 +741,18 @@ class Monitor:
                     found.append((scope, 'http_ms', millis))
                 detail = 'Pemeriksaan HTTP gagal berturut-turut: ' + (f'status {status}.' if status else 'tidak ada respons.')
                 self.alerts.observe(now, scope, 'http', not up, detail, HTTP_OPEN_AFTER, HTTP_CLEAR_AFTER)
+                try:
+                    summary = self.log_summary(f"hp_panel_{site['id']}")
+                except (OSError, ValueError, KeyError):
+                    summary = None
+                if isinstance(summary, dict):
+                    for metric in ('requests', 'bytes', 'errors'):
+                        value = summary.get(metric)
+                        if isinstance(value, (int, float)):
+                            found.append((scope, 'log_' + metric, float(value)))
+                days = certificate_days(site, now)
+                if days is not None:
+                    found.append((scope, 'cert_days_left', days))
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         return found
@@ -683,8 +778,22 @@ class Monitor:
             return True, f'Backup state panel terakhir {hours} jam lalu (batas {BACKUP_MAX_AGE // 3600} jam).'
         return False, ''
 
+    def backup_metrics(self, now):
+        path = Path(self.backup_status)
+        try:
+            info = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(info, dict):
+                return [('server', 'backup_ok', 0.0)]
+        except (OSError, ValueError, json.JSONDecodeError):
+            return [('server', 'backup_ok', 0.0)]
+        out = [('server', 'backup_ok', 1.0 if info.get('ok') is True else 0.0)]
+        last = info.get('last_success')
+        if type(last) is int and last > 0:
+            out.append(('server', 'backup_age_seconds', float(max(0, now - last))))
+        return out
+
     def tick(self, now):
-        samples = self.sampler.server(now)
+        samples = self.sampler.server(now) + self.backup_metrics(now)
         if now >= self.next_check:
             self.next_check = now + CHECK_EVERY
             try:
@@ -759,7 +868,29 @@ def connect(path):
     return db
 
 
+def notify_test():
+    """Send a test alert through the configured channels and print a secret-free JSON result."""
+    store = connect(':memory:')
+    notifier = Notifier(store, NOTIFY_CONFIG)
+    cfg = notifier.config()
+    if not cfg or not cfg['channels']:
+        print(json.dumps({'ok': False, 'error': 'Notifikasi belum dikonfigurasi atau dinonaktifkan.'}, ensure_ascii=False))
+        return 1
+    now = int(time.time())
+    notifier.record('opened', now, 'server', 'test', 'Pesan uji notifikasi HeraPanel.')
+    notifier.deliver(now)
+    rows = store.execute(
+        'SELECT channel,sent,error FROM notification_deliveries ORDER BY channel').fetchall()
+    channels = [{'channel': channel, 'ok': sent == 1, 'error': error}
+                for channel, sent, error in rows]
+    ok = bool(channels) and all(item['ok'] for item in channels)
+    print(json.dumps({'ok': ok, 'channels': channels}, ensure_ascii=False))
+    return 0 if ok else 1
+
+
 def main():
+    if sys.argv[1:] == ['--notify-test']:
+        sys.exit(notify_test())
     data = os.environ.get('HERA_DATA', '/var/lib/hera-panel/data')
     out = os.environ.get('HERA_METRICS', '/var/lib/hera-monitor/metrics.db')
     os.umask(0o027)

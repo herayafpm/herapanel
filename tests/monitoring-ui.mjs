@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { siteStatus, segments } from "../ui/monitoringLogic.ts";
+import { siteStatus, segments, configuredChannels } from "../ui/monitoringLogic.ts";
 
 const ok = { state: "ok", last: 100 };
 const site = (extra = {}) => ({ id: 1, domain: "a.test", state: "ready", stopped: 0, cpu: 100, ram: 256, tasks: 32,
@@ -21,4 +21,11 @@ const point = (t) => [t, 1, 1];
 const runs = segments([point(0), point(60), point(120), point(600), point(660)], 180);
 assert.deepEqual(runs.map((r) => r.length), [3, 2], "a gap breaks the line instead of drawing a zero");
 assert.deepEqual(segments([], 180), []);
+const notifyBase = { configured: true, enabled: true, notify_resolved: true, webhook_url: "", webhook_secret_set: false,
+  telegram_token_set: false, telegram_chat: "", applied: true, sync_error: false, message: "", updated: 1,
+  email: { host: "", port: 587, ssl: false, starttls: true, username: "", password_set: false, from: "", to: "" } };
+assert.deepEqual(configuredChannels(notifyBase), []);
+assert.deepEqual(configuredChannels({ ...notifyBase, webhook_url: "https://hook.test/x" }), ["Webhook"]);
+assert.deepEqual(configuredChannels({ ...notifyBase, telegram_token_set: true, telegram_chat: "42" }), ["Telegram"]);
+assert.deepEqual(configuredChannels({ ...notifyBase, email: { ...notifyBase.email, host: "smtp.test", from: "a@b.test", to: "c@d.test" } }), ["Email"]);
 console.log("monitoring ui OK");

@@ -150,6 +150,11 @@ fn snapshot(
     } else {
         None
     };
+    let notify = if admin {
+        Some(super::notify::view(panel))
+    } else {
+        None
+    };
     let visible = |scope: &str| {
         (scope == "server" && admin)
             || scope_site(scope).is_some_and(|id| sites.iter().any(|s| s["id"] == id))
@@ -163,7 +168,7 @@ fn snapshot(
         return Ok(
             json!({"now": now, "collector": {"state": "missing", "last": null},
             "server": null, "sites": [], "totals": null, "alerts": [], "backup": backup,
-            "backup_control": backup_control}),
+            "backup_control": backup_control, "notify": notify}),
         );
     };
     let meta = |key: &str| -> Option<i64> {
@@ -270,6 +275,7 @@ fn snapshot(
         "alerts": alerts,
         "backup": backup,
         "backup_control": backup_control,
+        "notify": notify,
     });
     if let Some(scope) = &query.scope {
         reply["series"] = series(&db, scope, query.range.as_deref().unwrap_or("day"), now)?;
@@ -293,6 +299,197 @@ pub async fn overview(
     })
     .await
     .map_err(|_| ERR)?
+}
+
+fn constant_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn label_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
+fn metric_name(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn prometheus_text(panel: &Connection, metrics: &Path, now: i64) -> Result<String> {
+    use rusqlite::OpenFlags;
+    let mut out = String::new();
+    out.push_str(
+        "# HELP hera_collector_last_timestamp_seconds Last collector heartbeat in unix seconds.\n",
+    );
+    out.push_str("# TYPE hera_collector_last_timestamp_seconds gauge\n");
+    let Some(db) = Connection::open_with_flags(metrics, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
+    else {
+        out.push_str(&format!("hera_collector_last_timestamp_seconds 0\n"));
+        return Ok(out);
+    };
+    db.busy_timeout(std::time::Duration::from_secs(2)).ok();
+    let meta = |key: &str| -> Option<i64> {
+        db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+        .and_then(|value| value.parse().ok())
+    };
+    let heartbeat = meta("heartbeat").unwrap_or(0);
+    out.push_str(&format!(
+        "hera_collector_last_timestamp_seconds {heartbeat}\n"
+    ));
+    out.push_str("# HELP hera_evaluated_at_timestamp_seconds Time the metrics were exported.\n");
+    out.push_str("# TYPE hera_evaluated_at_timestamp_seconds gauge\n");
+    out.push_str(&format!("hera_evaluated_at_timestamp_seconds {now}\n"));
+    let stale = now - heartbeat > LIVE_STALE;
+
+    let mut domains = std::collections::BTreeMap::new();
+    if let Ok(mut stmt) = panel.prepare("SELECT id,domain FROM sites") {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        {
+            for row in rows.flatten() {
+                domains.insert(row.0, row.1);
+            }
+        }
+    }
+    let mut lines: Vec<(String, String)> = Vec::new();
+    if let Ok(mut stmt) = db.prepare("SELECT scope,metric,value FROM latest ORDER BY scope,metric")
+    {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, f64>(2)?,
+            ))
+        }) {
+            for (scope, metric, value) in rows.flatten() {
+                if !value.is_finite() {
+                    continue;
+                }
+                let metric = metric_name(&metric);
+                if scope == "server" {
+                    let name = format!("hera_server_{metric}");
+                    lines.push((name.clone(), format!("{name} {value}")));
+                } else if let Some(id) = scope_site(&scope) {
+                    let name = format!("hera_site_{metric}");
+                    let domain = label_escape(domains.get(&id).map(String::as_str).unwrap_or(""));
+                    lines.push((
+                        format!("{name}:{id}"),
+                        format!("{name}{{site=\"{id}\",domain=\"{domain}\"}} {value}"),
+                    ));
+                }
+            }
+        }
+    }
+    lines.sort();
+    if !lines.is_empty() {
+        out.push_str("# HELP hera_server_metrics Latest collector measurements for the server.\n");
+        out.push_str("# TYPE hera_server_metrics gauge\n");
+        for (_, line) in &lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let open_alerts: i64 = db
+        .query_row(
+            "SELECT count(*) FROM alerts WHERE resolved IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    out.push_str("# HELP hera_alerts_open Number of currently open alerts.\n");
+    out.push_str("# TYPE hera_alerts_open gauge\n");
+    out.push_str(&format!("hera_alerts_open {open_alerts}\n"));
+    out.push_str("# HELP hera_collector_stale Whether the collector heartbeat is stale.\n");
+    out.push_str("# TYPE hera_collector_stale gauge\n");
+    out.push_str(&format!("hera_collector_stale {}\n", i64::from(stale)));
+    Ok(out)
+}
+
+/// Prometheus scrape endpoint with a bearer token from HERA_PROMETHEUS_TOKEN. Disabled when unset.
+pub async fn prometheus(
+    State(state): State<Db>,
+    h: HeaderMap,
+) -> std::result::Result<String, Code> {
+    let expected = std::env::var("HERA_PROMETHEUS_TOKEN").unwrap_or_default();
+    if expected.is_empty() {
+        return Err(Code::NOT_FOUND);
+    }
+    let given = h
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    if !given.is_some_and(|value| constant_eq(value.as_bytes(), expected.as_bytes())) {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    tokio::task::spawn_blocking(move || {
+        let guard = state.lock().map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
+        prometheus_text(&guard.0, &crate::web::metrics_path(), now)
+            .map_err(|_| Code::INTERNAL_SERVER_ERROR)
+    })
+    .await
+    .map_err(|_| Code::INTERNAL_SERVER_ERROR)?
+}
+
+#[cfg(test)]
+mod prometheus_tests {
+    use super::*;
+
+    #[test]
+    fn prometheus_text_escapes_labels_and_reports_heartbeat_and_alerts() {
+        let panel = Connection::open_in_memory().unwrap();
+        panel.execute_batch(include_str!("../schema.sql")).unwrap();
+        panel
+            .execute_batch(
+                "INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-');
+                 INSERT INTO sites VALUES(1,'one.test',1,'Native');",
+            )
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("hera-prom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("metrics.db");
+        let _ = std::fs::remove_file(&path);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE latest(scope TEXT, metric TEXT, ts INTEGER, value REAL);
+             CREATE TABLE alerts(id INTEGER PRIMARY KEY, scope TEXT, kind TEXT, resolved INTEGER);
+             INSERT INTO meta VALUES('heartbeat','1000');
+             INSERT INTO latest VALUES('server','disk_used_pct',1000,70.5);
+             INSERT INTO latest VALUES('site:1','http_up',1000,1);
+             INSERT INTO latest VALUES('site:1','log_requests',1000,42);
+             INSERT INTO alerts VALUES(1,'site:1','http',NULL);",
+        )
+        .unwrap();
+        let text = prometheus_text(&panel, &path, 1005).unwrap();
+        assert!(text.contains("hera_collector_last_timestamp_seconds 1000\n"));
+        assert!(text.contains("hera_server_disk_used_pct 70.5\n"));
+        assert!(text.contains("hera_site_http_up{site=\"1\",domain=\"one.test\"} 1\n"));
+        assert!(text.contains("hera_site_log_requests{site=\"1\",domain=\"one.test\"} 42\n"));
+        assert!(text.contains("hera_alerts_open 1\n"));
+        assert!(text.contains("hera_collector_stale 0\n"));
+        assert!(text.contains("hera_evaluated_at_timestamp_seconds 1005\n"));
+        assert!(constant_eq(b"token", b"token") && !constant_eq(b"token", b"tokem"));
+        let stale = prometheus_text(&panel, &path, 2000).unwrap();
+        assert!(stale.contains("hera_collector_stale 1\n"));
+        let missing = prometheus_text(&panel, &dir.join("absent.db"), 1005).unwrap();
+        assert!(missing.contains("hera_collector_last_timestamp_seconds 0\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

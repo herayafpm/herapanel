@@ -327,7 +327,7 @@ def summarize(catalog, steps, blocked, manual):
 
 def command_for(request):
     """The exact command that applies a request, for the dashboard to show."""
-    argv = ['sudo', 'python3', '/opt/hera/lab/modules.py', 'apply']
+    argv = ['sudo', 'python3', '/opt/hera/lab/modules.py', 'apply', '--checkpoint']
     if request.get('profile'):
         argv += ['--profile', request['profile']]
     if request.get('web_server'):
@@ -410,6 +410,31 @@ def commands(catalog, step):
         out += [['systemctl', 'disable', '--now', s + '.service'] for s in m.get('services', [])]
         out += [list(a) for a in m.get('disable_scripts', [])]
     return out
+
+
+def create_checkpoint(runner=None, out=print):
+    """Create and verify a panel state restore point before a risky module change."""
+    runner = runner or subprocess.run
+    script = HERE / 'panelstate.py'
+    if not script.is_file():
+        raise RuntimeError('Alat backup state panel tidak ditemukan.')
+    backup = runner([sys.executable, '-B', str(script), 'backup', '--keep', '7'],
+                    capture_output=True, text=True, timeout=1800)
+    if backup.returncode != 0:
+        detail = (backup.stderr or backup.stdout or '').strip()[:300]
+        raise RuntimeError('Titik pulih gagal dibuat.' + ((' ' + detail) if detail else ''))
+    try:
+        info = json.loads(backup.stdout)
+        snapshot = info.get('snapshot')
+    except (ValueError, TypeError):
+        snapshot = None
+    if not isinstance(snapshot, str) or re.fullmatch(r'[a-f0-9]{64}', snapshot) is None:
+        raise RuntimeError('Titik pulih tidak mengembalikan ID snapshot yang valid.')
+    listing = runner([sys.executable, '-B', str(script), 'list'], capture_output=True, text=True, timeout=120)
+    if listing.returncode != 0 or snapshot not in (listing.stdout or ''):
+        raise RuntimeError('Titik pulih tidak terverifikasi setelah dibuat.')
+    out(f'[checkpoint] Titik pulih terverifikasi: {snapshot}')
+    return snapshot
 
 
 def apply(catalog, state, the_plan, runner=None, check=None, dry_run=False, out=print, save=save_state, actor='cli'):
@@ -519,8 +544,13 @@ def main(argv=None):
     parser.add_argument('--add', action='append', default=[])
     parser.add_argument('--remove', action='append', default=[])
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--checkpoint', action='store_true',
+                        help='buat dan verifikasi snapshot state panel sebelum apply')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
+    if args.checkpoint and args.command != 'apply':
+        print('--checkpoint hanya untuk apply.', file=sys.stderr)
+        return 2
     catalog = load_catalog()
     request = dict(profile=args.profile, add=args.add, remove=args.remove, web_server=args.web_server)
     if args.command in ('detect', 'apply') and not args.dry_run and os.geteuid() != 0:
@@ -540,7 +570,10 @@ def main(argv=None):
             return 0
         if args.command == 'status':
             for row in statuses(catalog, state):
-                mark = 'sehat' if row['healthy'] else ('terpasang, tidak sehat' if row['installed'] else 'belum terpasang')
+                if row['installed'] and not row['enabled']:
+                    mark = 'terpasang, nonaktif'
+                else:
+                    mark = 'sehat' if row['healthy'] else ('terpasang, tidak sehat' if row['installed'] else 'belum terpasang')
                 print(f'{row["id"]:14} {mark}{" — " + row["detail"] if row["detail"] else ""}')
             return 0
         usage = {}
@@ -553,6 +586,15 @@ def main(argv=None):
         if args.command == 'plan':
             print(json.dumps(result, indent=1, ensure_ascii=False) if args.json else result['summary'])
             return 0 if result['ok'] else 1
+        checkpoint = None
+        if args.checkpoint and not args.dry_run and result['ok'] and result['steps']:
+            try:
+                checkpoint = create_checkpoint(out=print)
+            except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+                print('Rencana ditahan: ' + str(error))
+                return 4
+            state.setdefault('checkpoints', []).append(dict(time=int(time.time()), snapshot=checkpoint))
+            save_state(state)
         ok, message = apply(catalog, state, result, dry_run=args.dry_run)
         if ok and not args.dry_run and args.web_server:
             state['web_server'] = args.web_server

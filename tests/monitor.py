@@ -20,8 +20,9 @@ tmp = Path(tempfile.mkdtemp())
 proc, cg = tmp / 'proc', tmp / 'cg'
 (proc / 'net').mkdir(parents=True)
 (proc / 'pressure').mkdir()
-Stat = namedtuple('Stat', 'f_blocks f_bfree f_bavail f_files f_ffree')
-state = dict(busy=0, idle=0, rx=0, tx=0, disk=50, usec=0, fail=False)
+Stat = namedtuple('Stat', 'f_blocks f_bfree f_bavail f_files f_ffree f_frsize')
+state = dict(busy=0, idle=0, rx=0, tx=0, disk=50, usec=0, fail=False,
+             read_sectors=0, write_sectors=0)
 
 
 def write_proc():
@@ -29,6 +30,10 @@ def write_proc():
     (proc / 'meminfo').write_text('MemTotal: 1000 kB\nMemAvailable: 250 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n')
     (proc / 'net/dev').write_text("h1\nh2\n  lo: 999 0 0 0 0 0 0 0 999 0\neth0: %d 0 0 0 0 0 0 0 %d 0\n" % (state['rx'], state['tx']))
     (proc / 'pressure/memory').write_text('some avg10=1.50 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n')
+    (proc / 'diskstats').write_text(
+        f"   8       0 sda 1 0 {state['read_sectors']} 0 2 0 {state['write_sectors']} 0 0 0 0 0 0\n"
+        "   7       0 loop0 1 0 999999 0 2 0 999999 0 0 0 0 0 0\n"
+        " 259       0 nvme0n1p1 1 0 999999 0 2 0 999999 0 0 0 0 0 0\n")
     group = cg / 'hera_hp_panel_1.slice'
     if group.exists() or True:
         group.mkdir(parents=True, exist_ok=True)
@@ -38,7 +43,7 @@ def write_proc():
 
 
 def statvfs(_):
-    return Stat(1000, 1000 - state['disk'] * 10, 1000 - state['disk'] * 10, 100, 90)
+    return Stat(1000, 1000 - state['disk'] * 10, 1000 - state['disk'] * 10, 100, 90, 4096)
 
 
 # Panel database with three sites: ready, ready container (no cgroup on disk), paused.
@@ -87,6 +92,9 @@ T0 = 1_800_000_000 - 1_800_000_000 % 3600
 step(T0)
 assert latest('server', 'cpu_pct') is None, 'a first reading has no rate'
 assert latest('site:1', 'cpu_pct') is None
+assert latest('server', 'disk_total_mib') == 1000 * 4096 / 1048576
+assert latest('server', 'disk_free_mib') == 500 * 4096 / 1048576
+assert latest('server', 'disk_read_kbps') is None
 assert latest('server', 'mem_avail_pct') == 25.0 and latest('server', 'mem_psi') == 1.5
 assert latest('server', 'swap_used_pct') is None, 'no swap configured, nothing invented'
 assert latest('site:1', 'mem_mib') == 64 and latest('site:1', 'pids') == 5
@@ -100,9 +108,14 @@ host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75) if site['id'] =
 assert latest('site:2', 'mem_mib') is None, 'missing cgroup is missing data, not zero'
 assert latest('site:3', 'http_up') is None and sorted(checked) == ['one.test', 'two.test'], 'paused site is not checked'
 
-step(T0 + 10, busy=30, idle=70, rx=125000, tx=250000, usec=5_000_000)
+host.mail_queue = lambda now: (3, 45.0)
+step(T0 + 10, busy=30, idle=70, rx=125000, tx=250000, usec=5_000_000,
+     read_sectors=10000, write_sectors=5000)
 assert latest('server', 'cpu_pct') == 30.0
 assert abs(latest('server', 'net_rx_kbps') - 100.0) < 1e-6 and abs(latest('server', 'net_tx_kbps') - 200.0) < 1e-6
+assert abs(latest('server', 'disk_read_kbps') - 512.0) < 1e-6
+assert abs(latest('server', 'disk_write_kbps') - 256.0) < 1e-6
+assert latest('server', 'mail_queue_messages') == 3.0 and latest('server', 'mail_queue_oldest_s') == 45.0
 assert abs(latest('site:1', 'cpu_pct') - 50.0) < 1e-6, 'half a core over 10 s'
 
 step(T0 + 20, busy=10, idle=10, usec=100, rx=0)    # counters went backwards: restart or new cgroup
@@ -553,4 +566,69 @@ try:
         assert 'sandi-rahasia' not in str(error)
 finally:
     monitor.smtplib.SMTP = original_smtp
+
+# notify_test CLI helper uses the real config loader and one test event per channel.
+test_path = notify_dir / 'cli.json'
+test_path.write_text(json.dumps({'enabled': True, 'telegram': {'token': '123:abc', 'chat_id': '7'}}))
+original_config = monitor.NOTIFY_CONFIG
+monitor.NOTIFY_CONFIG = str(test_path)
+original_send = monitor.Notifier.send_telegram
+sent_test = []
+monitor.Notifier.send_telegram = lambda self, payload, settings: sent_test.append(dict(payload))
+try:
+    import io
+    from contextlib import redirect_stdout
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = monitor.notify_test()
+    result = json.loads(buffer.getvalue())
+    assert code == 0 and result['ok'] is True and result['channels'] == [{'channel': 'telegram', 'ok': True, 'error': ''}], result
+    assert len(sent_test) == 1 and 'Pesan uji' in sent_test[0]['detail']
+    test_path.write_text(json.dumps({'enabled': False}))
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = monitor.notify_test()
+    assert code == 1 and json.loads(buffer.getvalue())['ok'] is False
+    test_path.write_text(json.dumps({'enabled': True, 'telegram': {'token': '123:abc', 'chat_id': '7'}}))
+    monitor.Notifier.send_telegram = lambda self, payload, settings: (_ for _ in ()).throw(monitor.NotifyError('HTTP 500'))
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = monitor.notify_test()
+    result = json.loads(buffer.getvalue())
+    assert code == 1 and result['ok'] is False and result['channels'][0]['error'] == 'HTTP 500', result
+finally:
+    monitor.NOTIFY_CONFIG = original_config
+    monitor.Notifier.send_telegram = original_send
+# New site metrics: bounded saved-log summary, certificate days, and backup status/age.
+extra_store = monitor.connect(':memory:')
+extra_mon = monitor.Monitor(extra_store, host, str(panel), check=lambda domain: (200, 5.0),
+                            backup_status=str(backup_status),
+                            log_summary=lambda name: {'requests': 12, 'bytes': 345, 'errors': 2})
+extra_mon.sites, extra_mon.next_check = [{'id': 1, 'domain': 'one.test', 'ready': True, 'staging': False}], float('inf')
+old_cert = monitor.certificate_days
+monitor.certificate_days = lambda site, now: 12.5
+try:
+    found = extra_mon.checks(T0)
+finally:
+    monitor.certificate_days = old_cert
+values = {(scope, metric): value for scope, metric, value in found}
+assert values[('site:1', 'log_requests')] == 12.0 and values[('site:1', 'log_bytes')] == 345.0
+assert values[('site:1', 'log_errors')] == 2.0 and values[('site:1', 'cert_days_left')] == 12.5
+assert monitor.certificate_days({'id': 1}, T0) is None or isinstance(monitor.certificate_days({'id': 1}, T0), float)
+backup_metric_file = tmp / 'backup-metrics.json'
+backup_metric_file.write_text(json.dumps({'ok': True, 'last_success': 1_800_000_000, 'error': None}))
+metric_mon = monitor.Monitor(monitor.connect(':memory:'), host, str(panel), check=check,
+                             backup_status=str(backup_metric_file))
+metric_mon.sites, metric_mon.next_check = [], float('inf')
+metric_mon.sampler.server = lambda unused: []
+metric_mon.sampler.site = lambda unused, site: []
+metric_mon.tick(1_800_000_100)
+row = metric_mon.db.execute("SELECT value FROM latest WHERE scope='server' AND metric='backup_ok'").fetchone()
+assert row and row[0] == 1.0
+row = metric_mon.db.execute("SELECT value FROM latest WHERE scope='server' AND metric='backup_age_seconds'").fetchone()
+assert row and row[0] == 100.0
+backup_metric_file.write_text(json.dumps({'ok': False, 'last_success': None, 'error': 'gagal'}))
+metric_mon.tick(1_800_000_110)
+row = metric_mon.db.execute("SELECT value FROM latest WHERE scope='server' AND metric='backup_ok'").fetchone()
+assert row and row[0] == 0.0
 print('monitor OK')

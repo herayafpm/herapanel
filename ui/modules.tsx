@@ -19,6 +19,7 @@ type View = {
   modules: Info[];
   collector: { state: "ok" | "stale" | "missing"; updated: number };
   plan: { id: number; state: "queued" | "done" | "error"; result: Plan } | null;
+  action?: { id: number; state: "queued" | "running" | "done" | "error"; result: { ok?: boolean; checkpoint?: string | null; output?: string; error?: string } | null } | null;
 };
 
 async function call(body: object): Promise<View> {
@@ -129,6 +130,19 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
     }
   }
 
+  async function applyPlan() {
+    if (busy || !view?.plan?.id) return;
+    setBusy(true);
+    try {
+      setView(await call({ action: "apply", plan_id: view.plan.id }));
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const groups = [...new Set(view?.modules.map((m) => m.group))];
   const plan = view?.plan?.state === "done" ? view.plan.result : undefined;
   return (
@@ -180,7 +194,7 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
               </select>
             </label>
             <br />
-            <small>{t("Dipilih saat instalasi baru. Mengganti web server pada instalasi berjalan memerlukan rencana migrasi tersendiri.")}</small>
+            <small>{t("Dipilih saat instalasi baru. Untuk instalasi berjalan gunakan webserver-migrate.py dengan checkpoint.")}</small>
           </p>
           {groups.map((group) => (
             <fieldset key={group}>
@@ -244,9 +258,21 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
               {plan.ports.length > 0 && <p>{t("Port:")} {plan.ports.join(", ")}</p>}
               {plan.ok && plan.command && (
                 <>
-                  <p>{t("Dashboard tidak mengubah server. Setelah meninjau, jalankan di server:")}</p>
+                  <p>{t("Setelah meninjau, terapkan dari dashboard atau jalankan di server:")}</p>
                   <pre style={{ whiteSpace: "pre-wrap" }}><code>{plan.command}</code></pre>
+                  <button type="button" disabled={busy || !view.plan || view.plan.state !== "done" || view.action?.state === "queued" || view.action?.state === "running"}
+                    onClick={() => void applyPlan()}>{t("Terapkan dari dashboard")}</button>
+                  <small> {t("Dashboard membuat titik pulih state panel terlebih dahulu, lalu menerapkan rencana.")}</small>
                 </>
+              )}
+              {view.action && (
+                <div role="status">
+                  {view.action.state === "queued" && <p>{t("Menunggu agen menerapkan rencana…")}</p>}
+                  {view.action.state === "running" && <p>{t("Agen menerapkan rencana…")}</p>}
+                  {view.action.state === "error" && <p role="alert">{t("Penerapan rencana gagal.")} {view.action.result?.error ?? ""}</p>}
+                  {view.action.state === "done" && <p>{t("Penerapan rencana selesai.")} {view.action.result?.checkpoint ? `${t("Titik pulih:")} ${view.action.result.checkpoint.slice(0, 12)}` : ""}</p>}
+                  {view.action.result?.output && <pre style={{ whiteSpace: "pre-wrap" }}><code>{view.action.result.output.slice(-1500)}</code></pre>}
+                </div>
               )}
             </section>
           )}

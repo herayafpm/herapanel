@@ -791,6 +791,8 @@ pub fn serve() -> Result<(), String> {
                 .route("/api/me", get(crate::management::me))
                 .route("/api/monitor", get(crate::management::monitor::overview))
                 .route("/api/backup", post(crate::management::backup::control))
+                .route("/api/notify", post(crate::management::notify::control))
+                .route("/metrics", get(crate::management::monitor::prometheus))
                 .route("/api/manage", post(crate::management::manage))
                 .route("/api/hook", post(crate::management::hooks::configure))
                 .route("/api/github", post(crate::management::github::handle))
