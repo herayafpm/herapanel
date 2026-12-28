@@ -100,6 +100,12 @@ Nilai contoh manual dan PowerDNS hanya untuk lab. Profil tidak mengubah delegasi
 
 Berkas `/etc/hera/hp_panel_ID.ini` milik root dengan izin 0600 berisi satu baris `dns_cloudflare_api_token = TOKEN` dengan izin DNS terbatas pada zona tersebut. Jangan memasukkan kredensial ke Git atau chat. Pilih Terbitkan record A. Agen menolak record A, AAAA atau CNAME yang bertentangan. Setelah propagasi, pilih Aktifkan HTTPS otomatis. Tindakan itu mengajukan sertifikat publik Let's Encrypt melalui DNS-01 dan menyetujui ketentuan ACME. Certbot timer memperbarui sertifikat dan menjalankan deploy hook untuk memuat ulang Nginx. Periksa dengan certbot renew --dry-run setelah penerbitan. Pengalihan HTTP publik belum ada. Editor record, mode proxy, dan pembersihan saat situs dihapus dijelaskan di [CLOUDFLARE.md](CLOUDFLARE.md).
 
+## Log situs dan notifikasi monitoring
+
+Log per situs di `/var/log/hera-sites` diputar saat mencapai 5 MiB oleh `/etc/logrotate.d/hera-sites` (`rotate 4`, `copytruncate`, kompresi tertunda). Installer memasang dan mengaktifkan `hera-logrotate.timer` yang memeriksa ukuran setiap 15 menit lewat `hera-logrotate.service` (`logrotate -s /var/lib/hera-logrotate.state /etc/logrotate.d/hera-sites`), tanpa menunggu timer harian global; status dapat diperiksa dengan `systemctl status hera-logrotate.timer` dan `systemctl list-timers hera-logrotate.timer`. Pada trafik ~700 req/s, tiga log akses dapat tumbuh ~184 MiB/jam, jadi pantau `/var/log` dan ruang disk; timer ini membatasi tunggakan antara pemeriksaan.
+
+Notifikasi peringatan Monitoring (email, Telegram, webhook) diatur operator lewat `/var/lib/hera-monitor/notify.json` milik root 0600; format, validasi, retry, dan batasnya dijelaskan di [MONITORING.md](MONITORING.md). Jangan menaruh token atau sandi di Git/chat dan jangan membuat berkas dapat dibaca pengguna lain.
+
 ## Verifikasi
 
 - `sudo python3 -B tests/wsl-panel.py` memeriksa deployment demo pada rute bawaan.

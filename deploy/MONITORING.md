@@ -41,6 +41,31 @@ Dashboard membedakan Sehat, Peringatan, Dihentikan, Belum siap, Belum tersedia d
 
 Uji tanpa root dan tanpa layanan: `python3 -B tests/monitor.py`, `node tests/monitoring-ui.mjs`, dan `cargo test` (batas peran di `management_tests.rs`).
 
+## Notifikasi
+
+Pengumpul dapat mengirim notifikasi saat peringatan dibuka (`alert_opened`) atau ditutup (`alert_resolved`) lewat berkas konfigurasi operator root 0600 `/var/lib/hera-monitor/notify.json` (path dapat diganti dengan env `HERA_NOTIFY_CONFIG` untuk pengujian). Bila berkas tidak ada atau `enabled` bukan `true`, tidak ada notifikasi. Contoh format (semua kanal opsional; ganti nilai contoh):
+
+```json
+{
+  "enabled": true,
+  "notify_resolved": true,
+  "webhook": {"url": "https://ops.example.test/hook", "secret": "rahasia-hmac"},
+  "telegram": {"token": "123456:TOKEN_BOT", "chat_id": "12345"},
+  "email": {
+    "host": "smtp.example.test", "port": 587, "starttls": true, "ssl": false,
+    "username": "user", "password": "sandi-smtp",
+    "from": "monitor@example.test", "to": ["admin@example.test"]
+  }
+}
+```
+
+- **Webhook** menerima POST JSON (`event`, `scope`, `kind`, `detail`, `time`, `created`, `host`, `source`) dengan `Content-Type: application/json`; bila `secret` diisi, header `X-Hera-Signature-256: sha256=<HMAC-SHA256 body>` ikut dikirim. Hanya URL `http(s)` yang diterima.
+- **Telegram** memanggil Bot API `sendMessage` ke chat/token yang diberikan; balasan harus `ok: true`.
+- **Email** memakai SMTP (`ssl` atau `starttls`, keduanya tidak boleh bersamaan) dengan login opsional; `to` dapat berupa daftar atau string dipisah koma (maksimal 10 alamat).
+- **Antrean dan retry:** kejadian disimpan di tabel `notifications` dan `notification_deliveries` pada `metrics.db`; setiap kanal dikirim terpisah dan dicoba ulang hingga 5 kali dengan jeda 30, 60, 120, 240 detik (status akhir `sent=2`), lalu baris dipangkas setelah 7 hari. Kegagalan hanya menyimpan pesan aman (kode HTTP/SMTP atau nama kelas error) tanpa URL, token, atau sandi. Pengiriman dijalankan setelah transaksi tick selesai agar latensi jaringan tidak menahan kunci database; pengumpul tetap tidak me-restart layanan.
+- **Keamanan:** `notify.json` berisi token/sandi; simpan root 0600 dan jangan masukkan ke Git/chat. Validasi menolak JSON/kanal tidak valid tanpa mencetak rahasia.
+- **Diuji 28 Desember 2026 (panel2):** `tests/monitor.py` lulus untuk validasi konfigurasi, toggle `notify_resolved`, antrean buka/tutup per peringatan, retry per kanal tanpa mengulang kanal yang sudah sukses, batas 5 percobaan, prune 7 hari, integrasi `tick()`, webhook lokal nyata + verifikasi HMAC, Telegram dengan `urlopen` tiruan, dan SMTP tiruan (STARTTLS/login/pesan serta error tanpa sandi). Uji hidup panel2 dengan webhook HTTP lokal + sink SMTP lokal: pengiriman langsung 2 webhook + 2 email (4 delivery `sent=1`), lalu layanan `hera-monitor.service` yang berjalan mengirim baris antrean dari `metrics.db` ke kedua kanal (`sent=1`, `attempts=1`, `error=''`) dengan heartbeat segar; konfigurasi uji dihapus dan layanan dimulai ulang. Telegram hidup tidak diuji karena memerlukan token bot eksternal.
+
 ## Belum ada
 
-Belum dikerjakan: notifikasi email, Telegram atau webhook, pemulihan otomatis worker, ekspor Prometheus, metrik log web, I/O disk, kuota filesystem, masa berlaku sertifikat, antrean email dan umur backup. Belum diuji di lab WSL: unit systemd (sandbox dan kapabilitas), pembacaan cgroup situs Native dan Container yang sebenarnya, serta beban nyata.
+Belum dikerjakan: pemulihan otomatis worker, ekspor Prometheus, metrik log web, I/O disk, kuota filesystem, masa berlaku sertifikat, antrean email dan umur backup. Notifikasi email/Telegram/webhook sudah tersedia lewat berkas konfigurasi operator (bagian Notifikasi); pengelolaan dari UI belum ada. Unit systemd, pembacaan cgroup situs Native dan Container, serta beban nyata sudah diuji di VPS panel2 (lihat SERVER-UJI.md).

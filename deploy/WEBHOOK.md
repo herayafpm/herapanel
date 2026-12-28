@@ -31,10 +31,10 @@ Push ke cabang yang dipilih menerbitkan commit terbarunya ke situs. Fitur ini op
   location / { return 404; }
   ```
 
-  Konfigurasi ini hanya contoh dan belum diuji dengan Nginx asli.
+  Konfigurasi ini sudah diuji dengan Nginx 1.24.0 asli di panel2 28 Desember 2026 (lihat Status uji); di host produksi sesuaikan nama/port publik dan firewall.
 - Hanya GitHub. GitLab dan Bitbucket memakai tanda tangan dan bentuk payload berbeda dan belum didukung.
 
 ## Status uji
 
 - CI: `tests/hooks.cjs` (biner panel asli: tanda tangan benar dan salah, filter event, cabang, repositori, duplikat, payload rusak dan besar, batas laju, rotasi, API admin), vektor uji HMAC RFC 4231 di unit test Rust, dan `tests/agent-hooks.py` (kapan push boleh jalan, yang diterbitkan adalah head, kegagalan, perubahan pengaturan di tengah jalan, serta `siteops.publish` asli dengan Git palsu: rilis yang gagal diperiksa dipulihkan).
-- **Belum diuji**: GitHub asli, Git mirror asli, `git fetch` dan `git archive` sungguhan, pemuatan ulang rute di WSL, dan Nginx publik.
+- **Diuji 28 Desember 2026 (panel2, OLS):** mirror Git bare nyata `/var/lib/hera-git/hp_panel_5` dengan `origin` HTTPS lokal, berkas penanda `/etc/hera/hp_panel_5.fetch`, CA sementara untuk `git fetch` sebagai `hera-git` (3 permintaan fetch ke server `git-http-backend` lokal), build rilis `git archive` nyata, dan agen hidup memproses webhook: commit `89648cd2...` diterbitkan (`hook_runs` = `deployed`/`Diterbitkan.`, release `89648cd2...-61aadbfe68`) dan situs 5 langsung menyajikan penanda baru `stgols-webhook-v3`; route reload OLS terverifikasi dan staging tetap 200. Contoh konfigurasi gerbang Nginx `/hook/` diuji dengan Nginx 1.24.0 asli di port terpisah (`nginx -t` sukses): `/` dan `/api/me` 404, Host asing 403, POST `/hook/5` bertanda tangan lewat proxy diterima 202 dan diteruskan ke panel. Setelah uji konfigurasi/CA sementara dibersihkan. **Belum diuji**: GitHub asli (payload & pengiriman dari GitHub), push melalui HTTPS/domain publik dengan firewall nyata, serta GitLab/Bitbucket (tidak didukung).
