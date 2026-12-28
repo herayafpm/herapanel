@@ -182,3 +182,25 @@ OLS median sekitar 4,4% lebih tinggi dalam variasi antar-run; tidak cukup untuk 
 
 - **Kesimpulan terbatas.** Pada satu run 60 detik ini Nginx sekitar 5,4% lebih tinggi throughput dan lebih rendah p50/p95; OLS sedikit lebih rendah p99; keduanya nol error dan tetap sehat setelah beban. Ini bukan uji beban berjam-jam, bukan multi-run statistik, dan bukan benchmark produksi; tidak cukup untuk menyimpulkan kebocoran memori jangka panjang atau keunggulan umum.
 - **Keadaan akhir.** `panel2` sekarang berisi state restore `c7168c7f...` yang dilayani **Nginx**; repo OLS ada di `/root/keep-ols-ad181`, repo Nginx di `/root/keep-nginx-c716` (berisi salinan pre-restore target sebelum restore `c716`). VPS utama tidak diubah pada pengujian ini.
+
+## PowerDNS lintas host dalam snapshot + uji beban multi-run (28 Desember 2026)
+
+- **Perubahan cakupan backup/restore.** `lab/panelstate.py` kini memasukkan `/etc/powerdns` dan `/var/lib/powerdns` (config, API key, zona SQLite) ke `STATE_PATHS`/allowlist. `pdns.service` ikut dihentikan dan dimulai ulang selama backup/restore dan dimulai di `start_restored` bila `/etc/powerdns` ada; unit test `tests/panelstate.py` lulus. Commit `adeebdf`.
+- **Uji lintas host panel2 -> VPS utama.** Di panel2 dibuat zona uji `pdns-qa.example` (NS, SOA, `www A 192.0.2.123`, `TXT marker=pdns-crosshost-20261228`); hash konfigurasi PowerDNS panel2 `2c29cc3a411853cd`, hash API key `d3c65c85a730d986`. Backup panel2 menghasilkan snapshot `cdde9df22dcd5b9c2317db71f3ce8e49281ea82a99ee635644c992ae38ed7884` dengan path `/etc/powerdns` + `/var/lib/powerdns`; repo disalin ke VPS utama `/var/backups/hera-panel-pdns-qa`. VPS utama lebih dulu dibackup dengan panelstate baru: snapshot `b8be03d3248e2cdfaeb46acdcd4a7ec604935f29d7cfe3d8881e802de442c7dd` (konfigurasi asli hash `d320ed9de60ff7a3`, key hash `9d139a94d4033700`, tanpa zona).
+- **Restore ke VPS utama.** `restore --repo /var/backups/hera-panel-pdns-qa --snapshot cdde9df22dcd... --yes` selesai dalam 39 detik, `warnings=[]`; path PowerDNS ikut di `restored`. Verifikasi: `pdnsutil list-all-zones` memuat `pdns-qa.example`, record `www`/TXT marker benar; hash config/key sama dengan panel2 (`2c29cc3a411853cd` / `d3c65c85a730d986`); API lokal dengan key hasil restore mengembalikan 200 dan zona ada; semua layanan inti/mail/PowerDNS/timer aktif; setelah agen selesai (~20 detik) situs 3/4/5 HTTP 200, webmail/panel 200.
+- **Rollback state asli VPS utama.** Restore snapshot `b8be03d3248e...` dari repo default selesai 47 detik, `warnings=[]`: zona `pdns-qa.example` hilang, hash config/key kembali `d320ed9de60ff7a3` / `9d139a94d4033700`, `pdns`/layanan inti/mail aktif, situs 3/4/5 HTTP 200, webmail/panel 200, status backup kembali `b8be03d3...`; override `roundcube-gc` host-level tetap ada. Salinan repo uji `/var/backups/hera-panel-pdns-qa`, file hasil uji di `/root`, dan zona uji di panel2 dibersihkan.
+- **Uji multi-run 3 x 30 detik (40 worker, tanpa restart frontend antar-run).** Setelah uji Nginx, panel2 direset ke OLS dan snapshot `ad181...` direstore; situs 3/4/5 kembali 200. Hasil:
+
+| Metrik | Nginx run 1 / 2 / 3 | OpenLiteSpeed run 1 / 2 / 3 |
+| --- | --- | --- |
+| Request | 20.442 / 18.751 / 21.198 | 21.282 / 21.126 / 20.788 |
+| RPS | 680,6 / 623,7 / 705,9 | 709,1 / 703,6 / 692,5 |
+| p50 (ms) | 41,3 / 42,7 / 38,6 | 40,9 / 41,0 / 40,5 |
+| p95 (ms) | 152,6 / 172,0 / 147,1 | 145,0 / 142,5 / 152,1 |
+| p99 (ms) | 222,6 / 253,6 / 212,0 | 219,1 / 201,7 / 214,9 |
+| Memori current awal -> akhir 3 run | 2.015.232 -> 7.221.248 B | 3.137.536 -> 9.191.424 B |
+| MemoryPeak | 7.729.152 B | 9.695.232 B |
+| CPU frontend total 3 run | 5,74 / 5,47 / 5,78 s | 7,10 / 6,10 / 6,33 s |
+
+Semua run 100% HTTP 200 tanpa error; post-check situs 200. Memori frontend naik selama tiga run untuk keduanya (OLS lebih tinggi), tetapi 90 detik tanpa restart belum cukup menyimpulkan kebocoran memori; perlu soak berjam-jam. Rata-rata RPS OLS 701,7 vs Nginx 670,1 pada 3 x 30 detik ini, dengan CPU OLS lebih tinggi (~6,5 s vs ~5,7 s per 30 detik).
+- **Keadaan akhir.** `panel2` berisi state restore `ad181...` yang dilayani **OpenLiteSpeed**; repo Nginx di `/root/keep-nginx-c716`, repo OLS di `/root/keep-ols-ad181`. VPS utama kembali ke state aslinya (snapshot `b8be03d3...`, PowerDNS tanpa zona, situs/panel/webmail sehat).
