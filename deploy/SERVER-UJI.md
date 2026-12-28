@@ -231,3 +231,28 @@ Semua run 100% HTTP 200 tanpa error; post-check situs 200. Memori frontend naik 
 - `deploy/install-powerdns.py` ditambahkan dan dipasang oleh `install-vps.sh`/`install-wsl.sh`; `lab/modules.json` kini mendefinisikan `powerdns` sebagai modul biasa dengan paket `pdns-server` + `pdns-backend-sqlite3` dan skrip konfigurasi (bukan lagi langkah manual). Skrip membuat/menjaga `/var/lib/powerdns/pdns.sqlite3` dan `/etc/powerdns/pdns.d/hera.conf` loopback dengan API key acak, mengaktifkan/menjalankan `pdns.service`, lalu memverifikasi API 127.0.0.1:8081.
 - Uji nyata di panel2: paket, `/etc/powerdns`, dan `/var/lib/powerdns` lama dihapus, entri `powerdns` dihapus dari registry modul, lalu `modules.py plan --add powerdns` dan `modules.py apply --add powerdns` dijalankan. Hasil: paket terpasang, skrip membuat database/config dan `PowerDNS loopback siap`, `modules.py status` → `powerdns sehat`, API 200, zona uji `auto-qa.example` berhasil dibuat dan dihapus lewat API/pdnsutil.
 - Idempotensi: `modules.py apply --add powerdns` berikutnya melaporkan `Tidak ada perubahan.` (0 modul diubah); menjalankan `install-powerdns.py` ulang mempertahankan konfigurasi/API key (`config_preserved=yes`). `tests/modules.py` ditambah pemeriksaan rencana pemasangan PowerDNS dan lulus. Commit kode: `495dd65`.
+
+## Soak 2 jam OLS vs Nginx (28 Desember 2026, panel2)
+
+- **Metode.** Dua run terpisah masing-masing 7.200 detik (2 jam) dengan 40 worker, koneksi HTTP baru per request, round-robin 3 Host situs (`selaras.example`, `bumi.example`, `hera.203.0.113.10.nip.io`) ke loopback `127.0.0.1:18788`, sampling cgroup `hera-sites` tiap 60 detik. Nginx dijalankan pada state restore `c716...` (log awal 46,78 MiB sisa uji 15 menit), OLS pada state restore `ad181...` (log awal ~0). Keduanya di VPS panel2 yang sama (1 vCPU/4 GB), klien beban dan server berbagi host/CPU yang sama.
+- **Hasil.**
+
+| Metrik | OpenLiteSpeed | Nginx |
+| --- | ---: | ---: |
+| Request / error | 5.064.258 / 0 | 5.078.604 / 0 |
+| Status | semua 200 | semua 200 |
+| Throughput | 703,4 req/s | 705,4 req/s |
+| p50 / p95 / p99 (ms) | 44,7 / 160,2 / 229,5 | 44,5 / 161,4 / 233,5 |
+| avg / max (ms) | 56,86 / 752,7 | 56,70 / 751,4 |
+| CPU frontend 7.200 s | 1.610,94 s | 1.405,54 s |
+| MemoryCurrent awal -> akhir (byte) | 2.506.752 -> 390.676.480 | 1.998.848 -> 389.439.488 |
+| MemoryCurrent akhir (MiB) | 372,58 | 371,40 |
+| MemoryPeak (byte / MiB) | 391.172.096 / 373,05 | 389.963.776 / 371,90 |
+| `memory.stat` akhir (MiB) anon/file/kernel/slab | 3,53 / 357,87 / 11,18 / 10,86 | 2,07 / 358,38 / 10,95 / 10,78 |
+| Ukuran log akhir (MiB / byte) | 367,08 / 384.916.267 | 414,88 / 435.060.159 |
+| HTTP situs setelah soak | 3/3 situs 200 | 3/3 situs 200 |
+
+- **Memori: page cache log, bukan kebocoran anon.** Setelah soak Nginx, `memory.stat` cgroup `hera-sites` (byte): `memory.current=389.439.488`, `anon=2.166.784`, `file=375.787.520` (`inactive_file=375.779.328`, `active_file=0`), `kernel=11.485.184`, `slab=11.307.704`; log total 435.060.159 byte (awal 46,78 MiB, bertambah ~368 MiB). Setelah soak OLS: `memory.current=390.676.480`, `anon=3.702.784`, `file=375.250.944` (`inactive_file=375.238.656`, `active_file=0`), `kernel=11.718.656`, `slab=11.390.904`; log total 384.916.267 byte (tiga access log masing-masing 123 MiB, bertambah ~367 MiB). `anon` stabil setelah menit pertama selama 2 jam (Nginx 2,06 -> 2,07 MiB; OLS 3,48 -> 3,53 MiB), dan korelasi ukuran total log vs `file` = 0,9999 pada keduanya. Post-check read-only setelah soak OLS menunjukkan `MemoryCurrent=384.491.520`, `anon=3.702.784`, `file=369.233.920` (turun karena reclaim, tetap didominasi file). Jadi kenaikan linear ~370 MiB adalah page cache log akses yang reclaimable, bukan pertumbuhan memori anon frontend; OLS memakai anon ~1,4 MiB lebih tinggi tetapi datar.
+- **Temuan operasional log.** `/etc/logrotate.d/hera-sites` memakai `size 5M`, `rotate 4`, `copytruncate`, `compress`, tetapi `logrotate.timer` hanya berjalan harian (00:00 UTC). Selama 2 jam beban ~700 req/s, tiga access log tumbuh ~184 MiB/jam (~4,4 GiB/hari) dan belum ada rotasi karena timer belum jatuh tempo. Jika trafik tinggi berlangsung lama, pertimbangkan timer `logrotate` lebih sering (misalnya per jam) atau pemantauan ukuran log/disk; page cache akan diklaim kernel saat memori terbatas, tetapi ruang disk tetap perlu dipantau.
+- **Kesimpulan terbatas.** Pada 2 jam ini throughput OLS dan Nginx setara (selisih ~0,3%, di dalam noise; 15 menit sebelumnya OLS +2,1% dan 60 detik Nginx +5,4%); latensi persentil mirip. Nginx memakai CPU ~12,7% lebih rendah (OLS ~14,6% lebih tinggi): 1.405,54 s vs 1.610,94 s, sekitar 0,277 vs 0,318 ms CPU per request. Keduanya nol error, 3/3 situs 200, dan tidak menunjukkan pertumbuhan memori anon selama 2 jam. Ini tetap uji loopback sintetis 1 vCPU dengan klien dan server berbagi CPU, bukan trafik produksi nyata.
+- **Keadaan akhir.** `panel2` berisi state restore `ad181...` (OpenLiteSpeed), modul PowerDNS otomatis sehat, log soak 3 x 123 MiB; repo OLS di `/root/keep-ols-ad181`, repo Nginx di `/root/keep-nginx-c716`. VPS utama tidak diubah pada pengujian ini.
