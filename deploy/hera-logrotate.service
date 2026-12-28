@@ -1,0 +1,8 @@
+[Unit]
+Description=Rotate HeraPanel site logs when they reach the size threshold
+ConditionPathExists=/etc/logrotate.d/hera-sites
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate -s /var/lib/hera-logrotate.state /etc/logrotate.d/hera-sites
+Nice=10

@@ -30,6 +30,12 @@ while True:
 
 def main():
     assert LOGROTATE.is_file(), 'logrotate binary is not installed'
+    service = (BASE / 'deploy/hera-logrotate.service').read_text()
+    timer = (BASE / 'deploy/hera-logrotate.timer').read_text()
+    assert 'ExecStart=/usr/sbin/logrotate -s /var/lib/hera-logrotate.state /etc/logrotate.d/hera-sites' in service, service
+    assert 'ConditionPathExists=/etc/logrotate.d/hera-sites' in service, service
+    assert 'OnUnitActiveSec=15min' in timer and 'Unit=hera-logrotate.service' in timer, timer
+    assert 'WantedBy=timers.target' in timer, timer
     account = pwd.getpwnam('hera-nginx')
     group = grp.getgrgid(account.pw_gid)
     assert sitelogs.prepare() is True, 'sitelogs.prepare() failed'

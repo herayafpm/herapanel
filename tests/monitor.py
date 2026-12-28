@@ -1,9 +1,13 @@
 """Collector checks on a fake /proc and cgroup tree and a fake clock. No root, no services."""
+import hashlib
+import hmac
+import http.server
 import json
 import os
 import sqlite3
 import sys
 import tempfile
+import threading
 from collections import namedtuple
 from pathlib import Path
 
@@ -256,4 +260,297 @@ for i in range(monitor.BACKUP_CLEAR_AFTER):
     backup_file.write_text(json.dumps({'ok': True, 'last_success': base + 2000, 'error': None}))
     backup_mon.tick(base + 3000 + i * 10)
 assert not backup_store.execute('SELECT 1 FROM alerts WHERE resolved IS NULL').fetchall()
+
+# ---- Notifications: config validation, alert outbox, retry and transports ----
+notify_dir = tmp / 'notify-tests'
+notify_dir.mkdir()
+notify_path = notify_dir / 'notify.json'
+assert monitor.load_notify_config(notify_path) is None
+
+
+def bad_config(value):
+    notify_path.write_text(json.dumps(value) if not isinstance(value, str) else value)
+    try:
+        monitor.load_notify_config(notify_path)
+    except ValueError:
+        return
+    raise AssertionError(f'accepted invalid notify config: {value!r}')
+
+
+bad_config('{rusak')
+bad_config({'enabled': 'yes'})
+bad_config({'enabled': True, 'webhook': {'url': 'ftp://example.test'}})
+bad_config({'enabled': True, 'telegram': {'token': 'a b', 'chat_id': 1}})
+bad_config({'enabled': True, 'email': {'host': 'localhost', 'port': 25, 'from': 'a@b.test', 'to': ['bad address']}})
+bad_config({'enabled': True, 'email': {'host': 'localhost', 'port': 70000, 'from': 'a@b.test', 'to': 'a@b.test'}})
+bad_config({'enabled': True, 'webhook': {'url': 'http://ok.test', 'secret': 'X' * 500}})
+try:
+    monitor.load_notify_config(notify_path)
+except ValueError as error:
+    assert 'X' * 20 not in str(error)
+notify_path.write_text(json.dumps({'enabled': False, 'webhook': {'url': 'http://127.0.0.1:1'}}))
+assert monitor.load_notify_config(notify_path) is None
+notify_path.write_text(json.dumps({
+    'enabled': True, 'notify_resolved': False,
+    'webhook': {'url': 'http://127.0.0.1:18450/h', 'secret': 's'},
+    'telegram': {'token': '123:abc', 'chat_id': 42},
+    'email': {'host': '127.0.0.1', 'port': 2525, 'from': 'monitor@example.test', 'to': 'a@example.test, b@example.test'},
+}))
+cfg = monitor.load_notify_config(notify_path)
+assert set(cfg['channels']) == {'webhook', 'telegram', 'email'} and cfg['notify_resolved'] is False
+assert cfg['channels']['email']['to'] == ['a@example.test', 'b@example.test'] and cfg['channels']['telegram']['chat_id'] == '42'
+
+
+def notify_monitor(store, path):
+    instance = monitor.Monitor(store, host, str(panel), check=check, backup_status=str(backup_status), notify_config=str(path))
+    instance.sampler.server = lambda unused: []
+    instance.sampler.site = lambda unused, site: []
+    instance.backup_health = lambda _now: (False, '')
+    instance.sites, instance.next_check = [], float('inf')
+    return instance
+
+
+# Alert opened/resolved creates one queued event per configured channel; resolved can be disabled.
+notify_events = []
+notify_path.write_text(json.dumps({
+    'enabled': True, 'notify_resolved': True,
+    'webhook': {'url': 'http://127.0.0.1:1/h'}, 'telegram': {'token': '123:abc', 'chat_id': '9'},
+}))
+notify_store = monitor.connect(':memory:')
+notify_mon = notify_monitor(notify_store, notify_path)
+notify_mon.notifier.send_webhook = lambda payload, settings: notify_events.append(('webhook', dict(payload)))
+notify_mon.notifier.send_telegram = lambda payload, settings: notify_events.append(('telegram', dict(payload)))
+notify_base = T0 + 100_000
+with notify_mon.txn():
+    notify_mon.alerts.observe(notify_base, 'server', 'disk', True, 'Disk 90%', 1, 1)
+notify_mon.notifier.deliver(notify_base)
+assert sorted(item[0] for item in notify_events) == ['telegram', 'webhook']
+opened = next(payload for channel, payload in notify_events if channel == 'webhook')
+assert opened['event'] == 'alert_opened' and opened['scope'] == 'server' and opened['host'] == notify_mon.notifier.hostname
+assert 'Disk 90%' in opened['detail']
+notify_events.clear()
+with notify_mon.txn():
+    notify_mon.alerts.observe(notify_base + 10, 'server', 'disk', False, '', 1, 1)
+notify_mon.notifier.deliver(notify_base + 10)
+assert sorted(item[0] for item in notify_events) == ['telegram', 'webhook']
+resolved = next(payload for channel, payload in notify_events if channel == 'webhook')
+assert resolved['event'] == 'alert_resolved' and 'Kembali normal' in resolved['detail']
+assert notify_store.execute('SELECT count(*) FROM notifications').fetchone()[0] == 2
+
+notify_path.write_text(json.dumps({'enabled': True, 'notify_resolved': False, 'webhook': {'url': 'http://127.0.0.1:1/h'}}))
+quiet_store = monitor.connect(':memory:')
+quiet_mon = notify_monitor(quiet_store, notify_path)
+quiet_sent = []
+quiet_mon.notifier.send_webhook = lambda payload, settings: quiet_sent.append(dict(payload))
+with quiet_mon.txn():
+    quiet_mon.alerts.observe(notify_base, 'server', 'disk', True, 'Disk 90%', 1, 1)
+quiet_mon.notifier.deliver(notify_base)
+with quiet_mon.txn():
+    quiet_mon.alerts.observe(notify_base + 10, 'server', 'disk', False, '', 1, 1)
+quiet_mon.notifier.deliver(notify_base + 10)
+assert len(quiet_sent) == 1 and quiet_store.execute('SELECT count(*) FROM notifications').fetchone()[0] == 1
+silent_store = monitor.connect(':memory:')
+silent_mon = notify_monitor(silent_store, notify_dir / 'missing.json')
+with silent_mon.txn():
+    silent_mon.alerts.observe(notify_base, 'server', 'disk', True, 'Disk 90%', 1, 1)
+assert silent_store.execute('SELECT count(*) FROM notifications').fetchone()[0] == 0
+
+# Per-channel retry state: one failing channel does not resend to the successful one.
+retry_path = notify_dir / 'retry.json'
+retry_path.write_text(json.dumps({
+    'enabled': True, 'webhook': {'url': 'http://127.0.0.1:1/h'}, 'telegram': {'token': '123:abc', 'chat_id': '9'},
+}))
+retry_store = monitor.connect(':memory:')
+retry_mon = notify_monitor(retry_store, retry_path)
+retry_calls = {'webhook': 0, 'telegram': 0}
+
+
+def failing_webhook(payload, settings):
+    retry_calls['webhook'] += 1
+    raise monitor.NotifyError('HTTP 503')
+
+
+def working_telegram(payload, settings):
+    retry_calls['telegram'] += 1
+
+
+retry_mon.notifier.send_webhook = failing_webhook
+retry_mon.notifier.send_telegram = working_telegram
+with retry_mon.txn():
+    retry_mon.notifier.record('opened', notify_base, 'site:1', 'http', 'HTTP gagal')
+retry_mon.notifier.deliver(notify_base)
+rows = {row[0]: row for row in retry_store.execute(
+    'SELECT channel,sent,attempts,error,next_attempt FROM notification_deliveries').fetchall()}
+assert rows['telegram'][1:] == (1, 1, '', 0), rows
+assert rows['webhook'][1:] == (0, 1, 'HTTP 503', notify_base + 30), rows
+assert retry_calls == {'webhook': 1, 'telegram': 1}
+retry_mon.notifier.deliver(notify_base + 1)
+assert retry_calls == {'webhook': 1, 'telegram': 1}, 'not due yet and successful channel is not repeated'
+for _ in range(4):
+    due = retry_store.execute("SELECT next_attempt FROM notification_deliveries WHERE channel='webhook'").fetchone()[0]
+    retry_mon.notifier.deliver(due)
+final_row = retry_store.execute("SELECT sent,attempts,error FROM notification_deliveries WHERE channel='webhook'").fetchone()
+assert final_row == (2, 5, 'HTTP 503'), final_row
+assert retry_calls == {'webhook': 5, 'telegram': 1}
+
+# tick() itself opens an HTTP alert after three failures and calls the notifier after commit.
+tick_path = notify_dir / 'tick.json'
+tick_path.write_text(json.dumps({'enabled': True, 'webhook': {'url': 'http://127.0.0.1:1/h'}}))
+tick_store = monitor.connect(':memory:')
+tick_mon = notify_monitor(tick_store, tick_path)
+tick_mon.sites = [{'id': 1, 'domain': 'one.test', 'ready': True, 'staging': False}]
+tick_mon.check = lambda domain: (None, 0) if domain == 'one.test' else (200, 1.0)
+tick_sent = []
+tick_mon.notifier.send_webhook = lambda payload, settings: tick_sent.append(dict(payload))
+tick_base = T0 + 200_000
+for offset in (0, 60, 120):
+    tick_mon.next_check = tick_base + offset
+    tick_mon.tick(tick_base + offset)
+assert len(tick_sent) == 1 and tick_sent[0]['event'] == 'alert_opened' and tick_sent[0]['kind'] == 'http', tick_sent
+assert tick_store.execute("SELECT value FROM meta WHERE key='heartbeat'").fetchone()[0] == str(tick_base + 120)
+
+# Old notification rows are pruned.
+prune_path = notify_dir / 'prune.json'
+prune_path.write_text(json.dumps({'enabled': True, 'webhook': {'url': 'http://127.0.0.1:1/h'}}))
+prune_store = monitor.connect(':memory:')
+prune_mon = notify_monitor(prune_store, prune_path)
+prune_mon.notifier.send_webhook = lambda payload, settings: None
+old_created = notify_base - monitor.NOTIFY_KEEP - 10
+prune_store.execute('INSERT INTO notifications(created,event,scope,kind,detail) VALUES(?,?,?,?,?)',
+                    (old_created, 'alert_opened', 'server', 'disk', 'lama'))
+prune_store.execute("INSERT INTO notification_deliveries(notification,channel) VALUES(last_insert_rowid(),'webhook')")
+prune_mon.notifier.deliver(notify_base)
+assert prune_store.execute('SELECT count(*) FROM notifications').fetchone()[0] == 0
+
+# Webhook transport: real local HTTP receiver, JSON body and HMAC signature; HTTP errors are sanitized.
+webhook_capture = {}
+
+
+class HookHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', '0'))
+        webhook_capture.update(path=self.path, headers={k.lower(): v for k, v in self.headers.items()}, body=self.rfile.read(length))
+        self.send_response(500 if self.path == '/fail' else 204)
+        self.end_headers()
+
+
+webhook_server = http.server.HTTPServer(('127.0.0.1', 0), HookHandler)
+webhook_port = webhook_server.server_address[1]
+webhook_thread = threading.Thread(target=webhook_server.serve_forever, daemon=True)
+webhook_thread.start()
+try:
+    sender = monitor.Notifier(notify_store, config_path=notify_dir / 'none.json', hostname='unit-host')
+    payload = {'event': 'alert_opened', 'scope': 'server', 'kind': 'disk', 'detail': 'Disk 90%', 'time': 123, 'host': 'unit-host'}
+    sender.send_webhook(payload, {'url': f'http://127.0.0.1:{webhook_port}/hook', 'secret': 'rahasia'})
+    assert webhook_capture['path'] == '/hook' and webhook_capture['headers']['content-type'] == 'application/json'
+    assert webhook_capture['headers']['x-hera-signature-256'] == 'sha256=' + hmac.new(b'rahasia', webhook_capture['body'], hashlib.sha256).hexdigest()
+    assert json.loads(webhook_capture['body'])['event'] == 'alert_opened'
+    try:
+        sender.send_webhook(payload, {'url': f'http://127.0.0.1:{webhook_port}/fail', 'secret': ''})
+        raise AssertionError('HTTP 500 accepted')
+    except monitor.NotifyError as error:
+        assert str(error) == 'HTTP 500' and '127.0.0.1' not in str(error)
+finally:
+    webhook_server.shutdown()
+    webhook_server.server_close()
+
+# Telegram transport with a fake urlopen: URL, form fields and reply check; errors hide the token.
+telegram_seen = {}
+
+
+class FakeResponse:
+    status = 200
+
+    def __init__(self, raw=b'{"ok":true}'):
+        self.raw = raw
+
+    def read(self, size=-1):
+        return self.raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+original_urlopen = monitor.urllib.request.urlopen
+
+
+def fake_urlopen(request, timeout=None):
+    telegram_seen.update(url=request.full_url, data=request.data, method=request.get_method())
+    return FakeResponse()
+
+
+monitor.urllib.request.urlopen = fake_urlopen
+try:
+    sender = monitor.Notifier(notify_store, config_path=notify_dir / 'none.json')
+    sender.send_telegram({'event': 'alert_opened', 'scope': 'site:4', 'kind': 'volume', 'detail': 'Volume 90%', 'time': 123, 'host': 'unit-host'},
+                         {'token': '123:abc_DEF', 'chat_id': '42'})
+    assert telegram_seen['url'] == 'https://api.telegram.org/bot123:abc_DEF/sendMessage'
+    form = monitor.urllib.parse.parse_qs(telegram_seen['data'].decode())
+    assert form['chat_id'] == ['42'] and 'Volume 90%' in form['text'][0] and 'HeraPanel' in form['text'][0]
+    monitor.urllib.request.urlopen = lambda request, timeout=None: FakeResponse(b'{"ok":false}')
+    try:
+        sender.send_telegram({'event': 'alert_resolved', 'scope': 'server', 'kind': 'disk', 'detail': 'normal', 'time': 123, 'host': 'unit-host'},
+                             {'token': '123:secret_TOKEN', 'chat_id': '42'})
+        raise AssertionError('telegram error reply accepted')
+    except monitor.NotifyError as error:
+        assert str(error) == 'Telegram menolak pesan.' and 'secret_TOKEN' not in str(error)
+finally:
+    monitor.urllib.request.urlopen = original_urlopen
+
+# Email transport with a fake SMTP client: STARTTLS, login, headers and body; failures hide credentials.
+mail_seen = {}
+
+
+class FakeSMTP:
+    def __init__(self, host, port, timeout=None):
+        mail_seen['connect'] = (host, port)
+
+    def starttls(self, context=None):
+        mail_seen['starttls'] = True
+
+    def ehlo(self):
+        mail_seen['ehlo'] = True
+
+    def login(self, username, password):
+        mail_seen['login'] = (username, password)
+
+    def send_message(self, message):
+        mail_seen['message'] = message
+
+    def quit(self):
+        mail_seen['quit'] = True
+
+
+original_smtp = monitor.smtplib.SMTP
+monitor.smtplib.SMTP = FakeSMTP
+try:
+    sender = monitor.Notifier(notify_store, config_path=notify_dir / 'none.json')
+    sender.send_email({'event': 'alert_opened', 'scope': 'server', 'kind': 'disk', 'detail': 'Disk 90%', 'time': 123, 'host': 'unit-host'},
+                      {'host': '127.0.0.1', 'port': 2525, 'ssl': False, 'starttls': True, 'username': 'u',
+                       'password': 'sandi-rahasia', 'from': 'monitor@example.test', 'to': ['a@example.test']})
+    message = mail_seen['message']
+    assert mail_seen['connect'] == ('127.0.0.1', 2525) and mail_seen['starttls'] and mail_seen['ehlo']
+    assert mail_seen['login'] == ('u', 'sandi-rahasia') and mail_seen['quit']
+    assert message['From'] == 'monitor@example.test' and 'a@example.test' in message['To'] and 'Disk 90%' in message.get_content()
+
+    class FailingSMTP(FakeSMTP):
+        def send_message(self, message):
+            raise monitor.smtplib.SMTPException('rahasia sandi-rahasia')
+
+    monitor.smtplib.SMTP = FailingSMTP
+    try:
+        sender.send_email({'event': 'alert_opened', 'scope': 'server', 'kind': 'disk', 'detail': 'x', 'time': 123, 'host': 'h'},
+                          {'host': '127.0.0.1', 'port': 2525, 'ssl': False, 'starttls': False, 'username': '',
+                           'password': '', 'from': 'monitor@example.test', 'to': ['a@example.test']})
+        raise AssertionError('SMTP failure accepted')
+    except monitor.NotifyError as error:
+        assert 'sandi-rahasia' not in str(error)
+finally:
+    monitor.smtplib.SMTP = original_smtp
 print('monitor OK')

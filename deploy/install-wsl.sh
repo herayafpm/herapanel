@@ -40,17 +40,18 @@ cp -r deploy/mail /opt/hera/deploy/mail
 install -m755 deploy/install-mail-wsl.py /opt/hera/deploy/
 install -m755 deploy/install-powerdns.py /opt/hera/deploy/
 install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
-install -m644 deploy/hera-{panel,agent,monitor}.service /etc/systemd/system/
+install -m644 deploy/hera-{panel,agent,monitor}.service deploy/hera-logrotate.service deploy/hera-logrotate.timer /etc/systemd/system/
 install -d -m2750 -g hera-panel /var/lib/hera-monitor
 if ! test -e /var/lib/hera-panel/data/hera.db; then
     (cd /var/lib/hera-panel; umask 077; set -C
      runuser -u hera-panel -- /opt/hera/hera init-demo > /root/hera-panel-login)
 fi
 systemctl daemon-reload
-systemctl enable hera-panel hera-agent hera-monitor
+systemctl enable hera-panel hera-agent hera-monitor hera-logrotate.timer
 systemctl restart hera-panel
 systemctl restart hera-agent
 systemctl restart hera-monitor
+systemctl restart hera-logrotate.timer
 # Record what is already installed and healthy, then apply the lightweight default profile when possible.
 python3 -B /opt/hera/lab/modules.py detect || true
 python3 -B /opt/hera/lab/modules.py apply --profile standard || true

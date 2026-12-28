@@ -6,19 +6,28 @@ panel opens that file read-only. Local alerts need a condition to persist for se
 repeats per object. The collector never restarts or changes a service, and it never trusts site data
 beyond a strict domain check: cgroup paths come from integer ids, the HTTP target is fixed to loopback.
 """
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import pwd
 import re
 import signal
+import smtplib
+import socket
 import sqlite3
+import ssl
 import sys
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 import webserver
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from email.message import EmailMessage
 from http.client import HTTPConnection
 
 import dbconnect
@@ -44,6 +53,10 @@ except ValueError:
     BACKUP_OPEN_SECONDS = 1800
 BACKUP_OPEN_AFTER = max(1, round(BACKUP_OPEN_SECONDS / INTERVAL))  # failed/missing status persistence; default 30 minutes
 BACKUP_CLEAR_AFTER = 2
+NOTIFY_CONFIG = os.environ.get('HERA_NOTIFY_CONFIG', '/var/lib/hera-monitor/notify.json')
+NOTIFY_TIMEOUT = 5
+NOTIFY_ATTEMPTS = 5
+NOTIFY_KEEP = 7 * 24 * 3600
 BUDGET = 256 * 1024 * 1024
 KEEP_MINUTES = 24 * 3600
 KEEP_HOURS = 30 * 24 * 3600
@@ -64,6 +77,15 @@ CREATE TABLE IF NOT EXISTS alerts(
  id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, kind TEXT NOT NULL,
  opened INTEGER NOT NULL, updated INTEGER NOT NULL, resolved INTEGER, detail TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_alert ON alerts(scope,kind) WHERE resolved IS NULL;
+CREATE TABLE IF NOT EXISTS notifications(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL, event TEXT NOT NULL,
+ scope TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notification_deliveries(
+ notification INTEGER NOT NULL, channel TEXT NOT NULL,
+ sent INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(notification,channel)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS delivery_due ON notification_deliveries(sent,next_attempt);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 """
 
@@ -277,11 +299,289 @@ def load_sites(path):
     return sites
 
 
+class NotifyError(Exception):
+    """A notification failure whose message is safe to store and log (never contains URLs or secrets)."""
+
+
+def _notify_text(value, name, limit, allow_empty=False):
+    if not isinstance(value, str):
+        raise ValueError(f'{name} harus teks.')
+    value = value.strip()
+    if (not value and not allow_empty) or len(value) > limit or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError(f'{name} tidak valid.')
+    return value
+
+
+def _notify_address(value, name):
+    value = _notify_text(value, name, 254)
+    if value.count('@') != 1 or any(char.isspace() or char in ',;<>' for char in value):
+        raise ValueError(f'{name} tidak valid.')
+    local, domain = value.split('@')
+    if not local or not domain or '.' not in domain:
+        raise ValueError(f'{name} tidak valid.')
+    return value
+
+
+def _notify_url(value, name):
+    value = _notify_text(value, name, 2048)
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        raise ValueError(f'{name} tidak valid.')
+    return value
+
+
+def load_notify_config(path):
+    """Load the root-owned operator JSON file. Missing or disabled returns None; invalid raises ValueError."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeError) as error:
+        raise ValueError('file tidak dapat dibaca.') from error
+    except json.JSONDecodeError as error:
+        raise ValueError('JSON tidak valid.') from error
+    if not isinstance(raw, dict):
+        raise ValueError('konfigurasi harus objek JSON.')
+    enabled = raw.get('enabled', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('enabled harus boolean.')
+    if not enabled:
+        return None
+    resolved = raw.get('notify_resolved', True)
+    if not isinstance(resolved, bool):
+        raise ValueError('notify_resolved harus boolean.')
+    channels = {}
+    webhook = raw.get('webhook')
+    if webhook is not None:
+        if not isinstance(webhook, dict):
+            raise ValueError('webhook harus objek.')
+        secret = webhook.get('secret', '')
+        if not isinstance(secret, str) or len(secret) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in secret):
+            raise ValueError('webhook.secret tidak valid.')
+        channels['webhook'] = {'url': _notify_url(webhook.get('url'), 'webhook.url'), 'secret': secret}
+    telegram = raw.get('telegram')
+    if telegram is not None:
+        if not isinstance(telegram, dict):
+            raise ValueError('telegram harus objek.')
+        token = _notify_text(telegram.get('token'), 'telegram.token', 256)
+        if any(char.isspace() for char in token):
+            raise ValueError('telegram.token tidak valid.')
+        chat = telegram.get('chat_id')
+        if isinstance(chat, int) and not isinstance(chat, bool):
+            chat = str(chat)
+        chat = _notify_text(chat, 'telegram.chat_id', 64)
+        channels['telegram'] = {'token': token, 'chat_id': chat}
+    email = raw.get('email')
+    if email is not None:
+        if not isinstance(email, dict):
+            raise ValueError('email harus objek.')
+        host = _notify_text(email.get('host'), 'email.host', 255)
+        if any(char.isspace() for char in host):
+            raise ValueError('email.host tidak valid.')
+        port = email.get('port', 25)
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise ValueError('email.port tidak valid.')
+        use_ssl = email.get('ssl', False)
+        starttls = email.get('starttls', False)
+        if not isinstance(use_ssl, bool) or not isinstance(starttls, bool) or (use_ssl and starttls):
+            raise ValueError('email.ssl/starttls tidak valid.')
+        username = email.get('username', '')
+        password = email.get('password', '')
+        if not isinstance(username, str) or len(username) > 255 or not isinstance(password, str) or len(password) > 512:
+            raise ValueError('email.kredensial tidak valid.')
+        sender = _notify_address(email.get('from'), 'email.from')
+        recipients = email.get('to')
+        if isinstance(recipients, str):
+            recipients = [item.strip() for item in recipients.split(',') if item.strip()]
+        if not isinstance(recipients, list) or not 1 <= len(recipients) <= 10:
+            raise ValueError('email.to tidak valid.')
+        recipients = [_notify_address(item, 'email.to') for item in recipients]
+        channels['email'] = {
+            'host': host, 'port': port, 'ssl': use_ssl, 'starttls': starttls,
+            'username': username, 'password': password, 'from': sender, 'to': recipients,
+        }
+    if not channels:
+        return None
+    return {'notify_resolved': resolved, 'channels': channels}
+
+
+KIND_NAMES = {'disk': 'Disk server', 'volume': 'Volume situs', 'volume_inode': 'Inode volume situs',
+              'http': 'HTTP situs', 'backup': 'Backup state panel'}
+
+
+def notification_message(payload):
+    scope = 'Server' if payload['scope'] == 'server' else 'Situs #' + payload['scope'].split(':', 1)[-1]
+    kind = KIND_NAMES.get(payload['kind'], payload['kind'])
+    title = '[HeraPanel] Peringatan baru' if payload['event'] == 'alert_opened' else '[HeraPanel] Peringatan selesai'
+    when = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(payload['time']))
+    text = (f"{title}\nObjek: {scope}\nJenis: {kind}\nDetail: {payload['detail']}\n"
+            f"Waktu: {when}\nHost: {payload['host']}")
+    return title, text[:4000]
+
+
+class Notifier:
+    """Queues alert open/close events in metrics.db and delivers them to enabled operator channels.
+
+    Config: root-owned JSON at /var/lib/hera-monitor/notify.json (see deploy/MONITORING.md). Delivery
+    failures are retried per channel with bounded backoff; network errors never expose URLs or tokens.
+    """
+
+    def __init__(self, db, config_path=None, hostname=None):
+        self.db = db
+        self.config_path = Path(config_path or NOTIFY_CONFIG)
+        self.hostname = hostname or socket.gethostname()
+        self._last_error = None
+
+    def config(self):
+        try:
+            cfg = load_notify_config(self.config_path)
+        except ValueError as error:
+            message = str(error)
+            if message != self._last_error:
+                print(f'notifikasi: konfigurasi tidak valid: {message}', file=sys.stderr)
+                self._last_error = message
+            return None
+        self._last_error = None
+        return cfg
+
+    def record(self, event, now, scope, kind, detail):
+        cfg = self.config()
+        if not cfg or (event == 'resolved' and not cfg['notify_resolved']):
+            return
+        code = 'alert_opened' if event == 'opened' else 'alert_resolved'
+        detail = str(detail)[:500]
+        cursor = self.db.execute(
+            'INSERT INTO notifications(created,event,scope,kind,detail) VALUES(?,?,?,?,?)',
+            (now, code, str(scope)[:80], str(kind)[:40], detail))
+        notification = cursor.lastrowid
+        for channel in sorted(cfg['channels']):
+            self.db.execute('INSERT OR IGNORE INTO notification_deliveries(notification,channel,next_attempt) VALUES(?,?,?)',
+                            (notification, channel, now))
+
+    def send_webhook(self, payload, settings):
+        data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        headers = {'Content-Type': 'application/json', 'User-Agent': 'HeraPanel-Monitor/1'}
+        if settings.get('secret'):
+            headers['X-Hera-Signature-256'] = 'sha256=' + hmac.new(
+                settings['secret'].encode('utf-8'), data, hashlib.sha256).hexdigest()
+        request = urllib.request.Request(settings['url'], data=data, headers=headers, method='POST')
+        try:
+            with urllib.request.urlopen(request, timeout=NOTIFY_TIMEOUT) as response:
+                response.read(2048)
+                if not 200 <= response.status < 300:
+                    raise NotifyError(f'HTTP {response.status}')
+        except urllib.error.HTTPError as error:
+            raise NotifyError(f'HTTP {error.code}') from None
+        except (OSError, ValueError) as error:
+            raise NotifyError(type(error).__name__) from None
+
+    def send_telegram(self, payload, settings):
+        _, text = notification_message(payload)
+        data = urllib.parse.urlencode({
+            'chat_id': settings['chat_id'], 'text': text, 'disable_web_page_preview': 'true'}).encode('utf-8')
+        url = 'https://api.telegram.org/bot' + urllib.parse.quote(settings['token'], safe=':') + '/sendMessage'
+        request = urllib.request.Request(url, data=data, headers={
+            'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'HeraPanel-Monitor/1'}, method='POST')
+        try:
+            with urllib.request.urlopen(request, timeout=NOTIFY_TIMEOUT) as response:
+                raw = response.read(65536)
+                if response.status != 200:
+                    raise NotifyError(f'HTTP {response.status}')
+        except urllib.error.HTTPError as error:
+            raise NotifyError(f'HTTP {error.code}') from None
+        except (OSError, ValueError) as error:
+            raise NotifyError(type(error).__name__) from None
+        try:
+            reply = json.loads(raw)
+        except (ValueError, TypeError):
+            reply = None
+        if not isinstance(reply, dict) or reply.get('ok') is not True:
+            raise NotifyError('Telegram menolak pesan.')
+
+    def send_email(self, payload, settings):
+        subject, text = notification_message(payload)
+        message = EmailMessage()
+        message['Subject'] = subject
+        message['From'] = settings['from']
+        message['To'] = ', '.join(settings['to'])
+        message.set_content(text)
+        smtp = None
+        try:
+            if settings['ssl']:
+                smtp = smtplib.SMTP_SSL(settings['host'], settings['port'], timeout=NOTIFY_TIMEOUT,
+                                        context=ssl.create_default_context())
+            else:
+                smtp = smtplib.SMTP(settings['host'], settings['port'], timeout=NOTIFY_TIMEOUT)
+            if settings['starttls']:
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.ehlo()
+            if settings['username']:
+                smtp.login(settings['username'], settings['password'])
+            smtp.send_message(message)
+        except smtplib.SMTPResponseException as error:
+            raise NotifyError(f'SMTP {error.smtp_code}') from None
+        except (smtplib.SMTPException, OSError, ssl.SSLError) as error:
+            raise NotifyError(type(error).__name__) from None
+        finally:
+            if smtp is not None:
+                try:
+                    smtp.quit()
+                except Exception:
+                    try:
+                        smtp.close()
+                    except Exception:
+                        pass
+
+    def deliver(self, now):
+        cutoff = now - NOTIFY_KEEP
+        self.db.execute('DELETE FROM notification_deliveries WHERE notification IN (SELECT id FROM notifications WHERE created<?)', (cutoff,))
+        self.db.execute('DELETE FROM notifications WHERE created<?', (cutoff,))
+        cfg = self.config()
+        if not cfg:
+            return
+        rows = self.db.execute("""SELECT d.notification,d.channel,d.attempts,d.next_attempt,
+                n.event,n.scope,n.kind,n.detail,n.created
+            FROM notification_deliveries d JOIN notifications n ON n.id=d.notification
+            WHERE d.sent=0 AND d.next_attempt<=? ORDER BY d.notification,d.channel LIMIT 20""", (now,)).fetchall()
+        for notification, channel, attempts, next_attempt, event, scope, kind, detail, created in rows:
+            settings = cfg['channels'].get(channel)
+            if settings is None:
+                self.db.execute('UPDATE notification_deliveries SET sent=2,error=? WHERE notification=? AND channel=?',
+                                ('Saluran dinonaktifkan.', notification, channel))
+                continue
+            payload = {'event': event, 'scope': scope, 'kind': kind, 'detail': detail, 'time': now,
+                       'created': created, 'host': self.hostname, 'source': 'hera-monitor'}
+            try:
+                if channel == 'webhook':
+                    self.send_webhook(payload, settings)
+                elif channel == 'telegram':
+                    self.send_telegram(payload, settings)
+                elif channel == 'email':
+                    self.send_email(payload, settings)
+                else:
+                    raise NotifyError('Saluran tidak dikenal.')
+                self.db.execute('UPDATE notification_deliveries SET sent=1,attempts=attempts+1,next_attempt=0,error=? WHERE notification=? AND channel=?',
+                                ('', notification, channel))
+            except NotifyError as error:
+                attempts += 1
+                status = 2 if attempts >= NOTIFY_ATTEMPTS else 0
+                delay = min(3600, 30 * (2 ** (attempts - 1)))
+                self.db.execute('UPDATE notification_deliveries SET sent=?,attempts=?,next_attempt=?,error=? WHERE notification=? AND channel=?',
+                                (status, attempts, now + delay, str(error)[:200], notification, channel))
+            except Exception as error:
+                attempts += 1
+                status = 2 if attempts >= NOTIFY_ATTEMPTS else 0
+                delay = min(3600, 30 * (2 ** (attempts - 1)))
+                self.db.execute('UPDATE notification_deliveries SET sent=?,attempts=?,next_attempt=?,error=? WHERE notification=? AND channel=?',
+                                (status, attempts, now + delay, type(error).__name__, notification, channel))
+
+
 class Alerts:
     """Open and close alerts only after a condition persisted. One open alert per object and kind."""
 
-    def __init__(self, db):
-        self.db, self.streak = db, {}
+    def __init__(self, db, on_event=None):
+        self.db, self.streak, self.on_event = db, {}, on_event
         self.open = {(s, k) for s, k in db.execute('SELECT scope,kind FROM alerts WHERE resolved IS NULL')}
 
     def observe(self, now, scope, kind, bad, detail, open_after, clear_after):
@@ -292,16 +592,23 @@ class Alerts:
         if bad and key not in self.open and bad_run >= open_after:
             self.db.execute('INSERT INTO alerts(scope,kind,opened,updated,detail) VALUES(?,?,?,?,?)', (scope, kind, now, now, detail))
             self.open.add(key)
+            if self.on_event:
+                self.on_event('opened', now, scope, kind, detail)
         elif bad and key in self.open:
             self.db.execute('UPDATE alerts SET updated=?,detail=? WHERE scope=? AND kind=? AND resolved IS NULL', (now, detail, scope, kind))
         elif not bad and key in self.open and good_run >= clear_after:
             self.close(now, scope, kind, 'Kembali normal.')
 
     def close(self, now, scope, kind, note):
+        row = self.db.execute('SELECT detail FROM alerts WHERE scope=? AND kind=? AND resolved IS NULL',
+                              (scope, kind)).fetchone()
+        prior = row[0] if row else ''
         self.db.execute('UPDATE alerts SET resolved=?,updated=?,detail=detail||?||? WHERE scope=? AND kind=? AND resolved IS NULL',
                         (now, now, ' ', note, scope, kind))
         self.open.discard((scope, kind))
         self.streak.pop((scope, kind), None)
+        if self.on_event:
+            self.on_event('resolved', now, scope, kind, (str(prior) + ' ' + note).strip())
 
     def release(self, now, scope, kind, note):
         """The condition no longer applies (site stopped, not ready): no alert, no streak."""
@@ -311,10 +618,11 @@ class Alerts:
 
 
 class Monitor:
-    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch, backup_status=BACKUP_STATUS):
+    def __init__(self, db, host, panel_db, budget=BUDGET, check=fetch, backup_status=BACKUP_STATUS, notify_config=None):
         self.db, self.host, self.panel_db, self.budget, self.check = db, host, panel_db, budget, check
         self.backup_status = backup_status
-        self.sampler, self.alerts = Sampler(host), Alerts(db)
+        self.notifier = Notifier(db, notify_config)
+        self.sampler, self.alerts = Sampler(host), Alerts(db, on_event=self.notifier.record)
         self.sites, self.next_check = [], 0
         self.minute, self.bucket = None, {}
 
@@ -420,6 +728,7 @@ class Monitor:
             self.alerts.observe(now, 'server', 'backup', bad, detail, BACKUP_OPEN_AFTER, BACKUP_CLEAR_AFTER)
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('heartbeat',?)", (str(now),))
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('interval',?)", (str(INTERVAL),))
+        self.notifier.deliver(now)
 
     def flush(self, now):
         stamp, bucket, self.bucket = self.minute * 60, self.bucket, {}

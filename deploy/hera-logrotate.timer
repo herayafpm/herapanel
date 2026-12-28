@@ -1,0 +1,11 @@
+[Unit]
+Description=Check HeraPanel site log size every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=hera-logrotate.service
+
+[Install]
+WantedBy=timers.target

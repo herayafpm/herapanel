@@ -149,7 +149,7 @@ cp -r deploy/mail /opt/hera/deploy/mail
 install -m755 deploy/install-mail-wsl.py /opt/hera/deploy/
 install -m755 deploy/install-powerdns.py /opt/hera/deploy/
 install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
-install -m644 deploy/hera-{panel,agent,monitor}.service deploy/hera-state-backup.service deploy/hera-state-backup.timer /etc/systemd/system/
+install -m644 deploy/hera-{panel,agent,monitor}.service deploy/hera-state-backup.service deploy/hera-state-backup.timer deploy/hera-logrotate.service deploy/hera-logrotate.timer /etc/systemd/system/
 
 # Shared MariaDB instance on /run/hera-db/mariadb.sock.
 python3 -B -c "import sys; sys.path.insert(0, '/opt/hera/lab'); import database; database.provision([])"
@@ -160,7 +160,7 @@ if ! test -s /var/lib/hera-panel/data/hera.db; then
 fi
 
 systemctl daemon-reload
-systemctl enable hera-db hera-panel hera-agent hera-monitor hera-state-backup.timer
+systemctl enable hera-db hera-panel hera-agent hera-monitor hera-state-backup.timer hera-logrotate.timer
 systemctl restart hera-db
 systemctl restart hera-panel
 systemctl restart hera-agent
@@ -179,6 +179,7 @@ for unit in hera-panel hera-agent hera-monitor hera-sites; do
     systemctl is-active --quiet "$unit"
 done
 systemctl restart hera-state-backup.timer
+systemctl restart hera-logrotate.timer
 
 python3 -B /opt/hera/lab/modules.py detect --web-server "$web_server"
 python3 -B /opt/hera/lab/modules.py apply --profile standard --web-server "$web_server"
