@@ -67,6 +67,8 @@ STATE_PATHS = (
     '/var/lib/hera-git',
     '/var/lib/hera-mail',
     '/etc/hera-mail',
+    '/etc/powerdns',
+    '/var/lib/powerdns',
     '/var/lib/hera-phpmyadmin',
     '/etc/hera-phpmyadmin',
     '/etc/letsencrypt',
@@ -77,6 +79,7 @@ STATE_GLOBS = ('/var/lib/hera-lab-db-*', '/etc/ssh/hera-sftp-*')
 ALLOWED = re.compile(
     r'^/(?:var/lib/hera-panel|etc/hera|var/lib/hera-agent|var/lib/hera-lab-db(?:-[0-9]+)?|'
     r'var/backups/hera|var/backups/hera-mail|var/lib/hera-git|var/lib/hera-mail|etc/hera-mail|'
+    r'etc/powerdns|var/lib/powerdns|'
     r'var/lib/hera-phpmyadmin|etc/hera-phpmyadmin|etc/letsencrypt|var/lib/hera-sftp|'
     r'etc/ssh/hera-sftp-[A-Za-z0-9_.-]+|root/hera-panel-login)$'
 )
@@ -462,7 +465,7 @@ def loaded_units():
         if not parts:
             continue
         name = parts[0]
-        if not (name.startswith('hera-') or name.startswith('srv-hera-sites-')):
+        if not (name.startswith('hera-') or name.startswith('srv-hera-sites-') or name == 'pdns.service'):
             continue
         if not name.endswith(('.service', '.timer', '.mount', '.socket', '.path')):
             continue
@@ -1133,6 +1136,9 @@ def start_restored():
         if unit_file_exists('hera-sites.service'):
             if systemctl('start', 'hera-sites.service', check=False, timeout=120).returncode != 0:
                 failures.append('hera-sites.service')
+    if Path('/etc/powerdns').is_dir() and unit_file_exists('pdns.service'):
+        if systemctl('start', 'pdns.service', check=False, timeout=120).returncode != 0:
+            failures.append('pdns.service')
     # Module services already installed on the target follow the restored config/data.
     mail_ready = Path('/etc/hera-mail').is_dir()
     for name in enabled_units('.service'):

@@ -36,6 +36,9 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-test-') as tmp:
     # Path allowlist and manifest validation.
     assert panelstate.validate_paths(['/etc/hera', '/var/lib/hera-agent', '/etc/letsencrypt']) == [
         '/etc/hera', '/var/lib/hera-agent', '/etc/letsencrypt']
+    assert panelstate.validate_paths(['/etc/powerdns', '/var/lib/powerdns']) == [
+        '/etc/powerdns', '/var/lib/powerdns']
+    assert '/etc/powerdns' in panelstate.STATE_PATHS and '/var/lib/powerdns' in panelstate.STATE_PATHS
     for bad in ([], ['/etc/passwd'], ['/var/lib/hera-agent/../../etc/shadow'], ['/etc/hera', '/etc/hera']):
         expect_value_error(lambda bad=bad: panelstate.validate_paths(bad), 'jalur')
     manifest = panelstate.validate_manifest({
