@@ -78,6 +78,7 @@ jobs:
           python3 -B tests/agent-notify.py
           python3 -B tests/agent-modules.py
           python3 -B tests/agent-migrations.py
+          python3 -B tests/webserver-migrate.py
           python3 -B tests/agent-volume.py
           python3 -B tests/github-bridge.py
           python3 -B tests/sitefiles-transfer.py
