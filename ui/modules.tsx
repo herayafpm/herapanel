@@ -15,11 +15,15 @@ type Plan = {
   ok: boolean; blocked: { module: string; reason: string }[]; steps: Step[]; packages: string[]; manual: string[];
   disk_mb: number; ports: number[]; command: string; error?: string; warnings?: string[]; web_server?: string;
 };
+type ServerId = "nginx" | "openlitespeed";
+type MigrationResult = { ok?: boolean; from?: string | null; to?: string | null; checkpoint?: string | null; sites?: string[]; output?: string; error?: string };
 type View = {
   modules: Info[];
   collector: { state: "ok" | "stale" | "missing"; updated: number };
   plan: { id: number; state: "queued" | "done" | "error"; result: Plan } | null;
   action?: { id: number; state: "queued" | "running" | "done" | "error"; result: { ok?: boolean; checkpoint?: string | null; output?: string; error?: string } | null } | null;
+  migration?: { id: number; target: ServerId; state: "queued" | "running" | "done" | "error"; result: MigrationResult | null } | null;
+  web_server?: ServerId | null;
 };
 
 async function call(body: object): Promise<View> {
@@ -43,7 +47,7 @@ async function callPhp(body: object): Promise<PhpView> {
 }
 
 const profiles: [string, string][] = [["", "Tanpa profil"], ["minimal", "Minimal"], ["standard", "Standard (dasar)"], ["full", "Full Hosting"]];
-const servers = { nginx: "Nginx", openlitespeed: "OpenLiteSpeed" };
+const servers: Record<ServerId, string> = { nginx: "Nginx", openlitespeed: "OpenLiteSpeed" };
 const actions = { install: "Pasang", enable: "Aktifkan", disable: "Nonaktifkan" } as const;
 
 function status(m: Info) {
@@ -145,6 +149,22 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
 
   const groups = [...new Set(view?.modules.map((m) => m.group))];
   const plan = view?.plan?.state === "done" ? view.plan.result : undefined;
+  const migrationBusy = view?.migration?.state === "queued" || view?.migration?.state === "running";
+  const targetServer: ServerId | null = view?.web_server === "nginx" ? "openlitespeed" : view?.web_server === "openlitespeed" ? "nginx" : null;
+
+  async function migrate() {
+    if (busy || migrationBusy || !targetServer) return;
+    if (!window.confirm(t("Migrasi web server ke {name}? Layanan situs berhenti singkat dan checkpoint state panel dibuat terlebih dahulu.", { name: servers[targetServer] }))) return;
+    setBusy(true);
+    try {
+      setView(await call({ action: "migrate", web_server: targetServer }));
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="ops workspace-card" aria-label={t("Module Manager")}>
       <div className="row between">
@@ -194,7 +214,7 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
               </select>
             </label>
             <br />
-            <small>{t("Dipilih saat instalasi baru. Untuk instalasi berjalan gunakan webserver-migrate.py dengan checkpoint.")}</small>
+            <small>{t("Pilihan web server hanya untuk instalasi baru; gunakan bagian Migrasi web server di bawah.")}</small>
           </p>
           {groups.map((group) => (
             <fieldset key={group}>
@@ -260,7 +280,7 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
                 <>
                   <p>{t("Setelah meninjau, terapkan dari dashboard atau jalankan di server:")}</p>
                   <pre style={{ whiteSpace: "pre-wrap" }}><code>{plan.command}</code></pre>
-                  <button type="button" disabled={busy || !view.plan || view.plan.state !== "done" || view.action?.state === "queued" || view.action?.state === "running"}
+                  <button type="button" disabled={busy || !view.plan || view.plan.state !== "done" || view.action?.state === "queued" || view.action?.state === "running" || migrationBusy}
                     onClick={() => void applyPlan()}>{t("Terapkan dari dashboard")}</button>
                   <small> {t("Dashboard membuat titik pulih state panel terlebih dahulu, lalu menerapkan rencana.")}</small>
                 </>
@@ -272,6 +292,25 @@ export function Modules({ close, tabId }: { close: () => void; tabId: string }) 
                   {view.action.state === "error" && <p role="alert">{t("Penerapan rencana gagal.")} {view.action.result?.error ?? ""}</p>}
                   {view.action.state === "done" && <p>{t("Penerapan rencana selesai.")} {view.action.result?.checkpoint ? `${t("Titik pulih:")} ${view.action.result.checkpoint.slice(0, 12)}` : ""}</p>}
                   {view.action.result?.output && <pre style={{ whiteSpace: "pre-wrap" }}><code>{view.action.result.output.slice(-1500)}</code></pre>}
+                </div>
+              )}
+            </section>
+          )}
+          {view.web_server && (
+            <section aria-label={t("Migrasi web server")}>
+              <h3>{t("Migrasi web server")}</h3>
+              <p>{t("Web server aktif: {name}. Migrasi membuat titik pulih state panel, mengganti frontend, dan memverifikasi situs. Paket {target} harus sudah terpasang di server.", { name: servers[view.web_server], target: targetServer ? servers[targetServer] : "" })}</p>
+              {targetServer && (
+                <button type="button" disabled={busy || migrationBusy || waiting || view.action?.state === "queued" || view.action?.state === "running"}
+                  onClick={() => void migrate()}>{t("Migrasi ke {name}", { name: servers[targetServer] })}</button>
+              )}
+              {view.migration && (
+                <div role="status">
+                  {view.migration.state === "queued" && <p>{t("Menunggu agen memulai migrasi...")}</p>}
+                  {view.migration.state === "running" && <p>{t("Migrasi web server sedang berjalan.")}</p>}
+                  {view.migration.state === "error" && <p role="alert">{t("Migrasi web server gagal.")} {view.migration.result?.error ?? ""}</p>}
+                  {view.migration.state === "done" && <p>{t("Migrasi web server selesai.")} {view.migration.result?.checkpoint ? `${t("Titik pulih:")} ${view.migration.result.checkpoint.slice(0, 12)}` : ""}</p>}
+                  {view.migration.result?.output && <pre style={{ whiteSpace: "pre-wrap" }}><code>{view.migration.result.output.slice(-1500)}</code></pre>}
                 </div>
               )}
             </section>

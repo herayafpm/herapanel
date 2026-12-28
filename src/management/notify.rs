@@ -153,7 +153,6 @@ fn load(db: &Connection) -> Result<Option<Row>> {
                         email_password: r.get(11)?,
                         email_from: r.get(12)?,
                         email_to: r.get(13)?,
-                        ..Config::default()
                     },
                     applied: r.get(14)?,
                     message: r.get(15)?,

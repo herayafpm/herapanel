@@ -204,6 +204,17 @@ CREATE TABLE IF NOT EXISTS module_actions(
  created INTEGER NOT NULL DEFAULT (unixepoch()),
  updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
+-- Admin requests to migrate the running web server (Nginx <-> OpenLiteSpeed) through the dashboard.
+-- The agent starts a transient unit outside hera-agent so the checkpoint backup does not interrupt it.
+CREATE TABLE IF NOT EXISTS module_migrations(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ actor INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ target TEXT NOT NULL CHECK(target IN ('nginx','openlitespeed')),
+ state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','done','error')),
+ result TEXT NOT NULL DEFAULT '',
+ created INTEGER NOT NULL DEFAULT (unixepoch()),
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
 
 -- Admin requests from the Monitoring page for panel state backup control. The root agent
 -- validates and executes them (trigger service or update the timer drop-in), then records the result.

@@ -6,7 +6,7 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// `get` or `plan`.
+    /// `get`, `plan`, `apply` or `migrate`.
     action: String,
     #[serde(default)]
     profile: Option<String>,
@@ -30,6 +30,27 @@ fn id_ok(id: &str) -> bool {
 
 fn parsed(text: String) -> Value {
     serde_json::from_str(&text).unwrap_or(Value::Null)
+}
+
+fn current_web_server(db: &Connection) -> Result<Option<&'static str>> {
+    let openlitespeed: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM modules WHERE id='openlitespeed' AND enabled=1)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|_| ERR)?;
+    if openlitespeed {
+        return Ok(Some("openlitespeed"));
+    }
+    let nginx: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM modules WHERE id='webserver' AND enabled=1)",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|_| ERR)?;
+    Ok(if nginx { Some("nginx") } else { None })
 }
 
 fn view(db: &Connection, actor: i64) -> Result<Value> {
@@ -94,11 +115,26 @@ fn view(db: &Connection, actor: i64) -> Result<Value> {
         )
         .optional()
         .map_err(|_| ERR)?;
+    let migration: Option<Value> = db
+        .query_row(
+            "SELECT id,target,state,result FROM module_migrations WHERE actor=? ORDER BY id DESC LIMIT 1",
+            [actor],
+            |r| {
+                let state: String = r.get(2)?;
+                let result: String = r.get(3)?;
+                Ok(json!({"id": r.get::<_, i64>(0)?, "target": r.get::<_, String>(1)?,
+                          "state": state, "result": parsed(result)}))
+            },
+        )
+        .optional()
+        .map_err(|_| ERR)?;
     Ok(json!({
         "modules": modules,
         "collector": {"state": state, "updated": updated},
         "plan": plan.map(|(id, state, result)| json!({"id": id, "state": state, "result": parsed(result)})),
         "action": action,
+        "migration": migration,
+        "web_server": current_web_server(db)?,
     }))
 }
 
@@ -183,17 +219,48 @@ pub async fn configure(
                 }
                 let busy: bool = db
                     .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM module_actions WHERE state IN ('queued','running'))",
+                        "SELECT EXISTS(SELECT 1 FROM module_actions WHERE state IN ('queued','running'))
+                             OR EXISTS(SELECT 1 FROM module_migrations WHERE state IN ('queued','running'))",
                         [],
                         |r| r.get(0),
                     )
                     .map_err(|_| ERR)?;
                 if busy {
-                    return Err((Code::CONFLICT, "Penerapan modul lain masih berjalan."));
+                    return Err((Code::CONFLICT, "Penerapan modul atau migrasi lain masih berjalan."));
                 }
                 db.execute(
                     "INSERT INTO module_actions(actor,plan_id,request) VALUES(?,?,?)",
                     params![user.id, plan_id, request],
+                )
+                .map_err(|_| ERR)?;
+            }
+            "migrate" => {
+                let target = input.web_server.as_deref().ok_or(INVALID)?;
+                if !matches!(target, "nginx" | "openlitespeed")
+                    || input.profile.is_some()
+                    || !input.add.is_empty()
+                    || !input.remove.is_empty()
+                    || input.plan_id.is_some()
+                {
+                    return Err(INVALID);
+                }
+                let busy: bool = db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM module_actions WHERE state IN ('queued','running'))
+                             OR EXISTS(SELECT 1 FROM module_migrations WHERE state IN ('queued','running'))",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| ERR)?;
+                if busy {
+                    return Err((Code::CONFLICT, "Penerapan modul atau migrasi lain masih berjalan."));
+                }
+                if current_web_server(&db)? == Some(target) {
+                    return Err((Code::CONFLICT, "Web server sudah memakai pilihan tersebut."));
+                }
+                db.execute(
+                    "INSERT INTO module_migrations(actor,target) VALUES(?,?)",
+                    params![user.id, target],
                 )
                 .map_err(|_| ERR)?;
             }

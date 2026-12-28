@@ -113,6 +113,31 @@ const env = { ...process.env, HERA_BIND: "127.0.0.1:18990", HERA_DATA: path.join
     versions = (await php({ action: "set", version: "8.4", enabled: false })).versions;
     assert.equal(versions.find((v) => v.version === "8.4").enabled, false);
     for (const version of ["8.2", "8.3", "8.4", "8.5"]) await php({ action: "set", version, enabled: true });
+
+    // Web server migration is an explicit admin action with a single active job.
+    sql("INSERT INTO modules(id,info,installed,enabled,healthy,detail,updated) VALUES('webserver','{}',1,1,1,'',unixepoch())");
+    assert.equal((await call({ action: "get" })).web_server, "nginx");
+    await call({ action: "migrate" }, 400);
+    await call({ action: "migrate", web_server: "apache" }, 400);
+    await call({ action: "migrate", web_server: "openlitespeed", add: ["git"] }, 400);
+    await call({ action: "migrate", web_server: "nginx" }, 409);
+    const queuedMigration = await call({ action: "migrate", web_server: "openlitespeed" });
+    assert.equal(queuedMigration.migration.state, "queued");
+    assert.equal(queuedMigration.migration.target, "openlitespeed");
+    assert.equal(sql("SELECT target FROM module_migrations"), "openlitespeed");
+    await call({ action: "migrate", web_server: "openlitespeed" }, 409);
+    const pendingPlan = Number(sql("SELECT max(id) FROM module_plans"));
+    sql(`UPDATE module_plans SET state='done',result='{"ok":true,"steps":[{"module":"reseller","action":"install","reason":"diminta"}]}' WHERE id=${pendingPlan}`);
+    await call({ action: "apply", plan_id: pendingPlan }, 409);
+    const migrationResult = JSON.stringify({ ok: true, from: "nginx", to: "openlitespeed", checkpoint: "a".repeat(64), sites: ["one.test"] });
+    sql(`UPDATE module_migrations SET state='done',result='${migrationResult}'`);
+    sql("UPDATE modules SET enabled=0 WHERE id='webserver'");
+    sql("INSERT INTO modules(id,info,installed,enabled,healthy,detail,updated) VALUES('openlitespeed','{}',1,1,1,'',unixepoch())");
+    const doneView = await call({ action: "get" });
+    assert.equal(doneView.web_server, "openlitespeed");
+    assert.equal(doneView.migration.state, "done");
+    assert.equal(doneView.migration.result.checkpoint, "a".repeat(64));
+    await call({ action: "migrate", web_server: "openlitespeed" }, 409);
     console.log("modules api OK");
   } finally {
     panel.kill();

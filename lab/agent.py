@@ -23,6 +23,7 @@ import dbmove
 import downloads
 import github_bridge
 import isolation as linux
+import fsquota
 import modules
 import phpconfig
 import phpmyadmin
@@ -155,6 +156,7 @@ def setup(site,row):
     check_site_artifacts(site)
     uid,gid = linux.account(name)
     volume(site,row['disk'],uid,gid)
+    fsquota.sync_user(name, int(row['disk'])*1024**3)
     web.sockets([site],name)
     marker = state/(name+'.json')
     if site['dbram']:
@@ -548,6 +550,7 @@ def backup_control_task(db):
 
 
 MODULE_RUNNER = '/opt/hera/lab/module-runner.py'
+MIGRATION_RUNNER = '/opt/hera/lab/migration-runner.py'
 
 
 def module_actions_task(db):
@@ -569,6 +572,27 @@ def module_actions_task(db):
     except Exception:
         db.execute("UPDATE module_actions SET state='error',result=?,updated=unixepoch() WHERE id=?",
                    (json.dumps({'ok': False, 'error': 'Gagal memulai penerapan modul.'}), row['id']))
+
+
+def module_migrations_task(db):
+    """Start an approved web server migration in a transient unit outside hera-agent."""
+    row = db.execute("SELECT id FROM module_migrations WHERE state='queued' ORDER BY id LIMIT 1").fetchone()
+    if not row:
+        return
+    if db.execute("UPDATE module_migrations SET state='running',updated=unixepoch() WHERE id=? AND state='queued'",
+                  (row['id'],)).rowcount != 1:
+        return
+    unit = f'hp-migrate-{row["id"]}'
+    try:
+        proc = subprocess.run(['systemd-run', '--unit', unit, '--collect', '--quiet',
+                               '--description', 'HeraPanel web server migration',
+                               sys.executable, '-B', MIGRATION_RUNNER, str(row['id'])],
+                              capture_output=True, text=True, timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError('systemd-run failed')
+    except Exception:
+        db.execute("UPDATE module_migrations SET state='error',result=?,updated=unixepoch() WHERE id=?",
+                   (json.dumps({'ok': False, 'error': 'Gagal memulai migrasi web server.'}), row['id']))
 
 
 NOTIFY_FILE = Path('/var/lib/hera-monitor/notify.json')
@@ -663,6 +687,12 @@ def main():
     migrate_schema(db)
     migrate_web_sites(db)
     reserve_retained_ids(db)
+    if os.geteuid() == 0:
+        try:
+            fsquota.sync_database(db)
+        except Exception as exc:
+            traceback.print_exc()
+            obs.event('error', 'agent.fsquota_failed', error=str(exc))
     db.execute("UPDATE deployments SET state='queued' WHERE state='running'")
     for row in db.execute(query).fetchall():
         site = descriptor(row)
@@ -747,6 +777,7 @@ def main():
             module_state = modules.load_state()
             modules.process(db,catalog,module_state,lambda: modules.usage_from_db(db))
             module_actions_task(db)
+            module_migrations_task(db)
             if time.time()-refreshed >= 30:
                 refreshed = time.time()
                 modules.refresh(db,catalog,module_state)

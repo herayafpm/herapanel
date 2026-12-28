@@ -19,6 +19,7 @@ import cfdns
 import dbextra
 import dbusers
 import dirprotect
+import fsquota
 import ipblock
 import public_site
 import sftpauth
@@ -171,6 +172,10 @@ def account(site):
         return
     if user.pw_uid < 1000 or user.pw_dir != str(BASE / 'homes' / name):
         raise RuntimeError('Akun Linux tidak sesuai dengan situs.')
+    try:
+        fsquota.clear_user(name)
+    except Exception:
+        traceback.print_exc()
     run('pkill', '-KILL', '-u', name, check=False)
     run('crontab', '-u', name, '-r', check=False)
     with account_lock:

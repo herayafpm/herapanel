@@ -34,6 +34,7 @@ import redirects
 import routing
 import sftpauth
 import sitelogs
+import fsquota
 import sysinfo
 import webserver
 
@@ -214,6 +215,7 @@ def grow(db,site,row,job,auth):
     fs=os.statvfs(site['volume'])
     require(fs.f_blocks*fs.f_frsize>target*.9,'Periksa kapasitas filesystem.')
     db.execute('UPDATE deployments SET disk=? WHERE site=?',(size,job['site']))
+    fsquota.sync_user(site['linux_user'], size*1024**3)
     return dict(snap,size=size)
 
 

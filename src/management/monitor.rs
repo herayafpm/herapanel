@@ -325,7 +325,79 @@ fn metric_name(value: &str) -> String {
         .collect()
 }
 
-fn prometheus_text(panel: &Connection, metrics: &Path, now: i64) -> Result<String> {
+/// Per-site Prometheus series are opt-in to keep cardinality bounded. Without
+/// `HERA_PROMETHEUS_SITES` only server and alert series are exported. `all` (or `1`/`true`)
+/// exports every site up to `HERA_PROMETHEUS_SITE_LIMIT` (default 50), otherwise a comma
+/// separated list of site IDs selects those sites (also capped by the limit).
+#[derive(Clone, Debug, Default)]
+struct SiteExport {
+    all: bool,
+    ids: std::collections::BTreeSet<i64>,
+    limit: usize,
+}
+
+impl SiteExport {
+    const DEFAULT_LIMIT: usize = 50;
+    const MAX_LIMIT: usize = 500;
+
+    fn parse(sites: Option<&str>, limit: Option<&str>) -> Self {
+        let limit = limit
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|value| (1..=Self::MAX_LIMIT).contains(value))
+            .unwrap_or(Self::DEFAULT_LIMIT);
+        let Some(raw) = sites.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Self {
+                limit,
+                ..Self::default()
+            };
+        };
+        if raw.eq_ignore_ascii_case("all") || raw == "1" || raw.eq_ignore_ascii_case("true") {
+            return Self {
+                all: true,
+                ids: Default::default(),
+                limit,
+            };
+        }
+        if raw == "0"
+            || raw.eq_ignore_ascii_case("off")
+            || raw.eq_ignore_ascii_case("false")
+            || raw.eq_ignore_ascii_case("none")
+        {
+            return Self {
+                limit,
+                ..Self::default()
+            };
+        }
+        let ids = raw
+            .split(',')
+            .filter_map(|part| part.trim().parse::<i64>().ok())
+            .filter(|id| *id > 0)
+            .take(limit)
+            .collect();
+        Self {
+            all: false,
+            ids,
+            limit,
+        }
+    }
+
+    fn from_env() -> Self {
+        let sites = std::env::var("HERA_PROMETHEUS_SITES").ok();
+        let limit = std::env::var("HERA_PROMETHEUS_SITE_LIMIT").ok();
+        Self::parse(sites.as_deref(), limit.as_deref())
+    }
+
+    fn allows(&self, id: i64) -> bool {
+        self.all || self.ids.contains(&id)
+    }
+}
+
+fn prometheus_text(
+    panel: &Connection,
+    metrics: &Path,
+    now: i64,
+    site_export: &SiteExport,
+) -> Result<String> {
     use rusqlite::OpenFlags;
     let mut out = String::new();
     out.push_str(
@@ -334,7 +406,7 @@ fn prometheus_text(panel: &Connection, metrics: &Path, now: i64) -> Result<Strin
     out.push_str("# TYPE hera_collector_last_timestamp_seconds gauge\n");
     let Some(db) = Connection::open_with_flags(metrics, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()
     else {
-        out.push_str(&format!("hera_collector_last_timestamp_seconds 0\n"));
+        out.push_str("hera_collector_last_timestamp_seconds 0\n");
         return Ok(out);
     };
     db.busy_timeout(std::time::Duration::from_secs(2)).ok();
@@ -364,6 +436,7 @@ fn prometheus_text(panel: &Connection, metrics: &Path, now: i64) -> Result<Strin
         }
     }
     let mut lines: Vec<(String, String)> = Vec::new();
+    let mut site_rows: Vec<(i64, String, f64)> = Vec::new();
     if let Ok(mut stmt) = db.prepare("SELECT scope,metric,value FROM latest ORDER BY scope,metric")
     {
         if let Ok(rows) = stmt.query_map([], |r| {
@@ -382,14 +455,25 @@ fn prometheus_text(panel: &Connection, metrics: &Path, now: i64) -> Result<Strin
                     let name = format!("hera_server_{metric}");
                     lines.push((name.clone(), format!("{name} {value}")));
                 } else if let Some(id) = scope_site(&scope) {
-                    let name = format!("hera_site_{metric}");
-                    let domain = label_escape(domains.get(&id).map(String::as_str).unwrap_or(""));
-                    lines.push((
-                        format!("{name}:{id}"),
-                        format!("{name}{{site=\"{id}\",domain=\"{domain}\"}} {value}"),
-                    ));
+                    if site_export.allows(id) {
+                        site_rows.push((id, metric, value));
+                    }
                 }
             }
+        }
+    }
+    let mut site_ids: Vec<i64> = site_rows.iter().map(|row| row.0).collect();
+    site_ids.sort_unstable();
+    site_ids.dedup();
+    site_ids.truncate(site_export.limit);
+    for id in site_ids {
+        let domain = label_escape(domains.get(&id).map(String::as_str).unwrap_or(""));
+        for (row_id, metric, value) in site_rows.iter().filter(|row| row.0 == id) {
+            let name = format!("hera_site_{metric}");
+            lines.push((
+                format!("{name}:{row_id}:{metric}"),
+                format!("{name}{{site=\"{row_id}\",domain=\"{domain}\"}} {value}"),
+            ));
         }
     }
     lines.sort();
@@ -436,13 +520,39 @@ pub async fn prometheus(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    let site_export = SiteExport::from_env();
     tokio::task::spawn_blocking(move || {
         let guard = state.lock().map_err(|_| Code::INTERNAL_SERVER_ERROR)?;
-        prometheus_text(&guard.0, &crate::web::metrics_path(), now)
+        prometheus_text(&guard.0, &crate::web::metrics_path(), now, &site_export)
             .map_err(|_| Code::INTERNAL_SERVER_ERROR)
     })
     .await
     .map_err(|_| Code::INTERNAL_SERVER_ERROR)?
+}
+
+#[cfg(test)]
+pub(super) fn snapshot_for_test(
+    panel: &Connection,
+    user: i64,
+    scope: Option<&str>,
+    range: Option<&str>,
+    metrics: &Path,
+    now: i64,
+) -> Result<Value> {
+    let a = panel
+        .query_row("SELECT id,name,role FROM users WHERE id=?", [user], |r| {
+            Ok(Actor {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                role: r.get(2)?,
+            })
+        })
+        .map_err(|_| AUTH)?;
+    let query = Query {
+        scope: scope.map(Into::into),
+        range: range.map(Into::into),
+    };
+    snapshot(panel, &a, &query, metrics, now)
 }
 
 #[cfg(test)]
@@ -475,7 +585,9 @@ mod prometheus_tests {
              INSERT INTO alerts VALUES(1,'site:1','http',NULL);",
         )
         .unwrap();
-        let text = prometheus_text(&panel, &path, 1005).unwrap();
+        let none = SiteExport::parse(None, None);
+        let all = SiteExport::parse(Some("all"), None);
+        let text = prometheus_text(&panel, &path, 1005, &all).unwrap();
         assert!(text.contains("hera_collector_last_timestamp_seconds 1000\n"));
         assert!(text.contains("hera_server_disk_used_pct 70.5\n"));
         assert!(text.contains("hera_site_http_up{site=\"1\",domain=\"one.test\"} 1\n"));
@@ -484,35 +596,61 @@ mod prometheus_tests {
         assert!(text.contains("hera_collector_stale 0\n"));
         assert!(text.contains("hera_evaluated_at_timestamp_seconds 1005\n"));
         assert!(constant_eq(b"token", b"token") && !constant_eq(b"token", b"tokem"));
-        let stale = prometheus_text(&panel, &path, 2000).unwrap();
+        let default_text = prometheus_text(&panel, &path, 1005, &none).unwrap();
+        assert!(default_text.contains("hera_server_disk_used_pct 70.5\n"));
+        assert!(!default_text.contains("hera_site_"));
+        let stale = prometheus_text(&panel, &path, 2000, &none).unwrap();
         assert!(stale.contains("hera_collector_stale 1\n"));
-        let missing = prometheus_text(&panel, &dir.join("absent.db"), 1005).unwrap();
+        let missing = prometheus_text(&panel, &dir.join("absent.db"), 1005, &none).unwrap();
         assert!(missing.contains("hera_collector_last_timestamp_seconds 0\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
 
-#[cfg(test)]
-pub(super) fn snapshot_for_test(
-    panel: &Connection,
-    user: i64,
-    scope: Option<&str>,
-    range: Option<&str>,
-    metrics: &Path,
-    now: i64,
-) -> Result<Value> {
-    let a = panel
-        .query_row("SELECT id,name,role FROM users WHERE id=?", [user], |r| {
-            Ok(Actor {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                role: r.get(2)?,
-            })
-        })
-        .map_err(|_| AUTH)?;
-    let query = Query {
-        scope: scope.map(Into::into),
-        range: range.map(Into::into),
-    };
-    snapshot(panel, &a, &query, metrics, now)
+    #[test]
+    fn prometheus_site_selection_is_opt_in_and_limited() {
+        let panel = Connection::open_in_memory().unwrap();
+        panel.execute_batch(include_str!("../schema.sql")).unwrap();
+        panel
+            .execute_batch(
+                "INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-');
+                 INSERT INTO sites VALUES(1,'one.test',1,'Native'),(2,'two.test',1,'Native'),
+                   (3,'three.test',1,'Native');",
+            )
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("hera-prom-sites-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("metrics.db");
+        let _ = std::fs::remove_file(&path);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE latest(scope TEXT, metric TEXT, ts INTEGER, value REAL);
+             CREATE TABLE alerts(id INTEGER PRIMARY KEY, scope TEXT, kind TEXT, resolved INTEGER);
+             INSERT INTO meta VALUES('heartbeat','1000');
+             INSERT INTO latest VALUES('server','disk_used_pct',1000,70.5);
+             INSERT INTO latest VALUES('site:1','http_up',1000,1);
+             INSERT INTO latest VALUES('site:2','http_up',1000,1);
+             INSERT INTO latest VALUES('site:3','http_up',1000,1);",
+        )
+        .unwrap();
+        let all_two = SiteExport::parse(Some("all"), Some("2"));
+        let text = prometheus_text(&panel, &path, 1005, &all_two).unwrap();
+        assert!(text.contains("hera_site_http_up{site=\"1\",domain=\"one.test\"} 1\n"));
+        assert!(text.contains("hera_site_http_up{site=\"2\",domain=\"two.test\"} 1\n"));
+        assert!(!text.contains("site=\"3\""));
+        let explicit = SiteExport::parse(Some("3"), None);
+        let text = prometheus_text(&panel, &path, 1005, &explicit).unwrap();
+        assert!(text.contains("hera_site_http_up{site=\"3\",domain=\"three.test\"} 1\n"));
+        assert!(!text.contains("site=\"1\"") && !text.contains("site=\"2\""));
+        for raw in ["off", "false", "none", "0", ""] {
+            let off = SiteExport::parse(Some(raw), None);
+            let text = prometheus_text(&panel, &path, 1005, &off).unwrap();
+            assert!(!text.contains("hera_site_"), "{}", raw);
+        }
+        let clamped = SiteExport::parse(Some("all"), Some("0"));
+        assert_eq!(clamped.limit, SiteExport::DEFAULT_LIMIT);
+        let clamped = SiteExport::parse(Some("all"), Some("9999"));
+        assert_eq!(clamped.limit, SiteExport::DEFAULT_LIMIT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
