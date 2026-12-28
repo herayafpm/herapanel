@@ -69,10 +69,11 @@
       "requires": ["mail", "php", "webserver"], "disk_mb": 80, "ports": [], "services": ["hera-webmail"],
       "min_ram_mb": 2048, "recommended_ram_mb": 4096,
       "check": [{"service": "hera-webmail"}], "install": {"provided_by": "mail"}},
-    "powerdns": {"name": "PowerDNS Authoritative", "group": "DNS", "description": "DNS otoritatif lokal dengan API di 127.0.0.1.",
+    "powerdns": {"name": "PowerDNS Authoritative", "group": "DNS", "description": "DNS otoritatif lokal dengan API di 127.0.0.1 dan backend SQLite.",
       "disk_mb": 60, "ports": [53], "services": ["pdns"], "check": [{"service": "pdns"}],
       "min_ram_mb": 512, "recommended_ram_mb": 2048,
-      "manual": "Ikuti bagian PowerDNS di deploy/OPERASI.md, lalu jalankan modules.py detect."},
+      "install": {"packages": ["pdns-server", "pdns-backend-sqlite3"],
+        "scripts": [["python3", "/opt/hera/deploy/install-powerdns.py"]]}},
     "reseller": {"name": "Pengelolaan reseller", "group": "Akun", "description": "Akun reseller dengan paket dan kuota sendiri.",
       "requires": ["core"], "disk_mb": 0, "ports": [], "services": [], "check": [], "flag": true}
   }

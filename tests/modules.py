@@ -74,6 +74,12 @@ assert 'container' not in {s['module'] for s in web['steps']}
 assert {'php8.3-fpm', 'php8.3-opcache', 'php8.4-fpm', 'php8.4-opcache', 'phpmyadmin', 'git'} <= set(web['packages']), web['packages']
 full = modules.plan(catalog, fresh(), dict(profile='full'))
 assert {'mail', 'roundcube', 'powerdns', 'reseller'} <= {s['module'] for s in full['steps']}
+pdns_plan = modules.plan(catalog, fresh(), dict(add=['powerdns']))
+pdns_step = next(s for s in pdns_plan['steps'] if s['module'] == 'powerdns')
+assert pdns_plan['ok'] and pdns_step['action'] == 'install' and 'powerdns' not in pdns_plan['manual'], pdns_plan
+assert 'pdns-server' in pdns_plan['packages'] and 'pdns-backend-sqlite3' in pdns_plan['packages'], pdns_plan
+assert ['python3', '/opt/hera/deploy/install-powerdns.py'] in [
+    a for a in (catalog['modules']['powerdns'].get('install') or {}).get('scripts', [])], catalog['modules']['powerdns']
 raises(lambda: modules.plan(catalog, fresh(), dict(profile='ngawur')), 'Profil')
 raises(lambda: modules.plan(catalog, fresh(), dict(add=['hantu'])), 'tidak dikenal')
 raises(lambda: modules.plan(catalog, fresh(), dict(add=['git'], remove=['git'])), 'sekaligus')

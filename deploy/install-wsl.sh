@@ -38,6 +38,7 @@ install -d /opt/hera/deploy
 rm -rf /opt/hera/deploy/mail
 cp -r deploy/mail /opt/hera/deploy/mail
 install -m755 deploy/install-mail-wsl.py /opt/hera/deploy/
+install -m755 deploy/install-powerdns.py /opt/hera/deploy/
 install -D -m755 deploy/renew-hera /etc/letsencrypt/renewal-hooks/deploy/renew-hera
 install -m644 deploy/hera-{panel,agent,monitor}.service /etc/systemd/system/
 install -d -m2750 -g hera-panel /var/lib/hera-monitor
