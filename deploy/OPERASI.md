@@ -84,7 +84,7 @@ Buat profil hanya setelah memeriksa kepemilikan domain. Agen membaca `/etc/hera/
 {"provider":"manual","domain":"app.example","ipv4":"192.0.2.10"}
 ```
 
-**PowerDNS** menggunakan API di 127.0.0.1. Sediakan zona terlebih dahulu. Simpan kunci API mentah di `/etc/hera/hp_panel_ID.key`, milik root dengan izin 0600. Jangan membuka API ke internet. Batasi kunci dan jalur akses di sisi penyedia. Agen hanya meminta perubahan record A untuk nama situs di dalam zona yang ditentukan. Record A, AAAA atau CNAME yang bertentangan menghentikan operasi. Penulisan diikuti pembacaan ulang. Hindari perubahan paralel dari alat lain karena API menggunakan penggantian RRset.
+**PowerDNS** menggunakan API di 127.0.0.1. Modul `powerdns` dapat dipasang lewat Module Manager: `deploy/install-powerdns.py` memasang paket `pdns-server` + `pdns-backend-sqlite3`, membuat skema `/var/lib/powerdns/pdns.sqlite3`, dan menulis `/etc/powerdns/pdns.d/hera.conf` loopback dengan API key acak; zona tetap disediakan operator. Untuk situs, sediakan zona terlebih dahulu. Simpan kunci API mentah untuk situs di `/etc/hera/hp_panel_ID.key`, milik root dengan izin 0600. Jangan membuka API ke internet. Batasi kunci dan jalur akses di sisi penyedia. Agen hanya meminta perubahan record A untuk nama situs di dalam zona yang ditentukan. Record A, AAAA atau CNAME yang bertentangan menghentikan operasi. Penulisan diikuti pembacaan ulang. Hindari perubahan paralel dari alat lain karena API menggunakan penggantian RRset.
 
 ```json
 {"provider":"powerdns","domain":"app.toko.test","zone":"toko.test","ipv4":"192.0.2.10","port":8081}

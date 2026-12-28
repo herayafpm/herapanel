@@ -30,7 +30,7 @@ Container membutuhkan minimal 3584 MiB dan email minimal 2048 MiB dengan saran 4
 - Konflik (Nginx vs OpenLiteSpeed) menahan rencana.
 - Modul tidak bisa dinonaktifkan selama modul aktif lain membutuhkannya atau masih dipakai (situs terpasang memakai database, domain email, akun reseller, hook Git aktif, zona PowerDNS).
 - Menonaktifkan menghentikan layanan modul dan **mempertahankan semua data**. Penghapusan permanen tidak ada di alat ini.
-- Rencana yang berisi modul bertanda manual (Core, Monitoring, PowerDNS) tidak dijalankan; pasang manual lalu `modules.py detect`.
+- Rencana yang berisi modul bertanda manual (Core, Monitoring, OpenLiteSpeed) tidak dijalankan; pasang manual lalu `modules.py detect`.
 - Menonaktifkan modul menjalankan layanan berhenti dan skrip pembersihan modul (misalnya penanda phpMyAdmin dihapus) tanpa menghapus data.
 
 ## Menjalankan
@@ -69,12 +69,13 @@ Teruji di VPS Ubuntu 24.04.5 1 vCPU/4 GB: `deploy/install-vps.sh` memasang profi
 dijalankan ulang tanpa menimpa database, toggle `apply --remove phpmyadmin`/`apply --add phpmyadmin` bekerja, deploy situs
 Native, pindah PHP 8.2/8.3/8.4/8.5, login phpMyAdmin, reboot VPS, ACME Let's Encrypt nyata, serta HTTPS lokal. Modul
 `mail` + `roundcube` dipasang lewat Module Manager setelah memperbaiki urutan paket `postfix` sebelum `spamass-milter`;
-keduanya sehat dan layanan aktif setelah reboot. Modul `container` dipasang lewat Module Manager setelah gate minimum disesuaikan ke 3584 MiB; situs Container `bumi.example` siap dan HTTP 200. PowerDNS tetap
-langkah manual: setelah layanan dan API lokal dipasang, `modules.py detect` mencatatnya sehat.
+keduanya sehat dan layanan aktif setelah reboot. Modul `container` dipasang lewat Module Manager setelah gate minimum disesuaikan ke 3584 MiB; situs Container `bumi.example` siap dan HTTP 200. PowerDNS awalnya dipasang manual; sejak 28 Desember 2026 modul memasang `pdns-server` + `pdns-backend-sqlite3`, membuat skema SQLite dan `/etc/powerdns/pdns.d/hera.conf` loopback dengan API key acak, lalu memverifikasi API 127.0.0.1:8081.
 
 **Diuji 27 Desember 2026 (panel2):** instalasi bersih Ubuntu 24.04.5 4 GB dengan `--web-server openlitespeed` berhasil (paket OLS 1.9.6 resmi dipasang manual lebih dulu): modul `core`, `openlitespeed`, `php`, `native`, `backup`, `monitoring`, `mariadb`, `git`, `phpmyadmin` sehat, `webserver` tidak terpasang, situs Native + staging Basic auth + probe OLS lulus. Setelah memasang `mail`, `roundcube`, `container` lewat Module Manager, snapshot state lengkap VPS utama (Email + Roundcube + Container) berhasil direstore lintas host ke panel2 dengan pilihan OpenLiteSpeed target dipertahankan; situs Native/Container, login IMAP/SMTP, webmail, panel, phpMyAdmin, dan seluruh modul (termasuk PowerDNS manual) sehat. Detail di [OPENLITESPEED.md](OPENLITESPEED.md) dan [SERVER-UJI.md](SERVER-UJI.md).
 
 Regresi 27 Desember 2026: installer final `--web-server nginx` lulus di panel2 setelah reset manual (modul Standard sehat, situs Native + staging, phpMyAdmin, backup awal), dan restore snapshot OpenLiteSpeed `ad181e24...` ke target Nginx lulus dengan pilihan target dipertahankan (modul `webserver` aktif, `openlitespeed` tidak terpasang; situs 3/4/5, HTTPS, Email/IMAP/SMTP, Container, PowerDNS sehat).
 
-**Belum teruji di lab/VPS:** penerapan PowerDNS otomatis dari dashboard dan modul Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
-penggantian web server pada instalasi berjalan, penerapan rencana modul langsung dari dashboard, PWA standalone di perangkat mobile fisik (Chrome Windows fisik dan emulator Android 14 sudah diverifikasi pada 27 Des 2026; perangkat fisik Android/iOS belum). PowerDNS tetap dipasang manual (katalog belum memasang paketnya otomatis), tetapi state `/etc/powerdns` + `/var/lib/powerdns` (config, API key, zona SQLite) kini ikut snapshot/restore state panel; target tetap memerlukan paket/akun `pdns`. Profil RAM fisik 1 GB dan 2 GB sudah diuji di VPS kedua (lihat SERVER-UJI.md).
+PowerDNS otomatis diuji 28 Desember 2026 di panel2: setelah paket/config/database lama dihapus, `modules.py apply --add powerdns` memasang paket dan menjalankan `deploy/install-powerdns.py`, membuat `/var/lib/powerdns/pdns.sqlite3` + `/etc/powerdns/pdns.d/hera.conf` (API key acak), API 127.0.0.1:8081 merespons 200, zona uji dapat dibuat/dihapus, dan pemasangan ulang mempertahankan config/API key (`config_preserved=yes`, 0 modul diubah). State `/etc/powerdns` + `/var/lib/powerdns` ikut snapshot/restore state panel; target tetap memerlukan paket/akun `pdns` saat restore.
+
+**Belum teruji di lab/VPS:** modul Reseller di VPS. **Belum ada:** titik pulih terverifikasi sebelum perubahan berisiko,
+penggantian web server pada instalasi berjalan, penerapan rencana modul langsung dari dashboard, PWA standalone di perangkat mobile fisik (Chrome Windows fisik dan emulator Android 14 sudah diverifikasi pada 27 Des 2026; perangkat fisik Android/iOS belum). Profil RAM fisik 1 GB dan 2 GB sudah diuji di VPS kedua (lihat SERVER-UJI.md).
