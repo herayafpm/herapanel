@@ -186,6 +186,19 @@ def main():
     run('php-fpm8.3', '--test', '--fpm-config', CONFIG / 'php-fpm.conf')
     for service in [*SOURCE.glob('*.service'), *SOURCE.glob('*.timer')]:
         write(Path('/etc/systemd/system') / service.name, service.read_text())
+    # Debian's roundcube-gc.service runs the script with the default `php` (8.5 on hosts with PHP 8.5),
+    # which collides with Roundcube 1.6's own array_first() polyfill, and it does not load Hera's webmail
+    # config or identity. Override it to use PHP 8.3 and the same config/account as hera-webmail.
+    gc_override = Path('/etc/systemd/system/roundcube-gc.service.d/hera.conf')
+    gc_override.parent.mkdir(parents=True, exist_ok=True)
+    write(gc_override, (
+        '[Service]\n'
+        'User=hera-webmail\n'
+        'Group=hera-webmail\n'
+        'Environment=ROUNDCUBE_CONFIG_DIR=/etc/hera-mail/roundcube\n'
+        'ExecStart=\n'
+        'ExecStart=/usr/bin/php8.3 /usr/share/roundcube/bin/gc.sh\n'
+    ))
     run('systemctl', 'daemon-reload')
     units = ['hera-mail-dovecot', 'hera-mail-postfix', 'hera-mail-php', 'hera-webmail', 'hera-mail-admin']
     for unit in units:
@@ -194,6 +207,11 @@ def main():
         run('systemctl', 'restart', unit)
         run('systemctl', 'is-active', unit)
     run('systemctl', 'enable', '--now', 'hera-mail-backup.timer')
+    if Path('/usr/lib/systemd/system/roundcube-gc.service').is_file():
+        run('systemctl', 'reset-failed', 'roundcube-gc.service')
+        run('systemctl', 'start', 'roundcube-gc.service')
+        if Path('/usr/lib/systemd/system/roundcube-gc.timer').is_file():
+            run('systemctl', 'enable', '--now', 'roundcube-gc.timer')
     for service in ('spamd.service', 'spamass-milter.service'):
         run('systemctl', 'enable', service)
         run('systemctl', 'restart', service)
