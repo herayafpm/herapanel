@@ -208,7 +208,7 @@ def main():
         run('systemctl', 'is-active', unit)
     run('systemctl', 'enable', '--now', 'hera-mail-backup.timer')
     if Path('/usr/lib/systemd/system/roundcube-gc.service').is_file():
-        run('systemctl', 'reset-failed', 'roundcube-gc.service')
+        subprocess.run(['systemctl', 'reset-failed', 'roundcube-gc.service'], check=False)
         run('systemctl', 'start', 'roundcube-gc.service')
         if Path('/usr/lib/systemd/system/roundcube-gc.timer').is_file():
             run('systemctl', 'enable', '--now', 'roundcube-gc.timer')

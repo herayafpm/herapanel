@@ -84,7 +84,8 @@ melengkapi jalur tersebut.
 **Yang belum diuji atau masih terbatas:**
 
 - Paket OpenLiteSpeed tetap pemasangan manual (tidak ada di repo Ubuntu; paket resmi 1.9.6 dipakai di atas).
-- Belum ada uji lalu lintas jangka panjang, benchmark RAM/latensi dibanding Nginx, atau uji beban produksi.
+- Uji lokal 28 Desember 2026 (panel2 1 vCPU/4 GB): benchmark singkat 3 x 300 request `GET /` via PHP-FPM 20 worker menghasilkan median 693,1 RPS OLS vs 663,7 RPS Nginx dengan memori frontend serupa; 420 request + lima rotasi `logrotate -f` dan parser Log/Bandwidth juga lulus. Ini pengukuran fungsional lokal, **bukan** benchmark produksi/beban tinggi; belum ada uji beban berjam-jam.
+- Catatan operasional log: access log OLS ter-buffer; rotasi paksa `logrotate -f` segera setelah batch kecil dapat dilewati `notifempty` meski `logrotate` sukses. Beri jeda flush atau andalkan pemicu ukuran 5M pada trafik berkelanjutan; pada uji dengan jeda 2 detik arsip `.1`/`.2.gz`–`.4.gz` terbentuk dan `.5` terhapus sesuai `rotate 4`.
 - Kedua arah restore web server sudah diuji (snapshot Nginx/legacy ke target OpenLiteSpeed dan snapshot OpenLiteSpeed ke target Nginx); kombinasi target berpilihan eksplisit dan konfigurasi multi-web-server lain di luar itu belum. State host-level PowerDNS (config/zona/API key) tetap di luar snapshot dan tidak ikut dipulihkan.
 - Uji Docker/CI tidak menjalankan systemd VPS; verifikasi VPS di atas dilakukan manual pada panel2.
 
