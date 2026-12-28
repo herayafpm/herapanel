@@ -162,3 +162,23 @@ Reset `panel2` dilakukan secara manual, bukan rebuild OS: state Hera/OLS dan dir
 OLS median sekitar 4,4% lebih tinggi dalam variasi antar-run; tidak cukup untuk klaim keunggulan statistik. Ingatan proses frontend serupa (OLS sekitar 0,6 MiB lebih tinggi saat idle setelah beban).
 - **Traffic + logrotate OLS.** Tarif yang sama menghasilkan 420 request HTTP 200 (batch 300 + 4 x 15 + 60) dan lima `logrotate -f /etc/logrotate.d/hera-sites`. Berbeda dari Nginx yang langsung rotasi, OLS men-buffer access log: rotasi paksa segera setelah batch kecil dapat dilewati `notifempty` meski `logrotate` keluar 0; dengan jeda 2 detik setelah traffic sebelum rotasi, tiap situs memiliki `.access.log` 1.520 B, `.1` 380 B, `.2.gz`–`.4.gz` 94 B, `.5` tidak ada, `.2.gz` valid berisi `GET /`. API `logs` access: `requests=40`, `bytes=13160`, `errors=0`, `truncated=false`; API `bandwidth` bulan `2026-12` sama. Output: `OLS_TRAFFIC_LOGROTATE_LOGS_BANDWIDTH_OK`. Jalur Nginx sebelumnya lulus tanpa jeda dengan `.2.gz` 91 B dan `summary.bytes=13640` per situs.
 - **Keadaan akhir.** `panel2` berisi state restore `ad181...` yang dilayani **OpenLiteSpeed**. Repo Nginx lama ada di `/root/keep-nginx-c716`, repo OLS di `/root/keep-ols-ad181`; VPS utama tidak diubah pada pengujian ini. Log OLS tetap perlu dipantau untuk studi beban berjam-jam; uji ini hanya membuktikan fungsi traffic lokal, rotasi, parser log, dan bandwidth.
+
+## Uji beban berkelanjutan 60 detik OLS vs Nginx (28 Desember 2026, panel2)
+
+- **Setup.** Uji OLS dijalankan pada state restore `ad181...` (`web_server=openlitespeed`). Setelah itu panel2 direset manual ke Nginx (state Hera/OLS dibersihkan, paket/konfigurasi PHP/containers dipertahankan), installer final `--web-server nginx` dijalankan (modul Standard + `mail`/`roundcube`/`container` terpasang), lalu snapshot Nginx `c7168c7f...` direstore dari `/root/keep-nginx-c716` (`rc=0`, `warnings=[]`); situs 3/4/5 kembali HTTP 200.
+- **Metode.** Setelah `systemctl restart hera-sites`, 40 worker closed-loop mengirim `GET /` ke `127.0.0.1:18788` bergiliran untuk tiga Host (`selaras.example`, `bumi.example`, `hera.203.0.113.10.nip.io`) selama 60 detik, timeout 5 detik, koneksi baru per request, halaman PHP default 329 byte via PHP-FPM; panel2 1 vCPU 4 GB. Metrik memori/CPU berasal dari cgroup `hera-sites.service`.
+
+| Metrik | OpenLiteSpeed | Nginx |
+| --- | ---: | ---: |
+| Request selesai | 42.858 | 45.197 |
+| Status 200 / error | semua 200 / 0 | semua 200 / 0 |
+| Throughput (req/s) | 714,0 | 752,3 |
+| p50 / p95 / p99 (ms) | 39,8 / 145,6 / 205,1 | 35,1 / 138,0 / 212,3 |
+| avg / max (ms) | 50,93 / 505,5 | 47,35 / 491,0 |
+| MemoryCurrent awal → akhir (byte) | 2.502.656 → 7.630.848 | 2.015.232 → 6.041.600 |
+| MemoryPeak cgroup (byte) | 8.146.944 | 6.557.696 |
+| CPU frontend selama 60 detik | 13,48 s | 11,95 s |
+| HTTP situs setelah beban | 3/3 situs 200 | 3/3 situs 200 |
+
+- **Kesimpulan terbatas.** Pada satu run 60 detik ini Nginx sekitar 5,4% lebih tinggi throughput dan lebih rendah p50/p95; OLS sedikit lebih rendah p99; keduanya nol error dan tetap sehat setelah beban. Ini bukan uji beban berjam-jam, bukan multi-run statistik, dan bukan benchmark produksi; tidak cukup untuk menyimpulkan kebocoran memori jangka panjang atau keunggulan umum.
+- **Keadaan akhir.** `panel2` sekarang berisi state restore `c7168c7f...` yang dilayani **Nginx**; repo OLS ada di `/root/keep-ols-ad181`, repo Nginx di `/root/keep-nginx-c716` (berisi salinan pre-restore target sebelum restore `c716`). VPS utama tidak diubah pada pengujian ini.
