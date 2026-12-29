@@ -222,7 +222,7 @@ def update_status(*, local_ok, local_error=None, snapshot=None, hostname=None, r
         'offsite': offsite,
     }
     try:
-        write_json(STATUS_PATH, status, mode=0o644)
+        write_json(STATUS_PATH, status, mode=0o640, gid=status_gid())
     except OSError as exc:
         print('PERINGATAN: status backup state panel gagal ditulis: ' + str(exc), file=sys.stderr)
         return None
@@ -330,12 +330,20 @@ def validate_manifest(manifest):
     return manifest
 
 
-def write_json(path, value, mode=0o600):
+def status_gid():
+    """Group allowed to read the backup status (the unprivileged panel runs as hera-panel)."""
+    try:
+        return grp.getgrnam('hera-panel').gr_gid
+    except KeyError:
+        return 0
+
+
+def write_json(path, value, mode=0o600, gid=0):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
     try:
-        os.fchown(fd, 0, 0)
+        os.fchown(fd, 0, gid)
         os.fchmod(fd, mode)
         with os.fdopen(fd, 'w', encoding='utf-8') as out:
             json.dump(value, out, indent=2, sort_keys=True)
@@ -1389,8 +1397,8 @@ def restore(repo_root=DEFAULT_ROOT, snapshot='latest', assume_yes=False, keep_pr
                         STATUS_PATH.unlink(missing_ok=True)
                     else:
                         STATUS_PATH.write_bytes(saved_status)
-                        os.chown(STATUS_PATH, 0, 0)
-                        os.chmod(STATUS_PATH, 0o644)
+                        os.chown(STATUS_PATH, 0, status_gid())
+                        os.chmod(STATUS_PATH, 0o640)
                 except OSError as exc:
                     print('PERINGATAN: status backup host gagal dipertahankan setelah restore: ' + str(exc), file=sys.stderr)
             except BaseException:

@@ -331,6 +331,8 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 SuccessExitStatus=255
 RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressAllow=localhost
+IPAddressDeny=any
 Restart=on-failure
 [Install]
 WantedBy=multi-user.target

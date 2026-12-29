@@ -390,7 +390,9 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-postswap-') as temp:
 # Backup status keeps the last local success while failures and offsite failures make ok false.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-status-') as temp:
     status_path = Path(temp) / 'panel-backup-status.json'
-    def fake_write(path, value, mode=0o600):
+    writes = []
+    def fake_write(path, value, mode=0o600, gid=0):
+        writes.append((mode, gid))
         Path(path).write_text(json.dumps(value), encoding='utf-8')
     with patch.object(panelstate, 'STATUS_PATH', status_path), \
          patch.object(panelstate, 'write_json', side_effect=fake_write):
@@ -410,6 +412,7 @@ with tempfile.TemporaryDirectory(prefix='hera-panelstate-status-') as temp:
                                               offsite={'configured': True, 'ok': True, 'error': None})
         assert offsite_ok['ok'] and offsite_ok['error'] is None and offsite_ok['offsite']['last_success'] > 0
         assert panelstate.read_status()['snapshot'] == 'b' * 64
+        assert writes and all(mode == 0o640 and gid == panelstate.status_gid() for mode, gid in writes), writes
 
 # Offsite copy delegates to Restic copy and verifies the snapshot exists in the destination.
 with tempfile.TemporaryDirectory(prefix='hera-panelstate-offsite-') as temp:

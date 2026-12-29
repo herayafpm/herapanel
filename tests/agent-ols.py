@@ -190,7 +190,7 @@ check(gateway.is_file() and gateway.read_bytes() == (LAB / 'front.php').read_byt
 check(oct((Path(first) / 'httpd_config.conf').stat().st_mode & 0o777) == '0o640', 'not world readable')
 unit = (units / 'hera-sites.service').read_text()
 for line in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'PrivateDevices=yes', 'BindPaths=/dev/shm', 'RestrictAddressFamilies=AF_INET AF_UNIX',
-             'CAP_FOWNER', 'SuccessExitStatus=255',
+             'IPAddressAllow=localhost', 'IPAddressDeny=any', 'CAP_FOWNER', 'SuccessExitStatus=255',
              f'ExecStartPre={ols.BIN} -t -c {current}/httpd_config.conf', f'ExecStart={ols.BIN} -n', 'ReadWritePaths='):
     check(line in unit, 'unit: ' + line)
 check(' -c ' not in next(line for line in unit.splitlines() if line.startswith('ExecStart=')), 'runtime does not rely on ignored -c flag')
