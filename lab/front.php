@@ -136,6 +136,11 @@ function __hera_front_execute($file, $root, $scriptName)
 
 function __hera_front_dispatch()
 {
+    // Internal agent secrets must never be visible to site code (Nginx also clears them in FastCGI).
+    unset($_SERVER['HTTP_X_HERA_RESTORE'], $_SERVER['HTTP_X_HERA_PROBE'],
+          $_ENV['HTTP_X_HERA_RESTORE'], $_ENV['HTTP_X_HERA_PROBE']);
+    putenv('HTTP_X_HERA_RESTORE');
+    putenv('HTTP_X_HERA_PROBE');
     $env = __hera_front_env('HERA_DOCROOT');
     if ($env === null) {
         $env = '/data/www';

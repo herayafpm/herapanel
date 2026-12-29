@@ -17,6 +17,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 
@@ -53,6 +54,63 @@ pub(crate) type Failures = HashMap<String, VecDeque<Instant>>;
 pub(crate) type Db = Arc<Mutex<(Connection, Failures)>>;
 pub(crate) const SESSION_SECONDS: i64 = 3600;
 pub(crate) const MAX_FAILURES: usize = 8;
+const MAX_FAILURE_KEYS: usize = 4096;
+const UNKNOWN_PREFIX: &str = "unknown:";
+const MAX_HASH_PERMITS: usize = 4;
+static HASH_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+/// Bounds concurrent Argon2 work so unauthenticated requests cannot exhaust memory/CPU.
+pub(crate) async fn hash_permit() -> OwnedSemaphorePermit {
+    let gate = HASH_GATE.get_or_init(|| Arc::new(Semaphore::new(MAX_HASH_PERMITS)));
+    gate.clone()
+        .acquire_owned()
+        .await
+        .expect("password hash semaphore is never closed")
+}
+
+/// Long keys cannot collide with any accepted login name (<= 64 bytes).
+pub(crate) fn rate_key(prefix: &str, user_id: i64) -> String {
+    format!("{prefix}:{user_id:020}:{}", "x".repeat(32))
+}
+
+pub(crate) fn prune_failures(failures: &mut Failures) {
+    failures.retain(|_, q| {
+        q.retain(|t| t.elapsed().as_secs() < 60);
+        !q.is_empty()
+    });
+}
+
+pub(crate) fn throttled(failures: &Failures, key: &str) -> bool {
+    failures.get(key).is_some_and(|q| q.len() >= MAX_FAILURES)
+}
+
+/// Records one failed attempt. Known-account and privileged keys are never blocked by a flood
+/// of arbitrary unknown usernames, while anonymous keys stay within a fixed memory budget.
+pub(crate) fn record_failure(failures: &mut Failures, key: &str) {
+    prune_failures(failures);
+    if let Some(attempts) = failures.get_mut(key) {
+        attempts.push_back(Instant::now());
+        return;
+    }
+    let anonymous = key.starts_with(UNKNOWN_PREFIX);
+    if failures.len() >= MAX_FAILURE_KEYS {
+        if anonymous {
+            return;
+        }
+        if let Some(victim) = failures
+            .iter()
+            .filter(|(name, _)| name.starts_with(UNKNOWN_PREFIX))
+            .min_by_key(|(_, attempts)| attempts.back().copied())
+            .map(|(name, _)| name.clone())
+        {
+            failures.remove(&victim);
+        }
+    }
+    failures
+        .entry(key.to_owned())
+        .or_default()
+        .push_back(Instant::now());
+}
 /// Runtime settings. Defaults match the original loopback-only, working-directory layout.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Config {
@@ -355,14 +413,21 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
         return Err(Code::UNAUTHORIZED);
     }
     let name = input.name.clone();
-    let found = {
+    let (found, failure_key) = {
         let mut guard = state.lock().map_err(|_| ERR)?;
-        let failures = &mut guard.1;
-        failures.retain(|_, q| {
-            q.retain(|t| t.elapsed().as_secs() < 60);
-            !q.is_empty()
-        });
-        if failures.get(&name).is_some_and(|q| q.len() >= MAX_FAILURES) {
+        prune_failures(&mut guard.1);
+        let found = guard
+            .0
+            .query_row("SELECT id,digest FROM actors WHERE name=?", [&name], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()
+            .map_err(|_| ERR)?;
+        let key = match &found {
+            Some((id, _)) => format!("login:{id}"),
+            None => format!("{UNKNOWN_PREFIX}{name}"),
+        };
+        if throttled(&guard.1, &key) {
             crate::log::event(
                 "warn",
                 "security.login_failed",
@@ -370,19 +435,15 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
             );
             return Err(Code::TOO_MANY_REQUESTS);
         }
-        guard
-            .0
-            .query_row("SELECT id,digest FROM actors WHERE name=?", [&name], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })
-            .optional()
-            .map_err(|_| ERR)?
+        (found, key)
     };
     let known = found.is_some();
     let (id, digest) = found.unwrap_or((0, String::new()));
     let digest_before = digest.clone();
+    let permit = hash_permit().await;
     // Unknown names pay the same hashing cost so timing does not reveal accounts.
     let valid = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let argon = Argon2::default();
         if !known {
             let _ =
@@ -396,10 +457,7 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     .map_err(|_| ERR)?;
     if !valid {
         let mut guard = state.lock().map_err(|_| ERR)?;
-        // Cap the map so random names cannot grow memory without bound.
-        if guard.1.len() < 4096 || guard.1.contains_key(&name) {
-            guard.1.entry(name).or_default().push_back(Instant::now());
-        }
+        record_failure(&mut guard.1, &failure_key);
         crate::log::event(
             "warn",
             "security.login_failed",
@@ -413,7 +471,7 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
     }
     let raw = random();
     let mut guard = state.lock().map_err(|_| ERR)?;
-    guard.1.remove(&name);
+    guard.1.remove(&failure_key);
     if crate::mfa::enabled(&guard.0, id).map_err(|e| {
         crate::log::event(
             "error",
@@ -534,24 +592,16 @@ async fn change_password(
         return Err(Code::BAD_REQUEST);
     }
     let key = token(&headers)?;
-    let (user, old_digest, rate_key) = {
+    let (user, old_digest, limit_key) = {
         let mut guard = state.lock().map_err(|_| ERR)?;
         let (user, digest): (i64, String) = guard.0.query_row(
             "SELECT a.id,a.digest FROM sessions s JOIN actors a ON a.id=s.user_id WHERE s.digest=? AND s.expires>unixepoch()",
             [&key], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(|_| ERR)?.ok_or(Code::UNAUTHORIZED)?;
         // This key is longer than any accepted login name, keeping the rate limits separate.
-        let rate_key = format!("password-change:{user:020}:{}", "x".repeat(32));
-        guard.1.retain(|_, attempts| {
-            attempts.retain(|instant| instant.elapsed().as_secs() < 60);
-            !attempts.is_empty()
-        });
-        if guard
-            .1
-            .get(&rate_key)
-            .is_some_and(|q| q.len() >= MAX_FAILURES)
-            || (guard.1.len() >= 4096 && !guard.1.contains_key(&rate_key))
-        {
+        let limit_key = rate_key("password-change", user);
+        prune_failures(&mut guard.1);
+        if throttled(&guard.1, &limit_key) {
             crate::log::event(
                 "warn",
                 "security.password_change_failed",
@@ -560,15 +610,13 @@ async fn change_password(
             return Err(Code::TOO_MANY_REQUESTS);
         }
         // Reserve before hashing so concurrent requests also count against the limit.
-        guard
-            .1
-            .entry(rate_key.clone())
-            .or_default()
-            .push_back(Instant::now());
-        (user, digest, rate_key)
+        record_failure(&mut guard.1, &limit_key);
+        (user, digest, limit_key)
     };
     let checked = old_digest.clone();
+    let permit = hash_permit().await;
     let new_digest = tokio::task::spawn_blocking(move || -> Result<Option<String>, Code> {
+        let _permit = permit;
         let argon = Argon2::default();
         if !PasswordHash::new(&checked).is_ok_and(|hash| {
             argon
@@ -623,7 +671,7 @@ async fn change_password(
             .execute("DELETE FROM mfa_challenges WHERE user_id=?", [user])
             .map_err(|_| ERR)?;
         transaction.commit().map_err(|_| ERR)?;
-        guard.1.remove(&rate_key);
+        guard.1.remove(&limit_key);
         sessions
     };
     let revoked = sessions.len();
@@ -683,10 +731,16 @@ async fn protect(
     {
         return Code::FORBIDDEN.into_response();
     }
-    // Only deliberate actions (not the 4 second polling) keep a session alive.
-    let renew = (req.method() == "POST" && !req.uri().path().starts_with("/api/log"))
-        .then(|| raw_cookie(headers).map(str::to_owned))
-        .flatten();
+    // Only deliberate actions (not the 4 second polling or authentication transitions) keep a
+    // session alive. Renewing on login would re-issue the old cookie after the new one.
+    let renew = (req.method() == "POST"
+        && !req.uri().path().starts_with("/api/log")
+        && !matches!(
+            req.uri().path(),
+            "/api/login" | "/api/login/mfa" | "/api/logout" | "/api/password"
+        ))
+    .then(|| raw_cookie(headers).map(str::to_owned))
+    .flatten();
     let secure = CONFIG
         .get()
         .is_some_and(|c| via_https(c.https, peer, &forwarded));
@@ -1021,5 +1075,34 @@ mod tests {
             load(&[("HERA_DATA", "")]).unwrap().data,
             PathBuf::from("data")
         );
+    }
+
+    #[test]
+    fn anonymous_failure_flood_cannot_disable_account_lockout() {
+        let mut failures = Failures::new();
+        for index in 0..MAX_FAILURE_KEYS {
+            failures.insert(
+                format!("{UNKNOWN_PREFIX}flood{index}"),
+                VecDeque::from([Instant::now()]),
+            );
+        }
+        let key = rate_key("login", 42);
+        assert!(!throttled(&failures, &key));
+        for _ in 0..MAX_FAILURES {
+            record_failure(&mut failures, &key);
+        }
+        assert!(throttled(&failures, &key), "known account still locks");
+        assert!(failures.len() <= MAX_FAILURE_KEYS, "map stays bounded");
+        record_failure(&mut failures, &format!("{UNKNOWN_PREFIX}another"));
+        assert!(
+            !failures.contains_key(&format!("{UNKNOWN_PREFIX}another")),
+            "anonymous entries stay capped"
+        );
+        let privileged = rate_key("password-change", 42);
+        for _ in 0..MAX_FAILURES {
+            record_failure(&mut failures, &privileged);
+        }
+        assert!(throttled(&failures, &privileged));
+        assert!(failures.len() <= MAX_FAILURE_KEYS);
     }
 }

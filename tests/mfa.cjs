@@ -179,11 +179,15 @@ function wrongCode(...secrets) {
     assert.equal((await me(session2)).status, 200);
 
     // Disabling requires the current password and a fresh factor; failures change nothing.
+    const otherSession = cookie(await completeMfa(await freshChallenge("admin"), codes[3]), "hera");
+    assert.equal((await me(otherSession)).status, 200);
     assert.equal((await post("mfa", { action: "disable", password: "wrong-password", code: codes[2] }, session2)).status, 403);
     assert.equal((await post("mfa", { action: "disable", password: pass.admin, code: wrongCode(enrolled.secret) }, session2)).status, 403);
+    assert.equal((await me(otherSession)).status, 200, "failed disable keeps sessions");
     const disabled = await post("mfa", { action: "disable", password: pass.admin, code: codes[2] }, session2);
     assert.equal(disabled.status, 200);
     assert.deepEqual(await disabled.json(), { enabled: false });
+    assert.equal((await me(otherSession)).status, 401, "disabling MFA revokes other sessions");
     assert.equal((await (await me(session2)).json()).mfa, false);
     assert.equal((await post("mfa", { action: "disable", password: pass.admin, code: codes[3] }, session2)).status, 409, "disable requires active MFA");
     assert.equal((await post("logout", {}, session2)).status, 204);

@@ -251,7 +251,7 @@ http {
             if model['restore']:
                 secret = model['restore']
                 guard = f'if ($http_x_hera_restore != "{secret}") {{ return 503; }}'
-            hide = ''
+            hide = '            fastcgi_param HTTP_X_HERA_RESTORE "";\n'
             redirect_locations = ''
             for rule in model.get('redirects', []):
                 if rule['from'].endswith('/*'):
@@ -285,7 +285,7 @@ http {
             fastcgi_param SCRIPT_FILENAME {gateway};
             fastcgi_param HERA_DOCROOT {docroot};
             fastcgi_param HERA_FALLBACK {fallback};
-            fastcgi_pass unix:{site["socket"]};
+{hide}            fastcgi_pass unix:{site["socket"]};
         }}
 '''
                 redirect_locations += locations
@@ -295,7 +295,7 @@ http {
                 ) + redirect_locations
             if site.get('staging'):
                 guard += '\n        ' + stagingauth_rules(site)
-                hide = '            fastcgi_param HTTP_X_HERA_PROBE "";\n'
+                hide += '            fastcgi_param HTTP_X_HERA_PROBE "";\n'
                 body += stagingauth_map(site)
             body += f'''    server {{
         {https}

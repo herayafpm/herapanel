@@ -96,8 +96,9 @@ apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true -o DPkg::L
 systemctl disable --now mariadb.service >/dev/null 2>&1 || true
 # OpenLiteSpeed is started only by the Hera frontend unit with its generated configuration.
 # The distro Nginx package stays installed for phpMyAdmin's private unit, but its port 80 service is not needed.
+# It must not stay enabled on 0.0.0.0:80 in either web server mode.
+systemctl disable --now nginx.service >/dev/null 2>&1 || true
 if [ "$web_server" = openlitespeed ]; then
-    systemctl disable --now nginx.service >/dev/null 2>&1 || true
     systemctl disable --now lshttpd.service >/dev/null 2>&1 || true
     systemctl disable --now openlitespeed.service >/dev/null 2>&1 || true
     # The packaged webAdmin listener is bound to all interfaces by default. The panel never uses it;

@@ -1,6 +1,6 @@
 # Keamanan
 
-HeraPanel adalah pilot dan belum menjalani audit independen. Status pengujian dan pekerjaan sebelum produksi ada di [hasil pilot](deploy/PILOT.md), [server uji](deploy/SERVER-UJI.md), dan [cakupan audit](deploy/AUDIT-SCOPE.md).
+HeraPanel adalah pilot dan belum menjalani audit independen. Audit keamanan internal 29 Desember 2026 (review kode + uji dinamis aman) menemukan dan memperbaiki tujuh item; laporan dan risiko residualnya ada di [audit internal](deploy/AUDIT-INTERNAL-2026-12-29.md). Itu bukan pengganti audit pihak ketiga. Status pengujian dan pekerjaan sebelum produksi ada di [hasil pilot](deploy/PILOT.md), [server uji](deploy/SERVER-UJI.md), dan [cakupan audit](deploy/AUDIT-SCOPE.md).
 
 ## Melaporkan kerentanan
 

@@ -119,6 +119,10 @@ check('auth_basic $hera_auth_hp_panel_2;' in staging, 'staging asks for a login'
 check(f'auth_basic_user_file {file};' in staging, 'against the htpasswd the agent wrote')
 check('X-Robots-Tag "noindex, nofollow" always' in staging, 'and tells search engines to stay away')
 check('fastcgi_param HTTP_X_HERA_PROBE "";' in staging, 'the probe secret never reaches the application')
+check('fastcgi_param HTTP_X_HERA_RESTORE "";' in staging, 'the restore header never reaches the application')
+front = (LAB / 'front.php').read_text()
+check("unset($_SERVER['HTTP_X_HERA_RESTORE'], $_SERVER['HTTP_X_HERA_PROBE']" in front
+      and "putenv('HTTP_X_HERA_RESTORE');" in front, 'the shared front controller clears agent headers')
 check(f'map $http_x_hera_probe $hera_auth_hp_panel_2 {{ "{key}" off; default "Staging"; }}' in text, 'the probe secret stands in for the login')
 check('server {' in text and text.index('map $http_x_hera_probe') < text.index('server_name staging.shop.test'), 'the map sits before its server block, at http level')
 for domain in ('shop.test', 'other.test'):

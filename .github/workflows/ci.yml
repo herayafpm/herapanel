@@ -31,6 +31,7 @@ jobs:
           node tests/session.cjs
           node tests/login-limits.cjs
           node tests/password.cjs
+          node tests/security-hardening.cjs
           node tests/mfa.cjs
           node tests/config.cjs
           node tests/https.cjs

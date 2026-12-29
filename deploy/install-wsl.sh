@@ -46,6 +46,8 @@ if ! test -e /var/lib/hera-panel/data/hera.db; then
     (cd /var/lib/hera-panel; umask 077; set -C
      runuser -u hera-panel -- /opt/hera/hera init-demo > /root/hera-panel-login)
 fi
+# The packaged nginx.service is not part of Hera; keep it from exposing a default port 80 site.
+systemctl disable --now nginx.service >/dev/null 2>&1 || true
 systemctl daemon-reload
 systemctl enable hera-panel hera-agent hera-monitor hera-logrotate.timer
 systemctl restart hera-panel

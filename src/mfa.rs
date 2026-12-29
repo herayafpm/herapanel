@@ -1,6 +1,9 @@
 //! TOTP second factor, recovery codes and MFA endpoints.
 //! Uses the standard authenticator parameters: SHA-1, 6 digits, 30 seconds.
-use crate::web::{hash, random, token, Db, Failures, MAX_FAILURES, SESSION_SECONDS};
+use crate::web::{
+    hash, hash_permit, prune_failures, random, rate_key, record_failure, throttled, token, Db,
+    Failures, SESSION_SECONDS,
+};
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use axum::{
     extract::State,
@@ -12,7 +15,7 @@ use rand::{rngs::OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PERIOD: u64 = 30;
 const DIGITS: u32 = 1_000_000;
@@ -352,32 +355,21 @@ fn session_user(db: &Connection, key: &str) -> Result<(i64, String), Error> {
 }
 
 fn begin_attempt(failures: &mut Failures, key: &str) -> Result<(), Error> {
-    failures.retain(|_, attempts| {
-        attempts.retain(|instant| instant.elapsed().as_secs() < 60);
-        !attempts.is_empty()
-    });
-    if failures.get(key).is_some_and(|q| q.len() >= MAX_FAILURES)
-        || (failures.len() >= 4096 && !failures.contains_key(key))
-    {
+    prune_failures(failures);
+    if throttled(failures, key) {
         return Err(TOO_MANY);
     }
-    failures
-        .entry(key.to_owned())
-        .or_default()
-        .push_back(Instant::now());
+    record_failure(failures, key);
     Ok(())
-}
-
-fn rate_key(prefix: &str, user_id: i64) -> String {
-    // Longer than any accepted login name, keeping the rate limits separate.
-    format!("{prefix}:{user_id:020}:{}", "x".repeat(32))
 }
 
 async fn password_matches(digest: String, password: String) -> Result<bool, Error> {
     if password.is_empty() || password.len() > 128 {
         return Ok(false);
     }
+    let permit = hash_permit().await;
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         PasswordHash::new(&digest).is_ok_and(|hash| {
             Argon2::default()
                 .verify_password(password.as_bytes(), &hash)
@@ -644,10 +636,32 @@ async fn disable(
     transaction
         .execute("DELETE FROM mfa_challenges WHERE user_id=?", [user_id])
         .map_err(db_err)?;
+    let revoked: Vec<String> = {
+        let mut statement = transaction
+            .prepare("SELECT digest FROM sessions WHERE user_id=? AND digest<>?")
+            .map_err(db_err)?;
+        let rows = statement
+            .query_map(params![user_id, &key], |row| row.get(0))
+            .map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)?
+    };
+    transaction
+        .execute(
+            "DELETE FROM sessions WHERE user_id=? AND digest<>?",
+            params![user_id, &key],
+        )
+        .map_err(db_err)?;
     transaction.commit().map_err(db_err)?;
     guard.1.remove(&limit);
     drop(guard);
-    crate::log::event("info", "security.mfa_disabled", json!({"actor": user_id}));
+    for session in &revoked {
+        crate::management::github::forget(session);
+    }
+    crate::log::event(
+        "info",
+        "security.mfa_disabled",
+        json!({"actor": user_id, "revoked_sessions": revoked.len()}),
+    );
     Ok(Json(json!({"enabled": false})))
 }
 

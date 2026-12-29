@@ -978,7 +978,26 @@ pub async fn manage(
     Json(c): Json<Change>,
 ) -> Result<Json<Value>> {
     let key = token(&h).map_err(|_| AUTH)?;
+    let needs_hash = matches!(
+        &c,
+        Change::Account {
+            password: Some(_),
+            ..
+        }
+    ) || matches!(
+        &c,
+        Change::Delete {
+            password: Some(_),
+            ..
+        }
+    );
+    let permit = if needs_hash {
+        Some(crate::web::hash_permit().await)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
+        let _hash_permit = permit;
         let mut digest = None;
         if let Change::Account {
             password: Some(pw), ..
@@ -1004,21 +1023,41 @@ pub async fn manage(
         } = &c
         {
             if kind == "site" && password.len() <= 128 {
-                let stored: String = {
-                    let guard = state.lock().map_err(|_| ERR)?;
+                let (stored, limit_key): (String, String) = {
+                    let mut guard = state.lock().map_err(|_| ERR)?;
                     let user = actor(&guard.0, &key)?;
-                    guard
+                    let limit_key = crate::web::rate_key("reauth-delete", user.id);
+                    crate::web::prune_failures(&mut guard.1);
+                    if crate::web::throttled(&guard.1, &limit_key) {
+                        crate::log::event(
+                            "warn",
+                            "security.delete_site_failed",
+                            serde_json::json!({"actor": user.id, "reason": "throttled"}),
+                        );
+                        return Err((
+                            Code::TOO_MANY_REQUESTS,
+                            "Terlalu banyak percobaan. Coba lagi dalam satu menit.",
+                        ));
+                    }
+                    crate::web::record_failure(&mut guard.1, &limit_key);
+                    let stored = guard
                         .0
                         .query_row("SELECT digest FROM actors WHERE id=?", [user.id], |r| {
                             r.get(0)
                         })
-                        .map_err(|_| ERR)?
+                        .map_err(|_| ERR)?;
+                    (stored, limit_key)
                 };
                 reauthed = PasswordHash::new(&stored).is_ok_and(|h| {
                     Argon2::default()
                         .verify_password(password.as_bytes(), &h)
                         .is_ok()
                 });
+                if reauthed {
+                    if let Ok(mut guard) = state.lock() {
+                        guard.1.remove(&limit_key);
+                    }
+                }
             }
         }
         let mut guard = state.lock().map_err(|_| {
@@ -1066,26 +1105,53 @@ pub async fn operations(
     Json(input): Json<Operation>,
 ) -> Result<Json<Value>> {
     let key = token(&h).map_err(|_| AUTH)?;
+    let needs_hash = input.kind == "restore_full"
+        && input.job.is_none()
+        && input.password.as_ref().is_some_and(|p| p.len() <= 128);
+    let permit = if needs_hash {
+        Some(crate::web::hash_permit().await)
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
+        let _hash_permit = permit;
         if input.kind == "restore_full" && input.job.is_none() {
             let password = input
                 .password
                 .as_ref()
                 .filter(|p| p.len() <= 128)
                 .ok_or(INVALID)?;
-            let digest: String = {
-                let guard = state.lock().map_err(|_| ERR)?;
+            let (digest, limit_key): (String, String) = {
+                let mut guard = state.lock().map_err(|_| ERR)?;
                 let user = actor(&guard.0, &key)?;
                 allowed(linux_enabled() && user.role == "admin")?;
-                guard
+                let limit_key = crate::web::rate_key("reauth-restore-full", user.id);
+                crate::web::prune_failures(&mut guard.1);
+                if crate::web::throttled(&guard.1, &limit_key) {
+                    crate::log::event(
+                        "warn",
+                        "security.restore_full_failed",
+                        serde_json::json!({"actor": user.id, "reason": "throttled"}),
+                    );
+                    return Err((
+                        Code::TOO_MANY_REQUESTS,
+                        "Terlalu banyak percobaan. Coba lagi dalam satu menit.",
+                    ));
+                }
+                crate::web::record_failure(&mut guard.1, &limit_key);
+                let digest = guard
                     .0
                     .query_row("SELECT digest FROM actors WHERE id=?", [user.id], |r| r.get(0))
-                    .map_err(|_| ERR)?
+                    .map_err(|_| ERR)?;
+                (digest, limit_key)
             };
             if !PasswordHash::new(&digest).is_ok_and(|h| {
                 Argon2::default().verify_password(password.as_bytes(), &h).is_ok()
             }) {
                 return Err((Code::FORBIDDEN, "Kata sandi admin tidak cocok."));
+            }
+            if let Ok(mut guard) = state.lock() {
+                guard.1.remove(&limit_key);
             }
         }
         let mut guard = state.lock().map_err(|_| ERR)?;
