@@ -169,7 +169,7 @@ async function test() {
         await p.goto(url);
         await p.fill("[name=name]", "aksara");
         await p.fill("[name=password]", passwords.aksara);
-        await p.click("form button");
+        await p.click("form button.primary");
         await p.waitForSelector("article");
         assert.equal(await p.locator("article").count(), 2);
         if (process.env.HERA_SCREENSHOTS)
@@ -180,7 +180,7 @@ async function test() {
         await p.waitForSelector("article");
         await p.fill("[type=search]", "toko");
         assert.equal(await p.locator("article").count(), 1);
-        await p.click("header button");
+        await p.click("header .logout-btn");
         await p.waitForSelector("form");
         console.log("React OK");
         const screenshot = async (tag) => {
@@ -191,7 +191,7 @@ async function test() {
         };
         await p.fill("[name=name]", "studio");
         await p.fill("[name=password]", passwords.studio);
-        await p.click("form button");
+        await p.click("form button.primary");
         await p.waitForSelector("article");
         await screenshot("reseller");
         const button = async (text) =>
@@ -203,14 +203,22 @@ async function test() {
             timeout: 5000,
           });
         };
-        await button("Tambah paket");
+        await button("Paket hosting");
+        await p.getByRole("heading", { name: "Paket hosting", exact: true }).waitFor();
+        await button("+ Tambah paket");
         await p.fill(".editor-page input[name=name]", "Browser");
         await save();
-        await button("Tambah akun");
+        await p.click("header .brand-button");
+        await p.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
+        await button("Akun hosting");
+        await p.getByRole("heading", { name: "Akun hosting", exact: true }).waitFor();
+        await button("+ Tambah akun");
         await p.fill(".editor-page [name=name]", "browseruser");
         await p.fill(".editor-page [name=password]", "browser-test-only");
         await p.selectOption(".editor-page [name=plan]", { index: 1 });
         await save();
+        await p.click("header .brand-button");
+        await p.getByRole("heading", { name: "Semua alat", exact: true }).waitFor();
         await button("Tambah situs");
         await p.fill("[name=domain]", "browser.example");
         await p.selectOption(".editor-page [name=owner]", { label: "browseruser" });
@@ -225,6 +233,8 @@ async function test() {
         await p.reload();
         await p.waitForSelector("article");
         await button("Hapus new-browser.example");
+        await p.fill(".editor-page [name=confirm]", "new-browser.example");
+        await p.fill(".editor-page [name=password]", passwords.studio);
         await button("Hapus");
         await p.waitForSelector(".editor-page", { state: "detached" });
         await button("Akun hosting");
@@ -235,7 +245,7 @@ async function test() {
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         );
-        await button("Keluar");
+        await p.click("header .logout-btn");
         await p.waitForSelector("form");
         console.log("Browser CRUD OK");
       } finally {

@@ -15,8 +15,11 @@ def test_continuity():
     def sites():
         return api("GET", "me", cookie=cookie)["sites"]
 
-    target = next(s for s in sites() if re.fullmatch(r"restore-[a-f0-9]+\.example", s["domain"])
-                  and s["mode"] == "Native" and s["state"] == "ready" and not s["paused"] and not s["blocked"])
+    ready_native = [s for s in sites() if s["mode"] == "Native" and s["state"] == "ready"
+                    and not s["paused"] and not s["blocked"]]
+    target = next((s for s in ready_native if re.fullmatch(r"restore-[a-f0-9]+\.example", s["domain"])),
+                  next(iter(ready_native), None))
+    assert target is not None, "Tidak ada situs Native siap untuk uji kontinuitas email"
     unit = f"hera-hp_panel_{target['id']}"
 
     def active(name):

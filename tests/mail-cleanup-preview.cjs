@@ -131,6 +131,8 @@ with tempfile.TemporaryDirectory() as tmp:
       const rows = raw.trimEnd().split("\r\n").slice(1);
       assert.deepEqual(rows.map(row=>row.split(",")[3]),ids.map(id=>'"'+id+'"'));
       assert.ok(rows.every(row=>row.includes('"test@aksara.mail.test"')));
+      // Chrome throttles more than ~10 downloads in a rapid burst on Linux; keep a steady rate.
+      await new Promise(resolve=>setTimeout(resolve,200));
     }
     await csv(selected,[2,21,44]);
     await csv(form.getByText("Ekspor CSV seluruh pratinjau"),Array.from({length:43},(_,i)=>i+2));
