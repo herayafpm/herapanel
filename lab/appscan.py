@@ -125,7 +125,7 @@ class Scan:
                 return
             try:
                 with os.scandir(directory) as children:
-                    for child in children:
+                    for child in sorted(children, key=lambda item: item.name):
                         if self.scanned >= ENTRY_LIMIT or time.monotonic() >= self.deadline:
                             self.truncated = True
                             return
