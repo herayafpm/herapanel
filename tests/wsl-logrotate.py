@@ -79,9 +79,19 @@ def main():
             assert result.returncode == 0, (argv, result.stdout, result.stderr)
             assert result.stderr.strip() == '', (argv, result.stderr)
 
+        def wait_written():
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                if log.exists() and log.stat().st_size > 0:
+                    return
+                assert writer.poll() is None, writer.stderr.read().decode()
+                time.sleep(0.02)
+            raise AssertionError('writer did not write after rotation')
+
         rotate()  # size-based rotation while the writer holds the file descriptor open
         assert (logs / 'hp_panel_3.access.log.1').is_file(), 'first rotation did not create .1'
         assert not (logs / 'hp_panel_3.access.log.2.gz').exists(), 'delaycompress should leave .1 uncompressed'
+        wait_written()
         before = log.stat().st_size
         deadline = time.time() + 5
         while time.time() < deadline and log.stat().st_size <= before:
@@ -91,6 +101,7 @@ def main():
         assert b'\x00' not in data and data.endswith(b'\n'), 'current log is sparse or truncated mid-line after copytruncate'
 
         for _ in range(4):
+            wait_written()
             rotate(force=True)
         expected = {'hp_panel_3.access.log.1', 'hp_panel_3.access.log.2.gz',
                     'hp_panel_3.access.log.3.gz', 'hp_panel_3.access.log.4.gz'}
