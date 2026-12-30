@@ -202,6 +202,7 @@ async function test() {
             state: "detached",
             timeout: 5000,
           });
+          await p.waitForFunction(() => !window.location.hash.startsWith("#/edit/"));
         };
         await button("Paket hosting");
         await p.getByRole("heading", { name: "Paket hosting", exact: true }).waitFor();
@@ -237,6 +238,7 @@ async function test() {
         await p.fill(".editor-page [name=password]", passwords.studio);
         await button("Hapus");
         await p.waitForSelector(".editor-page", { state: "detached" });
+        await p.waitForFunction(() => !window.location.hash.startsWith("#/edit/"));
         await button("Akun hosting");
         await p.setViewportSize({ width: 390, height: 844 });
         await screenshot("mobile");
