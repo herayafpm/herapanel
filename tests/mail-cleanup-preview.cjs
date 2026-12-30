@@ -110,7 +110,22 @@ with tempfile.TemporaryDirectory() as tmp:
     await pick(20).waitFor();
     assert.ok(await pick(20).isChecked());
     async function csv(button,ids) {
-      const [file] = await Promise.all([page.waitForEvent("download"),button.click()]);
+      const download = page.waitForEvent("download",{timeout:15000});
+      let file;
+      try {
+        await button.click({timeout:10000});
+      } catch (error) {
+        console.error("CSV click failed:", await button.count(), await button.isDisabled().catch(()=>null),
+          await page.locator("[role=status],[role=alert]").allTextContents(), calls.slice(-3));
+        throw error;
+      }
+      try {
+        file = await download;
+      } catch (error) {
+        console.error("CSV download failed:", await button.count(), await button.isDisabled().catch(()=>null),
+          await page.locator("[role=status],[role=alert]").allTextContents(), calls.slice(-3));
+        throw error;
+      }
       const raw = require("node:fs").readFileSync(await file.path(),"utf8");
       assert.match(raw,/^\uFEFF"Waktu UTC".*"Alasan penghapusan riwayat"\r\n/);
       const rows = raw.trimEnd().split("\r\n").slice(1);
