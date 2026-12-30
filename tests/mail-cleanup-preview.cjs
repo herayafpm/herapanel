@@ -6,9 +6,11 @@ const {buildSync} = require("../ui/node_modules/esbuild");
 
 // Exercise the dashboard against the Python handler without changing the lab or its timer.
 const fixture = `
-import json, runpy, sys, tempfile
+import json, os, runpy, sys, tempfile
 from pathlib import Path
 from datetime import datetime, timezone
+if os.geteuid() != 0:
+    os.fchown = lambda *args: None
 m = runpy.run_path("lab/mail-admin.py")
 a,b = m["DOMAINS"]
 with tempfile.TemporaryDirectory() as tmp:
