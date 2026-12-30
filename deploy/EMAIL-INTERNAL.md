@@ -257,3 +257,23 @@ Di **Audit notifikasi email S3**, pilih tindakan, hasil, akun atau rentang tangg
 Pilih **Perbarui riwayat** untuk memuat aktivitas terbaru. **Ekspor CSV** mengunduh seluruh hasil filter dari semua halaman mailbox yang dipilih, sesuai batas retensi. Tombol tidak aktif ketika hasil kosong. Sebelum mengunduh, panel meminta ulang audit dari server dan menerapkan kembali filter. Jika pemeriksaan gagal atau hasilnya kosong, panel tidak mengunduh salinan lama. File menggunakan UTF-8 dengan BOM, pemisah koma dan waktu UTC. Kolom mencakup mailbox sumber, ID akun, tindakan, hasil, penerima, jenis backup, fase dan ID insiden lengkap. Browser menetralkan awalan formula dan meratakan karakter kontrol. Simpan unduhan sesuai pembatasan akses pelanggan karena file berisi alamat email dan ID akun.
 
 Uji filter dan format CSV dengan `node --experimental-strip-types tests/mail-audit-csv.mjs` pada Node 22.22. Uji unduhan Chrome termasuk dalam `tests/mail-notice-history.cjs`.
+
+## Deliverability keluar dan diagnosis 30 Desember 2026
+
+Pengiriman keluar ke domain eksternal masih **dinonaktifkan** di `deploy/mail/postfix-main.cf` (`default_transport = error:external delivery disabled`, `relay_transport = error:external relay disabled`), dan repo ini belum memiliki penandatanganan DKIM maupun relay keluar. Domain pilot `mail.hera.test` bukan domain publik. Karena itu pengiriman dan penerimaan ke mailbox eksternal nyata belum dapat dibuktikan; jangan menganggap email keluar siap produksi sampai domain, DNS, PTR, DKIM, dan relay/port 25 dikonfigurasi serta diuji ke mailbox nyata.
+
+Pemeriksaan konektivitas keluar 30 Desember 2026 dari kedua host (hanya TCP 25/EHLO/STARTTLS, tanpa mengirim email):
+
+- panel2 `203.0.113.12`: `gmail-smtp-in.l.google.com:25` berhasil (EHLO 250, STARTTLS OK) dan `mx01.mail.icloud.com:25` berhasil (EHLO 250, STARTTLS OK); `mx1.mail.yahoo.com` gagal `Network is unreachable` pada IPv4 yang dipilih.
+- VPS utama `203.0.113.10`: `gmail-smtp-in.l.google.com:25` berhasil (EHLO 250, STARTTLS OK); `mx1.mail.yahoo.com` gagal `Connection refused` dan `mx01.mail.icloud.com` timeout.
+- PTR: VPS utama `<PTR-vps-utama>`, panel2 `<PTR-panel2>`. Keduanya belum Forward-Confirmed ke nama host pengirim yang akan dipakai dan harus diubah di penyedia VPS setelah domain serta HELO final ditetapkan.
+- Belum tersedia: domain milik pengguna dengan kontrol DNS/registrar, akses ubah PTR di penyedia, mailbox eksternal nyata untuk uji terima, record SPF/DKIM/DMARC yang dapat diterbitkan, serta keputusan relay keluar (SMTP relay berautentikasi atau langsung port 25).
+
+Alat diagnosis tanpa mengirim email tersedia di `deploy/check-mail-deliverability.py` (stdlib Python 3; membaca resolver dari `--resolver` atau `/etc/resolv.conf`):
+
+```sh
+python3 -B deploy/check-mail-deliverability.py --domain contoh.id --selector hera \
+  --mail-host mail.contoh.id --check-port25 --strict
+```
+
+Skrip memeriksa TXT SPF, DMARC `_dmarc`, DKIM `<selector>._domainkey`, MX, PTR/FCrDNS untuk `--mail-host`, dan opsional TCP 25 + STARTTLS ke MX; `--json` menghasilkan laporan JSON dan `--strict` keluar dengan kode 1 bila ada pemeriksaan gagal atau belum lengkap. Skrip sudah diuji pada `aksara.mail.test` (semua record belum ada, `--strict` gagal) dan `gmail.com` (SPF/DMARC/MX terbaca; port 25 + STARTTLS ke kelima MX Gmail berhasil dari panel2). Ini alat diagnosis, bukan bukti penerimaan di inbox dan bukan pengganti uji kirim/terima nyata.

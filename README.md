@@ -85,6 +85,13 @@ Catatan:
 - Detail metode, angka per tahap, dan batasan ada di [deploy/SERVER-UJI.md](deploy/SERVER-UJI.md); ini bukan benchmark produksi berjam-jam dari banyak IP.
 - Untuk mengulang pengukuran di spesifikasi lain, gunakan harness stdlib [tests/http-load.py](tests/http-load.py) dari tiap host sumber dengan IP publik berbeda. Contoh: `python3 -B tests/http-load.py --url http://<IP-PROXY-UJI>:18080/ --host selaras.example --stages 30:30,70:1800 --name sumber-1 --out /tmp/load-1.json`; harness juga mendukung `https://` dengan verifikasi CA/hostname (opsi `--insecure`/`--cafile` hanya untuk uji khusus), `--connection-close` untuk menguji koneksi/handshake baru per request, dan `--paths` untuk lalu lintas campuran beberapa path. Berikan `--start-at <epoch>` yang sama pada semua sumber agar tahap berjalan serentak. Arahkan hanya ke proxy uji situs sementara, bukan ke panel atau layanan email, dan jaga konkurensi tiap sumber di bawah batas per-IP OLS. Untuk menyiapkan VPS sumber baru (root), jalankan `sudo bash tests/setup-load-host.sh --user hera --pubkey-file <file.pub>`; script membuat user, memasang kunci SSH, memberi sudo NOPASSWD, dan memastikan Python 3/sshd tersedia.
 
+## Status validasi eksternal 30 Desember 2026
+
+- **Nightly GitHub Actions:** trigger manual `workflow_dispatch` pada commit `fa6b770` (run `52725193407`) lulus untuk job `browser` dan job `lab` self-hosted `hera-lab-wsl` di WSL Ubuntu 24.04. Jadwal cron otomatis `0 18 * * *` belum ditunggu; runner WSL memerlukan keepalive agar tetap online. Detail di [deploy/SERVER-UJI.md](deploy/SERVER-UJI.md).
+- **PowerDNS publik:** reachability UDP/TCP 53 dari IP eksternal diuji sementara dengan zona Native `pubtest.hera.example` di panel2; bukan delegasi domain nyata. Delegasi registrar/parent zone, record NS/glue, dan perubahan `local-address` produksi belum dilakukan.
+- **Email keluar:** pengiriman keluar masih dinonaktifkan dan DKIM/relay belum ada. Port 25/STARTTLS diperiksa dari panel2 dan VPS utama (Gmail/iCloud/Yahoo), PTR host dicatat, dan alat diagnosis SPF/DKIM/DMARC/PTR tersedia di `deploy/check-mail-deliverability.py`; pengiriman/terima ke mailbox eksternal nyata belum diuji dan memerlukan domain, kontrol DNS/registrar, PTR, DKIM, serta mailbox tujuan.
+- Uji beban produksi berjam-jam dari banyak IP, Telegram live, Cloudflare/GitHub App nyata, dan audit independen tetap belum dilakukan.
+
 ## Menjalankan panel lokal
 
 Untuk mencoba dashboard dengan data demo pada mesin pengembangan:
