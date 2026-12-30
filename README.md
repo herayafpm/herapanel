@@ -69,7 +69,7 @@ Angka berikut adalah **perkiraan kasar** untuk halaman PHP default HeraPanel (32
 | --- | --- | --- | ---: | --- |
 | 1 vCPU / 1 GB | `compact` | Estimasi, belum diuji beban | ~800–1.200 req/s | PHP-FPM 1 worker/situs, OPcache 16 MiB, MariaDB 12 koneksi; plafon tetap 1 vCPU |
 | 1 vCPU / 2 GB | `light` | Estimasi, belum diuji beban | ~1.000–1.400 req/s | PHP-FPM 2 worker/situs, OPcache 32 MiB, MariaDB 16 koneksi |
-| 1 vCPU / 4 GB | `standard` | **Terukur** (panel2, 29–30 Des 2026) | **~1.460–1.650 req/s**; rencana aman ~1.000 req/s | 265.678 request/180 dtk (1.460 req/s) dan 2.460.467 request/30 mnt (1.366 req/s) dari 2 IP sumber/140 koneksi semua 200; ramp 1.531–1.652 req/s; satu sumber IP/80 koneksi 1.122 req/s; loopback 40 worker ~703–752 req/s |
+| 1 vCPU / 4 GB | `standard` | **Terukur** (panel2, 29–30 Des 2026) | **~1.370–1.650 req/s**; rencana aman ~1.000 req/s | 265.678 request/180 dtk (1.460 req/s) dan 2.460.467 request/30 mnt (1.366 req/s) dari 2 IP/140 koneksi; 412.504 request/5 mnt (1.373 req/s) dari 3 IP/180 koneksi — semua 200; ramp 1.531–1.652 req/s; satu sumber IP/80 koneksi 1.122 req/s; loopback 40 worker ~703–752 req/s |
 | 2 vCPU / 4–8 GB | `standard` | Estimasi, belum diuji beban | ~2.500–3.000 req/s | Asumsi skala linear 2× CPU; RAM tidak menaikkan plafon CPU |
 | 4 vCPU / 8–16 GB | `standard` | Estimasi, belum diuji beban | ~4.500–5.500 req/s | Asumsi skala linear; batas `maxConnections 256`, `perClientConnLimit` 100/IP, jaringan, dan I/O dapat lebih dulu membatasi |
 
