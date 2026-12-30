@@ -277,6 +277,19 @@ tuning {{
   maxConnections 256
   maxSSLConnections 128
 }}
+# Pin OLS's implicit per-IP defaults so upgrades cannot change them: no request/bandwidth throttling, no
+# soft-limit ban below the hard cap, and a 60s ban when one IP exceeds 100 concurrent connections. This keeps
+# one client from monopolising maxConnections while still tolerating ordinary browsers/NAT traffic.
+perClientConnLimit {{
+  staticReqPerSec 0
+  dynReqPerSec 0
+  outBandwidth 0
+  inBandwidth 0
+  softLimit 10000
+  hardLimit 100
+  gracePeriod 15
+  banPeriod 60
+}}
 '''
     for name in members:
         text += f'''virtualhost {name} {{

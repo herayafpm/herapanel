@@ -96,6 +96,19 @@ check(prefix_protected.index('RewriteRule ^/members(?:/.*)?$ - [L]') < prefix_pr
 check('accesslog /var/log/hera-sites/hp_panel_1.access.log {' in protected, 'per-site access log')
 check('errorlog /var/log/hera-sites/hp_panel_1.error.log {' in protected, 'per-site error log')
 check('mime /usr/local/lsws/conf/mime.properties' in ols.render([model()], root)['httpd_config.conf'], 'mime map for runtime startup')
+limit = '''perClientConnLimit {
+  staticReqPerSec 0
+  dynReqPerSec 0
+  outBandwidth 0
+  inBandwidth 0
+  softLimit 10000
+  hardLimit 100
+  gracePeriod 15
+  banPeriod 60
+}
+'''
+check(limit in conf and conf.count('perClientConnLimit {') == 1, 'explicit per-client connection limit')
+check(conf.index('tuning {') < conf.index('perClientConnLimit {'), 'per-client limit is a server-level block')
 check(raises(lambda: ols.render([model(blocked_ips=['bad ip'])], root), 'invalid blocked IP') is None, 'IP validation')
 
 # Staging: login on the public site, none on the probe site, closed while no password exists.
