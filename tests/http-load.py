@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Small HTTP/1.1 keep-alive load generator for repeatable HeraPanel capacity checks.
+"""Small HTTP/HTTPS/1.1 keep-alive load generator for repeatable HeraPanel capacity checks.
 
 Run from any Linux host with Python 3.10+ (stdlib only). It sends GET requests to one
-plain-HTTP target and reports per-stage request counts, status/error buckets, latency
-percentiles, and generator CPU usage as JSON.
+HTTP or HTTPS target and reports per-stage request counts, status/error buckets, latency
+percentiles, and generator CPU usage as JSON. HTTPS verifies the system CA and URL
+hostname by default; use --cafile for a private CA or --insecure only for a test host.
 
 Example (stage syntax is concurrency:seconds):
     python3 -B tests/http-load.py \
       --url http://203.0.113.10:18080/ --host selaras.example \
       --stages 30:30,70:1800 --name main-vps --out /tmp/load-main.json
+
+    python3 -B tests/http-load.py \
+      --url https://hera.203.0.113.10.nip.io:18443/bench/ --host selaras.example \
+      --stages 15:20,30:120 --name tls-app --out /tmp/load-tls.json
 
 For two or more real source IPs, copy this file to each source host, choose a shared
 future epoch with --start-at so stages begin together, and keep each source's
@@ -19,6 +24,7 @@ import argparse
 import asyncio
 import json
 import resource
+import ssl
 import sys
 import time
 from datetime import datetime, timezone
@@ -69,7 +75,8 @@ async def read_chunked(reader, timeout):
         total += len(data) - 2
 
 
-async def worker(worker_id, stop_event, deadline, target_host, target_port, request_bytes, timeout):
+async def worker(worker_id, stop_event, deadline, target_host, target_port, request_bytes, timeout,
+                 ssl_context=None, server_hostname=None):
     reader = None
     writer = None
     statuses = {}
@@ -82,7 +89,10 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
             try:
                 if writer is None or writer.is_closing():
                     reader, writer = await asyncio.wait_for(
-                        asyncio.open_connection(target_host, target_port), timeout=timeout)
+                        asyncio.open_connection(
+                            target_host, target_port, ssl=ssl_context,
+                            server_hostname=server_hostname if ssl_context else None,
+                        ), timeout=timeout)
                 t0 = time.perf_counter()
                 writer.write(request_bytes)
                 await asyncio.wait_for(writer.drain(), timeout=timeout)
@@ -147,7 +157,8 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
     return {'statuses': statuses, 'errors': errors, 'latencies': latencies, 'bytes': total_bytes}
 
 
-async def run_stage(concurrency, duration, target_host, target_port, request_bytes, timeout):
+async def run_stage(concurrency, duration, target_host, target_port, request_bytes, timeout,
+                    ssl_context=None, server_hostname=None):
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
     started_mono = loop.time()
@@ -155,7 +166,10 @@ async def run_stage(concurrency, duration, target_host, target_port, request_byt
     cpu_before = resource.getrusage(resource.RUSAGE_SELF)
     deadline = started_mono + duration
     tasks = [
-        asyncio.create_task(worker(i, stop_event, deadline, target_host, target_port, request_bytes, timeout))
+        asyncio.create_task(worker(
+            i, stop_event, deadline, target_host, target_port, request_bytes, timeout,
+            ssl_context=ssl_context, server_hostname=server_hostname,
+        ))
         for i in range(concurrency)
     ]
     await asyncio.sleep(duration)
@@ -212,20 +226,20 @@ async def run_stage(concurrency, duration, target_host, target_port, request_byt
 def parse_url(url):
     from urllib.parse import urlsplit
     parts = urlsplit(url)
-    if parts.scheme != 'http':
-        raise ValueError('hanya http:// yang didukung; terminasi TLS harus diukur terpisah atau lewat proxy')
+    if parts.scheme not in ('http', 'https'):
+        raise ValueError('URL harus memakai http:// atau https://')
     if not parts.hostname:
         raise ValueError('URL harus memuat host')
-    port = parts.port or 80
+    port = parts.port or (443 if parts.scheme == 'https' else 80)
     path = parts.path or '/'
     if parts.query:
         path += '?' + parts.query
-    return parts.hostname, port, path
+    return parts.scheme, parts.hostname, port, path
 
 
 async def async_main(args):
     stages = parse_stages(args.stages)
-    target_host, target_port, path = parse_url(args.url)
+    scheme, target_host, target_port, path = parse_url(args.url)
     request_bytes = (
         f'GET {path} HTTP/1.1\r\n'
         f'Host: {args.host}\r\n'
@@ -233,11 +247,19 @@ async def async_main(args):
         'Accept: */*\r\n'
         'Connection: keep-alive\r\n\r\n'
     ).encode('ascii')
+    ssl_context = None
+    if scheme == 'https':
+        ssl_context = (ssl.create_default_context(cafile=args.cafile)
+                       if args.cafile else ssl.create_default_context())
+        if args.insecure:
+            ssl_context.check_hostname = False
+            ssl_context.verify_mode = ssl.CERT_NONE
     out = {
         'name': args.name,
         'target': args.url,
         'site_host': args.host,
-        'generator': 'Python asyncio HTTP/1.1 keep-alive clients',
+        'tls_verify': bool(ssl_context) and not args.insecure,
+        'generator': 'Python asyncio HTTP/HTTPS keep-alive clients',
         'generator_cpu_count': __import__('os').cpu_count(),
         'start_at_requested': args.start_at,
         'started_utc': datetime.now(timezone.utc).isoformat(),
@@ -253,7 +275,8 @@ async def async_main(args):
     out['aligned_start_utc'] = datetime.now(timezone.utc).isoformat()
     for concurrency, duration in stages:
         print(f'{args.name}: stage concurrency={concurrency} duration={duration}s ...', file=sys.stderr, flush=True)
-        stage = await run_stage(concurrency, duration, target_host, target_port, request_bytes, args.timeout)
+        stage = await run_stage(concurrency, duration, target_host, target_port, request_bytes, args.timeout,
+                                ssl_context=ssl_context, server_hostname=target_host)
         out['stages'].append(stage)
         print(
             f"{args.name}: ok={stage['ok']}/{stage['requests']} rps={stage['rps']} "
@@ -287,13 +310,15 @@ async def async_main(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--url', required=True, help='target plain-HTTP URL, e.g. http://203.0.113.10:18080/')
+    parser.add_argument('--url', required=True, help='target HTTP/HTTPS URL, e.g. https://host:18443/bench/')
     parser.add_argument('--host', default='selaras.example', help='HTTP Host header (default: selaras.example)')
     parser.add_argument('--stages', default='10:15', help='comma-separated concurrency:seconds stages')
     parser.add_argument('--name', default='source', help='label stored in JSON output')
     parser.add_argument('--out', help='optional JSON result path (stdout still receives the JSON)')
     parser.add_argument('--start-at', type=float, default=0, help='Unix epoch to start all sources together')
     parser.add_argument('--timeout', type=float, default=5, help='per-operation timeout in seconds')
+    parser.add_argument('--insecure', action='store_true', help='skip TLS certificate verification (test only)')
+    parser.add_argument('--cafile', help='custom CA bundle for TLS verification')
     parser.add_argument('--gap', type=float, default=3, help='pause between stages in seconds')
     parser.add_argument('--max-error-ratio', type=float, default=0.01,
                         help='abort if non-200/errors exceed this ratio in a stage (default: 0.01)')
