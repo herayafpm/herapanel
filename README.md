@@ -61,6 +61,25 @@ lalu buka `http://127.0.0.1:8787`. Menjalankan ulang installer mempertahankan da
 | Layanan server | [Monitoring](deploy/MONITORING.md) · [Module Manager](deploy/MODULES.md) · [Email](deploy/EMAIL-INTERNAL.md) |
 | Pengoperasian dan pengujian | [Pilot](deploy/PILOT.md) · [Reboot](deploy/REBOOT.md) · [Penghapusan](deploy/PENGHAPUSAN.md) · [Audit](deploy/AUDIT-SCOPE.md) |
 
+### Perkiraan request / benchmark per spesifikasi
+
+Angka berikut adalah **perkiraan kasar** untuk halaman PHP default HeraPanel (329 byte, tanpa query database, aset eksternal, atau TLS) memakai OpenLiteSpeed 1.9.6 + PHP-FPM + proxy Nginx sementara di panel2. Hanya baris **1 vCPU / 4 GB** yang benar-benar diukur; baris lain adalah estimasi yang belum diuji beban. Angka ini bukan jaminan kapasitas produksi.
+
+| Spesifikasi VPS | Profil RAM | Status | Perkiraan throughput | Catatan |
+| --- | --- | --- | ---: | --- |
+| 1 vCPU / 1 GB | `compact` | Estimasi, belum diuji beban | ~800–1.200 req/s | PHP-FPM 1 worker/situs, OPcache 16 MiB, MariaDB 12 koneksi; plafon tetap 1 vCPU |
+| 1 vCPU / 2 GB | `light` | Estimasi, belum diuji beban | ~1.000–1.400 req/s | PHP-FPM 2 worker/situs, OPcache 32 MiB, MariaDB 16 koneksi |
+| 1 vCPU / 4 GB | `standard` | **Terukur** (panel2, 29–30 Des 2026) | **~1.460–1.650 req/s**; rencana aman ~1.000 req/s | 265.678 request/180 dtk (1.460 req/s, 2 IP sumber, 140 koneksi) semua 200; ramp 1.531–1.652 req/s; satu sumber IP/80 koneksi 1.122 req/s; loopback 40 worker ~703–752 req/s |
+| 2 vCPU / 4–8 GB | `standard` | Estimasi, belum diuji beban | ~2.500–3.000 req/s | Asumsi skala linear 2× CPU; RAM tidak menaikkan plafon CPU |
+| 4 vCPU / 8–16 GB | `standard` | Estimasi, belum diuji beban | ~4.500–5.500 req/s | Asumsi skala linear; batas `maxConnections 256`, `perClientConnLimit` 100/IP, jaringan, dan I/O dapat lebih dulu membatasi |
+
+Catatan:
+
+- Semua angka diukur/diperkirakan untuk halaman PHP default 329 byte tanpa database, aset, TLS, atau aplikasi nyata; aplikasi produksi (WordPress/query DB/gambar) biasanya jauh lebih rendah dan **belum diukur**.
+- `1 vCPU / 4 GB` mencapai saturasi CPU sekitar 90% pada ~1.460 req/s; menambah koneksi dari 60 ke 140 menaikkan latensi tanpa error (p95 135–166 ms, p99 195–309 ms pada soak 180 dtk).
+- Kuota CPU paket panel (10–200% = 0,1–2 inti) diperkirakan proporsional: 100% ≈ angka 1 vCPU, 200% ≈ dua kali lipat **hanya jika host punya ≥2 vCPU**; batas RAM/IO dan aplikasi tetap berlaku.
+- Detail metode, angka per tahap, dan batasan ada di [deploy/SERVER-UJI.md](deploy/SERVER-UJI.md); ini bukan benchmark produksi berjam-jam dari banyak IP.
+
 ## Menjalankan panel lokal
 
 Untuk mencoba dashboard dengan data demo pada mesin pengembangan:
