@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 import monitor  # noqa: E402
 
 tmp = Path(tempfile.mkdtemp())
+monitor.NOTIFY_CONFIG = str(tmp / 'missing-notify.json')
 proc, cg = tmp / 'proc', tmp / 'cg'
 (proc / 'net').mkdir(parents=True)
 (proc / 'pressure').mkdir()
@@ -69,7 +70,8 @@ host.site_volume = lambda site: Volume(1024, 256, 4096, 100, 75) if site['id'] =
 store = monitor.connect(str(tmp / 'metrics.db'))
 backup_status = tmp / 'panel-backup.json'
 backup_status.write_text(json.dumps({'ok': True, 'last_success': 1_800_000_000, 'last_attempt': 1_800_000_000, 'error': None}))
-mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check, backup_status=str(backup_status))
+mon = monitor.Monitor(store, host, str(panel), budget=monitor.BUDGET, check=check,
+                      backup_status=str(backup_status), notify_config=str(tmp / 'missing-notify.json'))
 mon.backup_health = lambda _now: (False, '')
 
 

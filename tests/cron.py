@@ -64,6 +64,7 @@ assert cron.render([{**good[0], 'enabled': False}]) == ''
 
 with tempfile.TemporaryDirectory() as temp:
     cron.STATE = Path(temp)
+    cron.OWNER = os.geteuid()
     calls = []
 
     def executor(args, **options):

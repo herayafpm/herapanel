@@ -57,6 +57,7 @@ for bad in [
 
 with tempfile.TemporaryDirectory() as tmp:
     phpconfig.ROOT = Path(tmp)
+    phpconfig.OWNER = os.geteuid()
     name = 'hp_panel_7'
     assert phpconfig.load(name) == phpconfig.defaults()
     assert phpconfig.load(name, '8.4') == phpconfig.defaults('8.4')

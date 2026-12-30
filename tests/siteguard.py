@@ -30,6 +30,7 @@ for bad in [None, {}, '127.0.0.1', ['localhost'], ['127.0.0.1/'], ['127.0.0.1 80
 
 with tempfile.TemporaryDirectory() as temp:
     ipblock.ROOT = Path(temp)
+    ipblock.OWNER = os.geteuid()
     name = 'hp_panel_9'
     assert ipblock.load(name) == []
     rules = ['203.0.113.0/24', '2001:db8::/32']
@@ -74,6 +75,7 @@ with tempfile.TemporaryDirectory() as temp:
     root.mkdir()
     state.mkdir()
     dirprotect.ROOT = root
+    dirprotect.OWNER = os.geteuid()
     dirprotect.stagingauth.ROOT = state
 
     def write_private(path, data, mode=0o640):

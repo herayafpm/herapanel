@@ -11,6 +11,9 @@ sys.path.insert(0, str(LAB))
 sys.dont_write_bytecode = True
 import agent  # noqa: E402
 
+if os.geteuid() != 0:
+    agent.os.fchown = lambda *args: None
+
 tmp = Path(tempfile.mkdtemp())
 db = sqlite3.connect(':memory:', isolation_level=None)
 db.row_factory = sqlite3.Row
