@@ -47,7 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
       request={async body=>body ? window.send(body) : data}/>);
   `}}).outputFiles[0].text;
   const browser = await chromium.launch({channel:"chrome"});
-  const child = spawn("wsl.exe",["-d","Ubuntu-24.04","-u","root","--","python3","-c",fixture],{stdio:["pipe","pipe","inherit"]});
+  const child = process.platform === "win32"
+    ? spawn("wsl.exe",["-d","Ubuntu-24.04","-u","root","--","python3","-c",fixture],{stdio:["pipe","pipe","inherit"]})
+    : spawn("python3",["-c",fixture],{stdio:["pipe","pipe","inherit"]});
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const calls = [];
   async function send(body) {
