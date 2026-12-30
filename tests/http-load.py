@@ -15,6 +15,10 @@ Example (stage syntax is concurrency:seconds):
       --url https://hera.203.0.113.10.nip.io:18443/bench/ --host selaras.example \
       --stages 15:20,30:120 --name tls-app --out /tmp/load-tls.json
 
+Use --paths '/app,/app.css,/api.php' to cycle several paths per worker (mixed traffic),
+and --connection-close to force a fresh TCP/TLS connection for every request. HTTPS
+verification is on by default; --cafile and --insecure are only for special test hosts.
+
 For two or more real source IPs, copy this file to each source host, choose a shared
 future epoch with --start-at so stages begin together, and keep each source's
 concurrency below the target's per-IP limit. See deploy/SERVER-UJI.md for the temporary
