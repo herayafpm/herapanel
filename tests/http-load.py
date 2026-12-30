@@ -75,7 +75,7 @@ async def read_chunked(reader, timeout):
         total += len(data) - 2
 
 
-async def worker(worker_id, stop_event, deadline, target_host, target_port, request_bytes, timeout,
+async def worker(worker_id, stop_event, deadline, target_host, target_port, request_list, timeout,
                  ssl_context=None, server_hostname=None, force_close=False):
     reader = None
     writer = None
@@ -83,6 +83,7 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
     errors = {}
     latencies = []
     total_bytes = 0
+    request_index = worker_id
     loop = asyncio.get_running_loop()
     try:
         while not stop_event.is_set() and loop.time() < deadline:
@@ -93,6 +94,8 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
                             target_host, target_port, ssl=ssl_context,
                             server_hostname=server_hostname if ssl_context else None,
                         ), timeout=timeout)
+                request_bytes = request_list[request_index % len(request_list)]
+                request_index += 1
                 t0 = time.perf_counter()
                 writer.write(request_bytes)
                 await asyncio.wait_for(writer.drain(), timeout=timeout)
@@ -159,7 +162,7 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
     return {'statuses': statuses, 'errors': errors, 'latencies': latencies, 'bytes': total_bytes}
 
 
-async def run_stage(concurrency, duration, target_host, target_port, request_bytes, timeout,
+async def run_stage(concurrency, duration, target_host, target_port, request_list, timeout,
                     ssl_context=None, server_hostname=None, force_close=False):
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
@@ -169,7 +172,7 @@ async def run_stage(concurrency, duration, target_host, target_port, request_byt
     deadline = started_mono + duration
     tasks = [
         asyncio.create_task(worker(
-            i, stop_event, deadline, target_host, target_port, request_bytes, timeout,
+            i, stop_event, deadline, target_host, target_port, request_list, timeout,
             ssl_context=ssl_context, server_hostname=server_hostname, force_close=force_close,
         ))
         for i in range(concurrency)
@@ -239,16 +242,25 @@ def parse_url(url):
     return parts.scheme, parts.hostname, port, path
 
 
+def request_bytes(path, host, close):
+    return (
+        f'GET {path} HTTP/1.1\r\n'
+        f'Host: {host}\r\n'
+        f'User-Agent: {USER_AGENT}\r\n'
+        'Accept: */*\r\n'
+        f"Connection: {'close' if close else 'keep-alive'}\r\n\r\n"
+    ).encode('ascii')
+
+
 async def async_main(args):
     stages = parse_stages(args.stages)
     scheme, target_host, target_port, path = parse_url(args.url)
-    request_bytes = (
-        f'GET {path} HTTP/1.1\r\n'
-        f'Host: {args.host}\r\n'
-        f'User-Agent: {USER_AGENT}\r\n'
-        'Accept: */*\r\n'
-        f"Connection: {'close' if args.connection_close else 'keep-alive'}\r\n\r\n"
-    ).encode('ascii')
+    paths = [path]
+    if args.paths:
+        paths = [item.strip() for item in args.paths.split(',') if item.strip()]
+        if not paths or any(not item.startswith('/') for item in paths):
+            raise ValueError('--paths harus berupa path yang diawali / dipisahkan koma')
+    request_list = [request_bytes(item, args.host, args.connection_close) for item in paths]
     ssl_context = None
     if scheme == 'https':
         ssl_context = (ssl.create_default_context(cafile=args.cafile)
@@ -259,6 +271,7 @@ async def async_main(args):
     out = {
         'name': args.name,
         'target': args.url,
+        'paths': paths,
         'site_host': args.host,
         'tls_verify': bool(ssl_context) and not args.insecure,
         'connection_mode': 'close' if args.connection_close else 'keep-alive',
@@ -278,7 +291,7 @@ async def async_main(args):
     out['aligned_start_utc'] = datetime.now(timezone.utc).isoformat()
     for concurrency, duration in stages:
         print(f'{args.name}: stage concurrency={concurrency} duration={duration}s ...', file=sys.stderr, flush=True)
-        stage = await run_stage(concurrency, duration, target_host, target_port, request_bytes, args.timeout,
+        stage = await run_stage(concurrency, duration, target_host, target_port, request_list, args.timeout,
                                 ssl_context=ssl_context, server_hostname=target_host,
                                 force_close=args.connection_close)
         out['stages'].append(stage)
@@ -316,6 +329,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--url', required=True, help='target HTTP/HTTPS URL, e.g. https://host:18443/bench/')
     parser.add_argument('--host', default='selaras.example', help='HTTP Host header (default: selaras.example)')
+    parser.add_argument('--paths', help='optional comma-separated request paths cycled round-robin, e.g. /,/app.css')
     parser.add_argument('--stages', default='10:15', help='comma-separated concurrency:seconds stages')
     parser.add_argument('--name', default='source', help='label stored in JSON output')
     parser.add_argument('--out', help='optional JSON result path (stdout still receives the JSON)')
