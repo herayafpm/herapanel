@@ -260,7 +260,7 @@ Uji filter dan format CSV dengan `node --experimental-strip-types tests/mail-aud
 
 ## Deliverability keluar dan diagnosis 30 Desember 2026
 
-Pengiriman keluar ke domain eksternal masih **dinonaktifkan** di `deploy/mail/postfix-main.cf` (`default_transport = error:external delivery disabled`, `relay_transport = error:external relay disabled`), dan repo ini belum memiliki penandatanganan DKIM maupun relay keluar. Domain pilot `mail.hera.test` bukan domain publik. Karena itu pengiriman dan penerimaan ke mailbox eksternal nyata belum dapat dibuktikan; jangan menganggap email keluar siap produksi sampai domain, DNS, PTR, DKIM, dan relay/port 25 dikonfigurasi serta diuji ke mailbox nyata.
+Pengiriman keluar ke domain eksternal masih **dinonaktifkan secara bawaan** di `deploy/mail/postfix-main.cf` (`default_transport = error:external delivery disabled`, `relay_transport = error:external relay disabled`). Fitur opsional relay keluar dan penandatanganan OpenDKIM sudah tersedia lewat CLI operator (lihat bagian di bawah), tetapi belum diaktifkan di host produksi mana pun. Domain pilot `mail.hera.test` bukan domain publik. Karena itu pengiriman dan penerimaan ke mailbox eksternal nyata belum dapat dibuktikan; jangan menganggap email keluar siap produksi sampai domain, DNS, PTR, DKIM, dan relay/port 25 dikonfigurasi serta diuji ke mailbox nyata.
 
 Pemeriksaan konektivitas keluar 30 Desember 2026 dari kedua host (hanya TCP 25/EHLO/STARTTLS, tanpa mengirim email):
 
@@ -276,4 +276,21 @@ python3 -B deploy/check-mail-deliverability.py --domain contoh.id --selector her
   --mail-host mail.contoh.id --check-port25 --strict
 ```
 
-Skrip memeriksa TXT SPF, DMARC `_dmarc`, DKIM `<selector>._domainkey`, MX, PTR/FCrDNS untuk `--mail-host`, dan opsional TCP 25 + STARTTLS ke MX; `--json` menghasilkan laporan JSON dan `--strict` keluar dengan kode 1 bila ada pemeriksaan gagal atau belum lengkap. Skrip sudah diuji pada `aksara.mail.test` (semua record belum ada, `--strict` gagal) dan `gmail.com` (SPF/DMARC/MX terbaca; port 25 + STARTTLS ke kelima MX Gmail berhasil dari panel2). Ini alat diagnosis, bukan bukti penerimaan di inbox dan bukan pengganti uji kirim/terima nyata.
+Skrip memeriksa TXT SPF, DMARC `_dmarc`, DKIM `<selector>._domainkey`, MX, PTR/FCrDNS untuk `--mail-host`, dan opsional TCP 25 + STARTTLS ke MX; `--json` menghasilkan laporan JSON dan `--strict` keluar dengan kode 1 bila ada pemeriksaan gagal atau belum lengkap. Skrip sudah diuji pada `aksara.mail.test` (semua record belum ada, `--strict` gagal) dan `gmail.com` (SPF/DMARC/MX terbaca; port 25 + STARTTLS ke kelima MX Gmail berhasil dari panel2). Ini alat diagnosis, bukan bukti penerimaan di inbox dan bukan pengganti uji kirim/terima nyata. Uji unit offline untuk parser dan pemeriksaan DNS-nya ada di `tests/deliverability.py`.
+
+### Relay keluar dan DKIM opsional
+
+Operator root dapat mengaktifkan relay SMTP dan/atau penandatanganan DKIM lewat `deploy/configure-mail-deliverability.py` (tidak mengubah perilaku bawaan bila tidak dijalankan):
+
+```sh
+sudo python3 -B deploy/configure-mail-deliverability.py apply \
+  --domain aksara.mail.test --selector hera \
+  --relay-host smtp.relay.example --relay-port 587 \
+  --relay-user mailer --relay-password-file /root/relay-password \
+  --relay-security starttls --mail-ip 203.0.113.7
+sudo python3 -B deploy/configure-mail-deliverability.py disable
+```
+
+- `apply` mengganti seluruh state outbound: domain yang diberikan (harus terdaftar di `/etc/hera-mail/domains`) mendapat kunci RSA 2048 `/etc/hera-mail/dkim/<domain>/<selector>.private` (root:`opendkim` 0640; kunci lama dipertahankan bila sudah ada), tabel OpenDKIM di `/etc/hera-mail/opendkim/`, konfigurasi `/etc/hera-mail/opendkim.conf`, state `/etc/hera-mail/outbound.json` (0600), dan unit `hera-mail-opendkim.service` (milter TCP loopback `127.0.0.1:8892`). Relay ditulis ke blok `# hera-relay-begin/end` di `/etc/hera-mail/postfix/main.cf`, kredensial ke `/etc/hera-mail/postfix/outbound-sasl.db`, dan listener submission `127.0.0.1:1587` diberi `smtpd_relay_restrictions=permit_sasl_authenticated,reject` hanya selama relay aktif. `smtp` ditambahkan ke `master.cf`; milter SpamAssassin dan OpenDKIM digabung oleh `lab/mailmilter.py`. `apply` mencetak saran record DKIM, DMARC, SPF (jika `--mail-ip` diberikan), dan pengingat PTR; password relay tidak pernah dicetak. `--relay-security` menerima `starttls` (bawaan), `tls`, atau `none` (hanya loopback, tanpa autentikasi).
+- `disable` mengembalikan `main.cf`/`master.cf` ke pengiriman internal-only (`default_transport`/`relay_transport` kembali `error:...`), menghapus state outbound/SASL, dan menghentikan `hera-mail-opendkim.service`; kunci DKIM dipertahankan. Menjalankan ulang `deploy/install-mail-wsl.py` menulis ulang `main.cf`/`master.cf` dari template sehingga `apply` perlu dijalankan ulang setelah installer.
+- Paket `opendkim`, `opendkim-tools`, dan `python3-dkim` kini termasuk paket installer email. Uji unit: `tests/mail-outbound.py` (komposisi milter, render relay/DKIM/master, validasi domain/selector/relay, saran DNS). Uji lab `tests/wsl-mail-outbound.py` lulus di WSL: apply DKIM+relay ke sink SMTP loopback, kirim lewat submission TLS sebagai `alice@aksara.mail.test` ke `recipient@example.org`, pesan diterima sink dengan `DKIM-Signature` `d=aksara.mail.test`, verifikasi kriptografis `dkim.verify=True`, lalu `disable` memulihkan `main.cf` dan menonaktifkan layanan. Yang **belum** diuji: relay TLS/autentikasi ke penyedia nyata, propagasi DNS/PTR, dan penerimaan di inbox penyedia eksternal; pengujian lab memakai relay loopback tanpa TLS dan kunci DNS lokal tiruan.

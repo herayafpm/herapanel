@@ -20,6 +20,11 @@ import traceback
 import threading
 import time
 
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+import mailmilter
+
 CONFIG_LOCK = threading.Lock()
 BACKUP_SLOTS = threading.BoundedSemaphore(2)
 
@@ -1180,8 +1185,12 @@ def sieve_change(data, actor, key):
 ANTISPAM_STATE = CONFIG / 'antispam.json'
 ANTISPAM_DIR = Path('/etc/spamassassin')
 ANTISPAM_CF = ANTISPAM_DIR / 'zz-hera-antispam.cf'
-ANTISPAM_BEGIN = '# hera-antispam-begin'
-ANTISPAM_END = '# hera-antispam-end'
+ANTISPAM_BEGIN = mailmilter.BEGIN
+ANTISPAM_END = mailmilter.END
+
+
+def dkim_active():
+    return mailmilter.dkim_active(CONFIG)
 ANTISPAM_ADDRESS = re.compile(r'(?:\*|[a-z0-9][a-z0-9._%+-]{0,63})@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 
 
@@ -1254,25 +1263,8 @@ def antispam_cf(config):
     return '\n'.join(lines) + '\n'
 
 
-def antispam_postfix(text, enabled):
-    lines, skipping = [], False
-    for line in text.splitlines():
-        if line.strip() == ANTISPAM_BEGIN:
-            skipping = True
-            continue
-        if line.strip() == ANTISPAM_END:
-            skipping = False
-            continue
-        if not skipping:
-            lines.append(line)
-    while lines and lines[-1] == '':
-        lines.pop()
-    if enabled:
-        lines += [ANTISPAM_BEGIN,
-                  'smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock',
-                  'non_smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock',
-                  'milter_default_action = accept', 'milter_protocol = 2', ANTISPAM_END]
-    return '\n'.join(lines) + '\n'
+def antispam_postfix(text, enabled, dkim=False):
+    return mailmilter.apply(text, enabled, dkim)
 
 
 def antispam_sync_files(config):
@@ -1283,7 +1275,7 @@ def antispam_sync_files(config):
     main = POSTFIX / 'main.cf'
     if main.is_file():
         old = main.read_text()
-        updated = antispam_postfix(old, config['enabled'])
+        updated = antispam_postfix(old, config['enabled'], dkim_active())
         if updated != old:
             write(main, updated, 0o644)
 
@@ -1300,7 +1292,7 @@ def antispam_save(data, actor):
     ANTISPAM_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
     write(ANTISPAM_CF, antispam_cf(config), 0o644)
     write(ANTISPAM_STATE, json.dumps(config, sort_keys=True), 0o600)
-    new_main = antispam_postfix(old_main, config['enabled'])
+    new_main = antispam_postfix(old_main, config['enabled'], dkim_active())
     if new_main != old_main:
         write(main, new_main, 0o644)
 

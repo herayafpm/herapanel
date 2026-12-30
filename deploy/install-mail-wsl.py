@@ -132,7 +132,7 @@ def main():
         if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0:
             raise SystemExit(f'Stop here: existing mail service {service}')
     if args.install_packages:
-        run('systemctl', 'mask', 'postfix.service', 'postfix@.service', 'dovecot.service', 'dovecot.socket')
+        run('systemctl', 'mask', 'postfix.service', 'postfix@.service', 'dovecot.service', 'dovecot.socket', 'opendkim.service')
         run('debconf-set-selections', text=True, input=
             'postfix postfix/main_mailer_type select No configuration\n'
             'roundcube-core roundcube/dbconfig-install boolean false\n')
@@ -142,7 +142,7 @@ def main():
             'dovecot-imapd', 'dovecot-lmtpd', 'dovecot-sieve', 'dovecot-managesieved',
             'roundcube-core', 'roundcube-sqlite3', 'roundcube-plugins',
             'php8.3-fpm', 'php8.3-sqlite3', 'php8.3-intl', 'php8.3-xml', 'php8.3-mbstring', 'restic', 'python3-boto3',
-            'spamassassin', 'spamd', env=env)
+            'spamassassin', 'spamd', 'opendkim', 'opendkim-tools', 'python3-dkim', env=env)
         run('apt-get', 'install', '-y', '--no-install-recommends', 'spamass-milter', env=env)
     os.umask(0o077)
     mail = system_user('hera-mail', STATE / 'mail')
@@ -174,7 +174,7 @@ def main():
         f'{domain} REJECT Gunakan submission terautentikasi untuk alamat internal\n'
         for domain in sorted({address.split('@')[1] for address in ACCOUNTS})))
     run('postmap', '-c', postfix, 'hash:' + str(postfix / 'local-senders'))
-    for name in ('mailbox-backup.py', 'mail-admin.py', 'mail-rate.py'):
+    for name in ('mailbox-backup.py', 'mail-admin.py', 'mail-rate.py', 'mailmilter.py'):
         source = SOURCE.parent.parent / 'lab' / name
         write(Path('/opt/hera') / name, source.read_text(), 0o755)
     domains = CONFIG / 'domains'

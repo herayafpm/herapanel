@@ -1,0 +1,19 @@
+[Unit]
+Description=Hera mail DKIM signer (OpenDKIM)
+After=network.target
+Before=hera-mail-postfix.service
+ConditionPathExists=/etc/hera-mail/opendkim.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/opendkim -f -x /etc/hera-mail/opendkim.conf
+User=opendkim
+Group=opendkim
+RuntimeDirectory=hera-opendkim
+RuntimeDirectoryMode=0750
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

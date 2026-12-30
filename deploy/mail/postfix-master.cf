@@ -16,6 +16,7 @@ defer      unix  - - n -  0 bounce
 trace      unix  - - n -  0 bounce
 proxymap   unix  - - n -  - proxymap
 proxywrite unix  - - n -  1 proxymap
+smtp       unix  - - n -  - smtp
 lmtp       unix  - - n -  - lmtp
 showq      unix  n - n -  - showq
 error      unix  - - n -  - error

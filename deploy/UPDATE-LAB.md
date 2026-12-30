@@ -44,7 +44,7 @@ systemctl stop hera-agent
 install -m 755 target/debug/hera /opt/hera/hera.new
 mv -T /opt/hera/hera.new /opt/hera/hera
 install -m 644 lab/*.py lab/*.php lab/*.json /opt/hera/lab/
-for name in mail-admin.py mailbox-backup.py mail-rate.py; do install -m 755 "lab/$name" "/opt/hera/$name"; done
+for name in mail-admin.py mailbox-backup.py mail-rate.py mailmilter.py; do install -m 755 "lab/$name" "/opt/hera/$name"; done
 if systemctl is-active --quiet hera-mail-admin; then systemctl restart hera-mail-admin; fi
 systemctl start hera-panel
 systemctl start hera-agent
