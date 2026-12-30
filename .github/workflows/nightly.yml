@@ -50,6 +50,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --locked
+      - name: Sinkronkan /opt/hera dari commit
+        run: |
+          sudo install -m 755 target/debug/hera /opt/hera/hera.new
+          sudo mv -T /opt/hera/hera.new /opt/hera/hera
+          sudo install -d /opt/hera/lab
+          sudo install -m 644 lab/*.py lab/*.php lab/*.json /opt/hera/lab/
+          for name in mail-admin.py mailbox-backup.py mail-rate.py; do
+            sudo install -m 755 "lab/$name" "/opt/hera/$name"
+          done
+          sudo systemctl restart hera-panel hera-agent
+          for unit in hera-monitor hera-mail-admin hera-sites; do
+            if systemctl is-active --quiet "$unit"; then
+              sudo systemctl restart "$unit"
+            fi
+          done
+          for i in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/me || true)"
+            [ "$code" = "401" ] && break
+            sleep 1
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/me)" = "401" ]
+          sleep 2
       - name: Uji lab WSL
         run: |
           sudo python3 -B tests/wsl-panel.py
