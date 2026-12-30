@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix='hera-volume-test-') as temp:
         (staging / name).mkdir()
     mounted = []
     bound = False
+    probe_dir = None
     try:
         cmd('mount', '--bind', str(staging), str(sites))
         bound = True
@@ -74,7 +76,15 @@ with tempfile.TemporaryDirectory(prefix='hera-volume-test-') as temp:
         # being able to open or list either site's private directory.
         (sites / 'hp_panel_810003').mkdir()
         (sites / 'hp_panel_810004').symlink_to(sites / fixtures[0][0])
-        monitor_dir = worker.parent
+        # The probe runs as an unrelated unprivileged UID, so the runner's home/workspace may be unreadable.
+        # Copy the lab modules to a world-readable temporary directory instead of importing from the checkout.
+        probe_dir = Path(tempfile.mkdtemp(prefix='hera-monitor-probe-'))
+        probe_dir.chmod(0o755)
+        for source in worker.parent.glob('*.py'):
+            target = probe_dir / source.name
+            shutil.copyfile(source, target)
+            target.chmod(0o644)
+        monitor_dir = probe_dir
         probe = '''import os,sys
 sys.path.insert(0, sys.argv[1])
 import monitor
@@ -152,6 +162,8 @@ for value in (810003, 810004, -1, '../etc', True):
         assert op(one, uid1, 'disk_usage', path='')['scanned'] >= 1
         print('PASS disposable ext4 volumes, chroot worker, file operations and cross-site isolation', flush=True)
     finally:
+        if probe_dir is not None:
+            shutil.rmtree(probe_dir, ignore_errors=True)
         for volume in reversed(mounted):
             cmd('umount', str(volume))
         if bound:

@@ -85,7 +85,7 @@ def main():
         assert stat.S_IMODE(state.stat().st_mode) == 0o600 and state.stat().st_uid == 0
         http_ok('selaras.example', '8.3', '/' + probe.name)
         for bad in [dict(settings, post_max_size=4), dict(settings, memory_limit=16),
-                    dict(settings, upload_max_filesize=1.5), dict(settings, version='8.2'),
+                    dict(settings, upload_max_filesize=1.5), dict(settings, version='8.1'),
                     {key: value for key, value in settings.items() if key != 'max_execution_time'}]:
             api('POST', 'ops', dict(site=3, kind='php_config', payload=bad), admin, expected=400)
         # Versi 8.4 mengganti biner dan ekstensi di root situs lalu me-restart layanan Native.
