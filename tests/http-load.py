@@ -76,7 +76,7 @@ async def read_chunked(reader, timeout):
 
 
 async def worker(worker_id, stop_event, deadline, target_host, target_port, request_bytes, timeout,
-                 ssl_context=None, server_hostname=None):
+                 ssl_context=None, server_hostname=None, force_close=False):
     reader = None
     writer = None
     statuses = {}
@@ -122,6 +122,8 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
                     body = await asyncio.wait_for(reader.read(), timeout=timeout)
                     body_len = len(body)
                     close = True
+                if force_close:
+                    close = True
                 elapsed = time.perf_counter() - t0
                 key = str(status)
                 statuses[key] = statuses.get(key, 0) + 1
@@ -158,7 +160,7 @@ async def worker(worker_id, stop_event, deadline, target_host, target_port, requ
 
 
 async def run_stage(concurrency, duration, target_host, target_port, request_bytes, timeout,
-                    ssl_context=None, server_hostname=None):
+                    ssl_context=None, server_hostname=None, force_close=False):
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
     started_mono = loop.time()
@@ -168,7 +170,7 @@ async def run_stage(concurrency, duration, target_host, target_port, request_byt
     tasks = [
         asyncio.create_task(worker(
             i, stop_event, deadline, target_host, target_port, request_bytes, timeout,
-            ssl_context=ssl_context, server_hostname=server_hostname,
+            ssl_context=ssl_context, server_hostname=server_hostname, force_close=force_close,
         ))
         for i in range(concurrency)
     ]
@@ -245,7 +247,7 @@ async def async_main(args):
         f'Host: {args.host}\r\n'
         f'User-Agent: {USER_AGENT}\r\n'
         'Accept: */*\r\n'
-        'Connection: keep-alive\r\n\r\n'
+        f"Connection: {'close' if args.connection_close else 'keep-alive'}\r\n\r\n"
     ).encode('ascii')
     ssl_context = None
     if scheme == 'https':
@@ -259,7 +261,8 @@ async def async_main(args):
         'target': args.url,
         'site_host': args.host,
         'tls_verify': bool(ssl_context) and not args.insecure,
-        'generator': 'Python asyncio HTTP/HTTPS keep-alive clients',
+        'connection_mode': 'close' if args.connection_close else 'keep-alive',
+        'generator': 'Python asyncio HTTP/HTTPS clients',
         'generator_cpu_count': __import__('os').cpu_count(),
         'start_at_requested': args.start_at,
         'started_utc': datetime.now(timezone.utc).isoformat(),
@@ -276,7 +279,8 @@ async def async_main(args):
     for concurrency, duration in stages:
         print(f'{args.name}: stage concurrency={concurrency} duration={duration}s ...', file=sys.stderr, flush=True)
         stage = await run_stage(concurrency, duration, target_host, target_port, request_bytes, args.timeout,
-                                ssl_context=ssl_context, server_hostname=target_host)
+                                ssl_context=ssl_context, server_hostname=target_host,
+                                force_close=args.connection_close)
         out['stages'].append(stage)
         print(
             f"{args.name}: ok={stage['ok']}/{stage['requests']} rps={stage['rps']} "
@@ -319,6 +323,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=5, help='per-operation timeout in seconds')
     parser.add_argument('--insecure', action='store_true', help='skip TLS certificate verification (test only)')
     parser.add_argument('--cafile', help='custom CA bundle for TLS verification')
+    parser.add_argument('--connection-close', action='store_true',
+                        help='open a new TCP/TLS connection per request instead of keep-alive')
     parser.add_argument('--gap', type=float, default=3, help='pause between stages in seconds')
     parser.add_argument('--max-error-ratio', type=float, default=0.01,
                         help='abort if non-200/errors exceed this ratio in a stage (default: 0.01)')
