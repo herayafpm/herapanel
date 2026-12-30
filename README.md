@@ -87,7 +87,7 @@ Catatan:
 
 ## Status validasi eksternal 30 Desember 2026
 
-- **Nightly GitHub Actions:** trigger manual `workflow_dispatch` pada commit `fa6b770` (run `52725193407`) lulus untuk job `browser` dan job `lab` self-hosted `hera-lab-wsl` di WSL Ubuntu 24.04. Jadwal cron otomatis `0 18 * * *` belum ditunggu; runner WSL memerlukan keepalive agar tetap online. Detail di [deploy/SERVER-UJI.md](deploy/SERVER-UJI.md).
+- **Nightly GitHub Actions:** trigger manual `workflow_dispatch` pada commit `64f0269` (run `52736307208`) lulus untuk job `browser` dan job `lab` self-hosted `hera-lab-wsl` di WSL Ubuntu 24.04 (job `lab` menyinkronkan `/opt/hera` dari commit sebelum tes). Jadwal cron otomatis `0 18 * * *` belum ditunggu; runner WSL memerlukan keepalive agar tetap online. Detail di [deploy/SERVER-UJI.md](deploy/SERVER-UJI.md).
 - **PowerDNS publik:** reachability UDP/TCP 53 dari IP eksternal diuji sementara dengan zona Native `pubtest.hera.example` di panel2; bukan delegasi domain nyata. Delegasi registrar/parent zone, record NS/glue, dan perubahan `local-address` produksi belum dilakukan.
 - **Email keluar:** pengiriman keluar masih dinonaktifkan dan DKIM/relay belum ada. Port 25/STARTTLS diperiksa dari panel2 dan VPS utama (Gmail/iCloud/Yahoo), PTR host dicatat, dan alat diagnosis SPF/DKIM/DMARC/PTR tersedia di `deploy/check-mail-deliverability.py`; pengiriman/terima ke mailbox eksternal nyata belum diuji dan memerlukan domain, kontrol DNS/registrar, PTR, DKIM, serta mailbox tujuan.
 - Uji beban produksi berjam-jam dari banyak IP, Telegram live, Cloudflare/GitHub App nyata, dan audit independen tetap belum dilakukan.
