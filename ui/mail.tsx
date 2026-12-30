@@ -462,7 +462,7 @@ function CleanupHistory({domain,request,version}: {
             {visible.map(({r,position}) => {
               const picks = preview.picks ?? [];
               return <li key={position} value={position}>
-              <label><input type="checkbox" disabled={saving || exporting || !preview.pickToken}
+              <label><input type="checkbox" data-no-draft disabled={saving || exporting || !preview.pickToken}
                 aria-label={t("Pilih catatan ")+position+" "+r.address}
                 checked={picks.includes(position)} onChange={e=>updatePicks(
                   e.currentTarget.checked ? [...picks,position] : picks.filter(n=>n!==position))}/>

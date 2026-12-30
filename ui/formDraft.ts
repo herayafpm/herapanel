@@ -6,6 +6,7 @@ type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 type Stored = { values?: Record<string, string> };
 
 function draftable(el: Control) {
+  if (el.hasAttribute("data-no-draft")) return false;
   if (el instanceof HTMLInputElement) {
     if (["password", "file", "hidden", "submit", "button", "reset", "image"].includes(el.type)) return false;
   }
