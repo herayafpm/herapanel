@@ -28,6 +28,17 @@ tidak dapat dihubungi, kredensial tetap dihapus dan jurnal agen mencatat `dns cl
 Cloudflare. **Putuskan Cloudflare** hanya menghapus token dan profil; record DNS tidak diubah.
 
 ## Status uji
-Diuji dengan Cloudflare palsu di memori yang memeriksa bearer token (`tests/agent-cloudflare.py`, dengan uji mutasi) dan dialog di
-Chromium dengan `/api/ops` palsu. Belum diuji dengan Cloudflare nyata: format balasan sebenarnya (misalnya isi TXT, filter
-`name.endswith`, kolom `comment` pada paket gratis), batas laju, token dengan izin terbatas, dan penerbitan ACME dengan proxy.
+
+Uji palsu di memori (`tests/agent-cloudflare.py`, dengan uji mutasi) dan dialog UI di Chromium dengan `/api/ops` palsu tetap berlaku.
+
+**Cloudflare nyata (31 Desember 2026, panel2):** diuji dengan zona Cloudflare aktif milik operator dan subdomain situs `uji.<domain>` pada panel2 (1 vCPU/4 GB, OpenLiteSpeed) memakai alur panel/agen `dns_setup`, `dns`, `dns_list`, `dns_change`, `https`, dan hapus situs permanen.
+
+- Koneksi memakai token API nyata dengan izin DNS:Edit; token disimpan di `/etc/hera/hp_panel_6.ini` root 0600 dan profil `hp_panel_6.json` 0600 tanpa token. Token tidak muncul di `/api/me`, hasil operasi, SQLite panel, atau jurnal. `Zone → Zone → Read` bersifat opsional.
+- Record A situs terbit di Cloudflare (proxy nonaktif, komentar `hera:hp_panel_6`), jawaban resolver publik (DoH) cocok dengan IPv4 panel2, penerbitan ulang idempoten, dan record yang bertentangan tidak ditimpa.
+- Editor record dapat menambah, mengubah, dan menghapus TXT milik HeraPanel. Nama di luar domain, IP privat, CNAME berdampingan, dan TXT berproxy ditolak. Record asing tanpa komentar `hera:hp_panel_6` tetap hanya-baca dan tidak dapat diubah atau dihapus dari panel.
+- HTTPS otomatis Let's Encrypt via DNS-01 berhasil: sertifikat diterbitkan untuk domain uji, `fullchain.pem`/`privkey.pem` mode 0640 root:hera-nginx, listener lokal 18443 menjawab HTTP 200 dengan verifikasi klien; percobaan ulang mempertahankan sertifikat yang sama.
+- Mode proxy Cloudflare diuji: reconnect dengan proxy aktif, record A diubah lewat editor menjadi proxied, publikasi ulang idempoten, dan HTTPS tetap. DoH publik mengembalikan IP Cloudflare, bukan IP panel2. Akses HTTP melalui proxy belum diuji karena origin publik/panel sengaja tidak dibuka.
+- Hapus situs permanen menghapus record bertanda `hera:hp_panel_6` di Cloudflare, kredensial `.ini`/`.json`, situs, dan akun; zona kembali kosong. Ditemukan sisa lineage Certbot (`/etc/letsencrypt/live|archive|renewal`) yang tidak ikut terhapus; `lab/sitepurge.py` kini membersihkannya dan `tests/site-purge.py` menguji pembersihan itu.
+- Catatan host: rute IPv6 panel2 tidak berfungsi dan permintaan API Cloudflare sempat menggantung di SYN-SENT; `/etc/gai.conf` diberi `precedence ::ffff:0:0/96 100` agar IPv4 diutamakan sebelum pengujian berhasil.
+
+**Batasan:** belum diuji beban/rate limit Cloudflare nyata, token tanpa izin Zone:Read di API nyata, pengalihan HTTP publik, pemulihan IP pengunjung asli di balik proxy, atau penerapan di VPS utama.

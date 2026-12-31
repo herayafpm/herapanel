@@ -17,6 +17,7 @@ tmp = Path(tempfile.mkdtemp())
 purge.ROOT, purge.BASE, purge.UNITS = tmp / 'state', tmp / 'base', tmp / 'units'
 purge.CONTAINER_UNITS, purge.TMPFILES, purge.RUN, purge.SITES = tmp / 'containers', tmp / 'tmpfiles', tmp / 'run', tmp / 'srv'
 purge.ETC = tmp / 'etc-hera'
+purge.LETSENCRYPT = tmp / 'letsencrypt'
 purge.GIT = tmp / 'git'
 siteops.ROOT = siterestore.ROOT = purge.ROOT
 for folder in (purge.ROOT, purge.BASE / 'php', purge.UNITS, purge.TMPFILES, purge.RUN, purge.SITES, purge.ETC, purge.GIT):
@@ -79,7 +80,11 @@ def make(site_id, installed=True):
                  purge.UNITS / f'user-{5000 + site_id}.slice.d' / 'hera.conf',
                  purge.RUN / name / 'php.sock', purge.BASE / 'php' / name / 'app' / 'index.php',
                  purge.ETC / f'{name}.redirects', purge.ETC / 'tls' / name / 'fullchain.pem',
-                 purge.ETC / 'tls' / name / 'privkey.pem', purge.GIT / name / 'config'):
+                 purge.ETC / 'tls' / name / 'privkey.pem',
+                 purge.LETSENCRYPT / 'live' / name / 'fullchain.pem',
+                 purge.LETSENCRYPT / 'archive' / name / 'fullchain1.pem',
+                 purge.LETSENCRYPT / 'renewal' / f'{name}.conf',
+                 purge.GIT / name / 'config'):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('x')
     return site
@@ -97,7 +102,7 @@ def check(condition, message):
 def remaining(site):
     name = site['linux_user']
     found = [p for p in purge.ROOT.glob(name + '.*')]
-    for root in (purge.UNITS, purge.TMPFILES, purge.RUN, purge.BASE / 'php', purge.CONTAINER_UNITS, purge.ETC, purge.GIT):
+    for root in (purge.UNITS, purge.TMPFILES, purge.RUN, purge.BASE / 'php', purge.CONTAINER_UNITS, purge.ETC, purge.LETSENCRYPT, purge.GIT):
         found += [p for p in root.rglob('*') if re.search(re.escape(name) + r'(?![0-9])', str(p)) and p.is_file()]
     return found
 

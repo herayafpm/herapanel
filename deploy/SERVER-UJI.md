@@ -4,6 +4,18 @@
 
 Gunakan VM atau VPS Ubuntu 24.04 khusus dengan data sintetis dan akses operator yang sah. Jangan memakai server pelanggan atau database produksi. Jangan membuka panel ke internet: pilot panel dan situs uji hanya untuk lingkungan internal sebagaimana dijelaskan di README.
 
+## Uji Cloudflare nyata (31 Desember 2026)
+
+Dijalankan di panel2 (OpenLiteSpeed, 1 vCPU/4 GB) dengan zona Cloudflare nyata berstatus active dan subdomain situs uji `uji.<domain>`:
+
+- Situs uji sementara dibuat lewat panel, lalu `dns_setup` menghubungkan token API nyata (izin DNS:Edit; Zone:Read tersedia). Token disimpan di `/etc/hera/hp_panel_6.ini` root 0600, profil JSON 0600 tanpa token; token tidak muncul di `/api/me`, hasil operasi, SQLite panel, atau jurnal. Penerimaan `Zone -> Zone -> Read` opsional tetap sesuai desain.
+- `dns` menerbitkan record A panel2 (proxy nonaktif, komentar `hera:hp_panel_6`), jawaban DoH publik cocok; publikasi ulang idempoten. `dns_list`/`dns_change` menambah, mengubah, dan menghapus TXT; nama di luar domain, IP privat, CNAME berdampingan, dan TXT berproxy ditolak; record TXT asing tanpa komentar hanya-baca dan tidak dapat diubah/dihapus. Record asing dihapus manual setelah verifikasi, zona kembali bersih.
+- `https` menerbitkan sertifikat Let's Encrypt nyata via DNS-01 (issuer Let's Encrypt, SAN domain uji, `fullchain.pem`/`privkey.pem` 0640 root:hera-nginx, listener lokal 18443 mengembalikan HTTP 200 dengan verifikasi klien); percobaan ulang mempertahankan sertifikat.
+- Reconnect dengan `proxied=true`: `dns` menolak A lama yang belum diproxy (tidak ditimpa); update A lewat editor menjadi proxied berhasil, publikasi ulang idempoten, HTTPS tetap; DoH publik mengembalikan IP Cloudflare, bukan IP panel2. Akses HTTP lewat proxy belum diuji karena origin publik tidak dibuka.
+- Hapus situs permanen (`now=true`): record bertanda situs terhapus di Cloudflare, `.ini`/`.json` dan situs/akun hilang, zona kosong. Ditemukan sisa lineage Certbot (`/etc/letsencrypt/live|archive|renewal`) yang tidak ikut terhapus; `lab/sitepurge.py` diperbaiki untuk membersihkannya dan `tests/site-purge.py` menguji pembersihan tersebut; sisa lineage pada pengujian live dibersihkan dengan `certbot delete`.
+- Catatan host: permintaan API Cloudflare dari panel2 sempat menggantung di SYN-SENT karena rute IPv6 tidak berfungsi; `/etc/gai.conf` diberi `precedence ::ffff:0:0/96 100` agar IPv4 diutamakan. Setelah itu seluruh alur lulus.
+- Batasan: belum diuji beban/rate limit Cloudflare, token tanpa Zone:Read di API nyata, pengalihan HTTP publik, pemulihan IP pengunjung asli di balik proxy, atau penerapan di VPS utama. Detail di [CLOUDFLARE.md](CLOUDFLARE.md).
+
 ## Hasil VPS uji 21 Desember 2026
 
 VPS Ubuntu 24.04 x86-64, 1 vCPU dan 4 GB RAM berhasil menjalankan lab dengan cgroup v2 dan AppArmor aktif. Source yang diuji berasal dari commit `16edec3` ditambah perubahan working tree, termasuk perbaikan ID situs. Sebanyak 26 tes Rust lulus. Tiga situs demo lulus pemeriksaan HTTP, isolasi, kuota dan volume; uji operasi file serta penghapusan dan pembatalan Native/Container juga lulus. Satu permintaan awal penjadwalan hapus menghasilkan HTTP 500; permintaan ulang dan rangkaian fixture baru lulus, tetapi penyebab awal belum diketahui.
@@ -30,7 +42,7 @@ VPS uji yang sama (Ubuntu 24.04.5, RAM 3915 MiB) dipakai untuk validasi lanjutan
 - **Reboot VPS**: setelah `systemctl reboot`, layanan panel, agen, monitor, database, situs, phpMyAdmin, mail, webmail, admin mail, spamd, dan spamass-milter kembali aktif; panel/manifest/situs HTTP/situs HTTPS/webmail/phpMyAdmin merespons 200. Panel dan seluruh data uji (termasuk situs 5, modul mail, PowerDNS, dan sertifikat) tetap berada di VPS uji.
 - **Profil RAM 1-2 GB (batas kernel pada VPS nyata)**: VPS yang sama di-boot dengan parameter kernel `mem=1024M` lalu `mem=2048M` setelah layanan tambahan (mail, Roundcube, PowerDNS, situs 5) dinonaktifkan sementara. Pada `mem=1024M`, `MemTotal` 895 MiB, `sysinfo.profile()` = `compact`, MariaDB dibangkitkan dengan `max_connections=12`/`innodb-buffer-pool-size=32M`, FPM situs `pm.max_children=1`, OPcache `16M`/`max_accelerated_files=2000`, monitor interval 30 detik; panel, manifest, situs, dan phpMyAdmin merespons 200; peralihan PHP 8.3.37 -> 8.4.28 -> 8.3.37 berhasil; `MemAvailable` akhir sekitar 439 MiB dan tidak ada OOM kernel. Pada `mem=2048M`, `MemTotal` 1902 MiB, profil `light`, MariaDB `max_connections=16`/`pool 64M`, FPM `pm.max_children=2`, OPcache `32M`/`5000`, monitor 20 detik; panel, situs, phpMyAdmin, dan peralihan PHP yang sama lulus; `MemAvailable` sekitar 1436 MiB, tanpa OOM. Boot kemudian dikembalikan ke RAM 4 GB (3915 MiB), konfigurasi standard dibangkitkan ulang, layanan tambahan diaktifkan lagi, dan panel/situs 3/situs 5 HTTPS/webmail/phpMyAdmin kembali 200.
 
-Yang tetap belum tervalidasi: PWA yang dipasang di perangkat mobile fisik (Chrome Windows fisik dan emulator Android 14 sudah diverifikasi standalone pada pembaruan 27 Desember 2026 di bawah), integrasi GitHub/Cloudflare dengan kredensial akun nyata, dan audit independen. Sudo tanpa sandi sementara masih dipakai untuk pengujian. VPS kedua kemudian di-upgrade ke 2 GB dan restore seluruh state panel lintas host diuji pada bagian berikutnya.
+Yang tetap belum tervalidasi: PWA yang dipasang di perangkat mobile fisik (Chrome Windows fisik dan emulator Android 14 sudah diverifikasi standalone pada pembaruan 27 Desember 2026 di bawah), integrasi GitHub dengan kredensial akun nyata (Cloudflare diuji 31 Desember 2026, lihat bagian atas), dan audit independen. Sudo tanpa sandi sementara masih dipakai untuk pengujian. VPS kedua kemudian di-upgrade ke 2 GB dan restore seluruh state panel lintas host diuji pada bagian berikutnya.
 
 ## VPS kedua (1 core/1 GB) dan restore lintas host 26 Desember 2026
 
@@ -42,7 +54,7 @@ VPS kedua terpisah: `panel2` / `203.0.113.11`, Ubuntu 24.04.5 x86_64, 1 core, RA
 - **Upgrade RAM 1 GB -> 2 GB**: RAM fisik VPS kedua dinaikkan sehingga `MemTotal` menjadi 1968 MiB dan `sysinfo.profile()` menjadi `light`. Konfigurasi compact dari boot 1 GB tidak otomatis berubah; runtime diterapkan ulang: MariaDB 16 koneksi/pool 64M, phpMyAdmin 2 worker, situs 5 FPM 2 worker, OPcache 32M/5000, agen 2 worker, monitor 20 detik. Semua layanan aktif, panel dan situs 5 merespons 200, RAM terpakai sekitar 445 MiB dengan 1522 MiB tersedia; swap 2 GB tetap terpasang.
 - **Bug default PHP**: deploy situs baru memilih versi enabled terkecil; setelah 8.2 ditambahkan, situs baru mendapat 8.2. Query diperbaiki agar memilih 8.3 bila aktif, lalu versi enabled tertinggi. Ini ditemukan saat site baru panel2 mendapat 8.2 sementara sumber 8.3.
 
-Setelah upgrade RAM 1 GB -> 2 GB di atas, profil fisik 2 GB juga teruji. Belum divalidasi pada bagian ini: audit independen dan integrasi GitHub/Cloudflare dengan kredensial nyata; lihat bagian berikutnya untuk restore seluruh state panel.
+Setelah upgrade RAM 1 GB -> 2 GB di atas, profil fisik 2 GB juga teruji. Belum divalidasi pada bagian ini: audit independen dan integrasi GitHub dengan kredensial nyata (Cloudflare diuji 31 Desember 2026); lihat bagian berikutnya untuk restore seluruh state panel.
 
 ## Restore seluruh state panel lintas host 26 Desember 2026
 
