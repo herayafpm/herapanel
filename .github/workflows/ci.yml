@@ -40,6 +40,7 @@ jobs:
           node tests/security-hardening.cjs
           node tests/mfa.cjs
           node tests/config.cjs
+          node tests/github-config.cjs
           node tests/https.cjs
           node tests/hooks.cjs
           node tests/staging.cjs

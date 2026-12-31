@@ -80,24 +80,103 @@ pub struct Request {
     action: String,
     site: Option<i64>,
     repo_id: Option<u64>,
+    client_id: Option<String>,
+    app_slug: Option<String>,
 }
 
-fn client_id() -> Option<String> {
-    std::env::var("HERA_GITHUB_CLIENT_ID").ok().filter(|id| {
-        (8..=100).contains(&id.len())
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+fn valid_client_id(value: &str) -> bool {
+    (8..=100).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn valid_app_slug(value: &str) -> bool {
+    (1..=100).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn env_client_id() -> Option<String> {
+    std::env::var("HERA_GITHUB_CLIENT_ID")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| valid_client_id(value))
+}
+
+fn env_app_slug() -> Option<String> {
+    std::env::var("HERA_GITHUB_APP_SLUG")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| valid_app_slug(value))
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Settings {
+    client_id: String,
+    app_slug: String,
+}
+
+fn settings(db: &Connection) -> Result<Settings> {
+    let saved: Option<(String, String)> = db
+        .query_row(
+            "SELECT client_id,app_slug FROM github_settings WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| ERR)?;
+    let (saved_client_id, saved_app_slug) = saved.unwrap_or_default();
+    let saved_client_id = saved_client_id.trim();
+    let saved_app_slug = saved_app_slug.trim();
+    let client_id = if saved_client_id.is_empty() {
+        env_client_id().unwrap_or_default()
+    } else if valid_client_id(saved_client_id) {
+        saved_client_id.to_owned()
+    } else {
+        return Err((Code::BAD_REQUEST, "Client ID GitHub tidak valid."));
+    };
+    let app_slug = if saved_app_slug.is_empty() {
+        env_app_slug().unwrap_or_default()
+    } else if valid_app_slug(saved_app_slug) {
+        saved_app_slug.to_owned()
+    } else {
+        return Err((Code::BAD_REQUEST, "Slug GitHub App tidak valid."));
+    };
+    Ok(Settings {
+        client_id,
+        app_slug,
     })
 }
 
-fn app_slug() -> Option<String> {
-    std::env::var("HERA_GITHUB_APP_SLUG").ok().filter(|slug| {
-        (1..=100).contains(&slug.len())
-            && slug
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    })
+fn save_settings(db: &Connection, client_id: &str, app_slug: &str) -> Result<Settings> {
+    let client_id = client_id.trim();
+    let app_slug = app_slug.trim();
+    if client_id.is_empty() && app_slug.is_empty() {
+        db.execute("DELETE FROM github_settings WHERE id=1", [])
+            .map_err(|_| ERR)?;
+    } else {
+        if client_id.is_empty() || app_slug.is_empty() {
+            return Err((
+                Code::BAD_REQUEST,
+                "Client ID dan App slug harus diisi bersamaan.",
+            ));
+        }
+        if !valid_client_id(client_id) {
+            return Err((Code::BAD_REQUEST, "Client ID GitHub tidak valid."));
+        }
+        if !valid_app_slug(app_slug) {
+            return Err((Code::BAD_REQUEST, "Slug GitHub App tidak valid."));
+        }
+        db.execute(
+            "INSERT INTO github_settings(id,client_id,app_slug,updated) VALUES(1,?,?,unixepoch())
+             ON CONFLICT(id) DO UPDATE SET client_id=excluded.client_id,app_slug=excluded.app_slug,updated=unixepoch()",
+            params![client_id, app_slug],
+        )
+        .map_err(|_| ERR)?;
+    }
+    settings(db)
 }
 
 fn repo_name(name: &str) -> bool {
@@ -181,6 +260,22 @@ fn flow_view(flow: Option<Flow>) -> Value {
         Some(Flow::Connected { login, .. }) => json!({"state":"connected", "login":login}),
         None => json!({"state":"disconnected"}),
     }
+}
+
+fn status_view(flow: Option<Flow>, settings: &Settings) -> Value {
+    let mut view = flow_view(flow);
+    view["configured"] = json!(!settings.client_id.is_empty());
+    view["client_id"] = json!(settings.client_id);
+    view["app_slug"] = json!(settings.app_slug);
+    view["install_url"] = json!(if settings.app_slug.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "https://github.com/apps/{}/installations/new",
+            settings.app_slug
+        ))
+    });
+    view
 }
 
 async fn start(state: &Db, key: &str, id: &str) -> Result<Value> {
@@ -487,52 +582,85 @@ pub async fn handle(
         forget(&key);
         return Err(error);
     }
-    let id = client_id();
-    let result = match input.action.as_str() {
+    let action = input.action.as_str();
+    let result = match action {
         "status" => {
-            let mut view = flow_view(current(&key)?);
-            view["configured"] = json!(id.is_some());
-            view["install_url"] =
-                json!(app_slug()
-                    .map(|slug| format!("https://github.com/apps/{slug}/installations/new")));
-            view
+            let current_settings = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                settings(&guard.0)?
+            };
+            status_view(current(&key)?, &current_settings)
+        }
+        "save_settings" => {
+            let client_id = input.client_id.clone().unwrap_or_default();
+            let app_slug = input.app_slug.clone().unwrap_or_default();
+            let actor_id = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                let actor = actor(&guard.0, &key)?;
+                save_settings(&guard.0, &client_id, &app_slug)?;
+                actor.id
+            };
+            flows().lock().map_err(|_| ERR)?.clear();
+            crate::log::event(
+                "info",
+                "security.management",
+                json!({"action": "github_settings", "kind": "github", "actor": actor_id}),
+            );
+            let current_settings = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                settings(&guard.0)?
+            };
+            status_view(None, &current_settings)
         }
         "disconnect" => {
-            flows().lock().map_err(|_| ERR)?.remove(&key);
-            json!({"state":"disconnected"})
-        }
-        "start" => start(&state, &key, id.as_deref().ok_or(NOT_CONNECTED)?).await?,
-        "poll" => poll(&state, &key, id.as_deref().ok_or(NOT_CONNECTED)?).await?,
-        "repositories" => repositories(&state, &key).await?,
-        "connect" => {
-            let site = input
-                .site
-                .filter(|n| *n > 0 && *n < 1_000_000_000_000)
-                .ok_or(INVALID)?;
-            let repo_id = input.repo_id.ok_or(INVALID_REPO)?;
-            let Some(Flow::Connected {
-                token,
-                repos,
-                listed: Some(listed),
-                ..
-            }) = current(&key)?
-            else {
-                return Err(NOT_CONNECTED);
+            let current_settings = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                settings(&guard.0)?
             };
-            if listed.elapsed() > Duration::from_secs(300) {
-                return Err(EXPIRED);
-            }
-            let repo = repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .ok_or(INVALID_REPO)?;
-            if repo.size_kib > 262_144 {
-                return Err((Code::BAD_REQUEST, "Repositori melebihi batas ukuran."));
-            }
-            connect_agent(site, &key, repo, &token).await?;
-            json!({"state":"linked", "repository":repo.name, "branch":repo.branch})
+            flows().lock().map_err(|_| ERR)?.remove(&key);
+            status_view(None, &current_settings)
         }
-        _ => return Err(INVALID),
+        _ => {
+            let current_settings = {
+                let guard = state.lock().map_err(|_| ERR)?;
+                settings(&guard.0)?
+            };
+            let id = Some(current_settings.client_id.clone()).filter(|value| !value.is_empty());
+            match action {
+                "start" => start(&state, &key, id.as_deref().ok_or(NOT_CONNECTED)?).await?,
+                "poll" => poll(&state, &key, id.as_deref().ok_or(NOT_CONNECTED)?).await?,
+                "repositories" => repositories(&state, &key).await?,
+                "connect" => {
+                    let site = input
+                        .site
+                        .filter(|n| *n > 0 && *n < 1_000_000_000_000)
+                        .ok_or(INVALID)?;
+                    let repo_id = input.repo_id.ok_or(INVALID_REPO)?;
+                    let Some(Flow::Connected {
+                        token,
+                        repos,
+                        listed: Some(listed),
+                        ..
+                    }) = current(&key)?
+                    else {
+                        return Err(NOT_CONNECTED);
+                    };
+                    if listed.elapsed() > Duration::from_secs(300) {
+                        return Err(EXPIRED);
+                    }
+                    let repo = repos
+                        .iter()
+                        .find(|repo| repo.id == repo_id)
+                        .ok_or(INVALID_REPO)?;
+                    if repo.size_kib > 262_144 {
+                        return Err((Code::BAD_REQUEST, "Repositori melebihi batas ukuran."));
+                    }
+                    connect_agent(site, &key, repo, &token).await?;
+                    json!({"state":"linked", "repository":repo.name, "branch":repo.branch})
+                }
+                _ => return Err(INVALID),
+            }
+        }
     };
     Ok(Json(result))
 }
@@ -556,6 +684,55 @@ mod tests {
         }
         assert!(token_ok("ghu_1234567890123"));
         assert!(!token_ok("bad\nheader"));
+    }
+
+    #[test]
+    fn settings_validate_persist_and_clear() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        let saved = save_settings(&db, "  Iv1.abc12345  ", " herapanel-github ").unwrap();
+        assert_eq!(saved.client_id, "Iv1.abc12345");
+        assert_eq!(saved.app_slug, "herapanel-github");
+        assert_eq!(settings(&db).unwrap(), saved);
+        assert_eq!(
+            save_settings(&db, "short", "valid-slug").unwrap_err().0,
+            Code::BAD_REQUEST
+        );
+        assert_eq!(
+            save_settings(&db, "Iv1.abc12345", "Bad Slug")
+                .unwrap_err()
+                .0,
+            Code::BAD_REQUEST
+        );
+        assert_eq!(
+            save_settings(&db, "Iv1.abc12345", "").unwrap_err().0,
+            Code::BAD_REQUEST
+        );
+        assert_eq!(settings(&db).unwrap().client_id, "Iv1.abc12345");
+        save_settings(&db, "  ", "  ").unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM github_settings", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn status_view_exposes_only_public_app_settings() {
+        let view = status_view(
+            None,
+            &Settings {
+                client_id: "Iv1.abc12345".into(),
+                app_slug: "herapanel-github".into(),
+            },
+        );
+        assert_eq!(view["configured"], true);
+        assert_eq!(view["client_id"], "Iv1.abc12345");
+        assert_eq!(view["app_slug"], "herapanel-github");
+        assert_eq!(
+            view["install_url"],
+            "https://github.com/apps/herapanel-github/installations/new"
+        );
+        assert_eq!(view["state"], "disconnected");
     }
 
     #[test]

@@ -12,15 +12,11 @@ Fitur ini untuk admin pada panel Linux dengan agen provisioning aktif. Panel men
 
 ## Konfigurasi panel
 
-Setelah versi panel dan agen yang memuat fitur ini dipasang, tambahkan drop-in systemd pada server, misalnya dengan `sudo systemctl edit hera-panel`:
+Admin dapat mengisi konfigurasi GitHub App langsung dari panel: buka situs yang sudah siap, lalu **Kelola → Git → Pengaturan GitHub App**. Isi **Client ID** dan **App slug**, kemudian klik **Simpan pengaturan GitHub**. Nilai disimpan di tabel `github_settings` pada database panel dan langsung dipakai tanpa restart; mengosongkan kedua isian menghapus nilai panel dan kembali memakai environment server bila ada.
 
-```ini
-[Service]
-Environment=HERA_GITHUB_CLIENT_ID=ISI_CLIENT_ID
-Environment=HERA_GITHUB_APP_SLUG=ISI_SLUG
-```
+Alternatif untuk operator headless: isi `HERA_GITHUB_CLIENT_ID` dan `HERA_GITHUB_APP_SLUG` lewat drop-in systemd `sudo systemctl edit hera-panel`, lalu restart panel saat tidak ada pekerjaan aktif. Nilai dari panel lebih diprioritaskan daripada environment; restart memutus sesi GitHub sementara. Jangan mengisi client secret atau private key karena alur device flow yang sekarang tidak membutuhkannya.
 
-Ganti kedua nilai dengan milik aplikasi, simpan, kemudian jalankan `sudo systemctl restart hera-panel` saat tidak ada pekerjaan yang memerlukan panel. Restart memutus sesi GitHub sementara. Instruksi ini belum memasang versi baru pada VPS; gunakan prosedur pembaruan yang sesuai setelah siap.
+Pengaturan ini ikut tercadang dalam snapshot state panel (`/var/lib/hera-panel/data/hera.db`).
 
 ## Gunakan
 

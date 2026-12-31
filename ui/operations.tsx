@@ -1163,7 +1163,7 @@ export function Operations({
           <>
             <h3>{t("Publikasi Git")}</h3>
             <p>{t("Rilis aktif ·")} {info?.release || t("Bawaan")}</p>
-            <GitHubConnect site={site.id} linked={!!info?.git} onBusy={wait} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
+            <GitHubConnect site={site.id} admin={admin} linked={!!info?.git} onBusy={wait} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
             {!info?.git ? (
               <p>{t("Mirror Git belum dikonfigurasi di server.")}</p>
             ) : (
