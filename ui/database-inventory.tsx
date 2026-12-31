@@ -265,7 +265,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     return <section className="workspace-card database-inventory" aria-labelledby="database-users-title">
       <div className="row between database-heading">
         <div><h1 id="database-users-title"><span className="title-icon"><Icon name="users" /></span><span>{t("Pengguna database")}</span></h1><p>{site?.domain || `#${usersSite}`} · <code>{`hp_panel_${usersSite}`}</code></p></div>
-        <button type="button" className="icon-action" title={t("Kembali ke database")} aria-label={t("Kembali ke database")} onClick={() => { resetUserForm(); setUsersSite(null); }}><Icon name="arrow" /></button>
+        <button type="button" className="secondary with-icon" onClick={() => { resetUserForm(); setUsersSite(null); }}><Icon name="arrow" /><span>{t("Kembali ke database")}</span></button>
       </div>
       <p className="database-note">{t("Kelola pengguna MariaDB tambahan untuk database utama dan database tambahan situs yang dipilih. Maksimal 5 pengguna. Kata sandi tidak disimpan atau ditampilkan oleh panel.")}</p>
       {userError && <p className="database-error" role="alert">{t(userError)}</p>}
@@ -332,7 +332,7 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     return <section className="workspace-card database-inventory" aria-labelledby="database-objects-title">
       <div className="row between database-heading">
         <div><h1 id="database-objects-title"><span className="title-icon"><Icon name="database" /></span><span>{t("Tabel dan view")}</span></h1><p>{site?.domain || `#${detailSite}`}</p></div>
-        <button type="button" className="icon-action" title={t("Kembali ke database")} aria-label={t("Kembali ke database")} onClick={() => setDetailSite(null)}><Icon name="arrow" /></button>
+        <button type="button" className="secondary with-icon" onClick={() => setDetailSite(null)}><Icon name="arrow" /><span>{t("Kembali ke database")}</span></button>
       </div>
       {!result?.items ? <p className="database-empty">{t("Hasil pemeriksaan tidak tersedia.")}</p> : <>
         <p className="database-note">{t("Hasil pemeriksaan pada {time}. Ukuran adalah perkiraan MariaDB; daftar ini hanya untuk melihat metadata.", { time: stamp(result.time) })}</p>
@@ -353,8 +353,8 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
     <div className="row between database-heading">
       <div><h1 id="database-inventory-title"><span className="title-icon"><Icon name="database" /></span><span>{t("Database situs")}</span></h1><p>{t("Inventaris database bawaan berdasarkan situs yang dapat Anda lihat.")}</p></div>
       <div className="row">
-        {phpmyadmin && <button type="button" className="icon-action" title={t("Buka phpMyAdmin")} aria-label={t("Buka phpMyAdmin")} onClick={() => window.open(phpmyadmin, "_blank", "noopener,noreferrer")}><Icon name="external" /></button>}
-        <button type="button" className="icon-action" title={t("Kembali ke daftar")} aria-label={t("Kembali ke daftar")} onClick={close}><Icon name="arrow" /></button>
+        {phpmyadmin && <button type="button" className="secondary with-icon" onClick={() => window.open(phpmyadmin, "_blank", "noopener,noreferrer")}><Icon name="external" /><span>{t("Buka phpMyAdmin")}</span></button>}
+        <button type="button" className="secondary with-icon" onClick={close}><Icon name="arrow" /><span>{t("Kembali ke daftar")}</span></button>
       </div>
     </div>
     <p className="database-note">{t("Nama berasal dari konfigurasi situs. Pemilik situs dan admin dapat memeriksa MariaDB serta mengelola pengguna database tambahan; membuat database baru atau phpMyAdmin belum tersedia.")}</p>
@@ -375,10 +375,10 @@ export function DatabaseInventory({ sites, admin, actorId, phpmyadmin, close, ba
         <div className="database-item-status">
           <small>{t("Status situs")}</small>
           <strong>{site.blocked || site.paused ? t("Ditangguhkan") : site.deletePhase ? t("Dalam penghapusan") : site.state === "ready" ? t("Siap") : site.state === "failed" ? t("Gagal") : site.state ? t("Diproses") : t("Belum diterapkan")}</strong>
-          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="icon-action" title={t("Periksa database ") + (site.domain || `#${site.id}`)} aria-label={t("Periksa database ") + (site.domain || `#${site.id}`)} disabled={checking !== null} onClick={() => void inspect(site)}><Icon name={checking === site.id ? "refresh" : "search"} /></button>}
-          {(admin || site.ownerId === actorId) && inspections[site.id]?.present && inspections[site.id]?.items && <button type="button" className="icon-action" title={t("Lihat tabel ") + (site.domain || `#${site.id}`)} aria-label={t("Lihat tabel ") + (site.domain || `#${site.id}`)} onClick={() => { setObjectQuery(""); setDetailSite(site.id); }}><Icon name="eye" /></button>}
-          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="icon-action" title={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} aria-label={t("Kelola pengguna database ") + (site.domain || `#${site.id}`)} onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserExtraPrivileges({}); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); setExtras(null); setExtraSuffix(""); setExtraError(""); setExtraStatus(""); void loadUsers(site.id); void loadExtras(site.id); }}><Icon name="users" /></button>}
-          {admin && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="icon-action" title={t("Backup situs")} aria-label={t("Backup situs")} disabled={checking !== null} onClick={() => backup(site)}><Icon name="backup" /></button>}
+          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="secondary with-icon" disabled={checking !== null} onClick={() => void inspect(site)}><Icon name={checking === site.id ? "refresh" : "search"} /><span>{checking === site.id ? t("Memeriksa…") : t("Periksa database")}</span></button>}
+          {(admin || site.ownerId === actorId) && inspections[site.id]?.present && inspections[site.id]?.items && <button type="button" className="secondary with-icon" onClick={() => { setObjectQuery(""); setDetailSite(site.id); }}><Icon name="eye" /><span>{t("Lihat tabel")}</span></button>}
+          {(admin || site.ownerId === actorId) && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="secondary with-icon" onClick={() => { setEditingUser(""); setUserSuffix(""); setUserPassword(""); setUserPrivilege("write"); setUserExtraPrivileges({}); setUserError(""); setUserStatus(""); setUsers(null); setUsersSite(site.id); setExtras(null); setExtraSuffix(""); setExtraError(""); setExtraStatus(""); void loadUsers(site.id); void loadExtras(site.id); }}><Icon name="users" /><span>{t("Pengguna database")}</span></button>}
+          {admin && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase && <button type="button" className="secondary with-icon" disabled={checking !== null} onClick={() => backup(site)}><Icon name="backup" /><span>{t("Backup situs")}</span></button>}
         </div>
       </article>)}
     </div>

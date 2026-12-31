@@ -2494,6 +2494,31 @@ aside nav button { transition: none; }
       @media (max-width: 600px) {
         .account-workspace .account-tile { min-height: 92px; padding: 10px 6px !important; }
       }
+      .with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+      .with-icon svg { width: 15px; height: 15px; flex-shrink: 0; }
+      .ops .with-icon, .workspace-card .with-icon, .database-inventory .with-icon { width: auto; }
+      .account-workspace .account-nav { padding: 8px; gap: 8px; }
+      .account-workspace .account-nav button { width: auto; padding: 0 12px !important; gap: 7px; }
+      .account-workspace .account-nav button span { font-size: 12px; font-weight: 600; white-space: nowrap; }
+      .account-workspace .account-section { margin-top: 18px; }
+      .account-workspace .account-section-head { gap: 14px; }
+      .account-workspace .account-section-head h3 { gap: 9px; }
+      .account-workspace .account-section .workspace-card { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin: 0; max-width: none; box-shadow: none; }
+      .account-workspace .account-section .database-inventory { margin: 0; max-width: none; }
+      .account-workspace .account-site-list { gap: 12px; }
+      .account-workspace .account-site-row { padding: 15px 16px; gap: 14px; }
+      .account-workspace .account-tile { gap: 9px; }
+      .account-workspace .account-plain-card { padding: 20px; }
+      .account-workspace .account-section-head .with-icon { flex-shrink: 0; }
+      .account-workspace .github-actions, .account-workspace .github-code { gap: 10px; margin: 12px 0; }
+      .github-connect h2, .github-connect h3 { display: flex; align-items: center; gap: 9px; }
+      .github-connect h2 svg, .github-connect h3 svg { width: 22px; height: 22px; flex-shrink: 0; }
+      .list .tools button.with-icon { width: auto; padding: 7px 11px; border: 1px solid var(--line); background: var(--paper); }
+      .list .tools button.with-icon:hover:not(:disabled) { border-color: var(--blue); background: var(--soft); color: var(--blue); }
+      @media (max-width: 600px) {
+        .account-workspace .account-nav { flex-wrap: nowrap; overflow-x: auto; }
+        .account-workspace .account-nav button { flex: 0 0 auto; }
+      }
 </style>
   </head>
   <body>

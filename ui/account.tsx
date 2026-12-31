@@ -109,7 +109,7 @@ export function AccountWorkspace({
   const sections: { id: Section; label: string; icon: string }[] = [
     { id: "overview", label: t("Ringkasan akun"), icon: "home" },
     { id: "sites", label: t("Situs web"), icon: "globe" },
-    ...(canGitHub ? [{ id: "github" as const, label: t("GitHub"), icon: "code" }] : []),
+    ...(canGitHub ? [{ id: "github" as const, label: t("GitHub"), icon: "github" }] : []),
     ...(linux ? [{ id: "database" as const, label: t("Database"), icon: "database" }] : []),
     ...(canMail ? [{ id: "email" as const, label: t("Email internal"), icon: "mail" }] : []),
     { id: "backup", label: t("Backup"), icon: "backup" },
@@ -147,6 +147,7 @@ export function AccountWorkspace({
         onClick={() => onSection(item.id)}
       >
         <Icon name={item.icon} />
+        <span>{item.label}</span>
       </button>)}
     </nav>
 
@@ -174,7 +175,7 @@ export function AccountWorkspace({
     {active === "sites" && <section className="account-section" aria-label={t("Situs web")}>
       <div className="account-section-head">
         <div><h3><span className="title-icon"><Icon name={activeMeta.icon} /></span><span>{t("Situs web")}</span></h3><p>{t("Situs yang dikelola oleh akun ini.")}</p></div>
-        {(admin || account.id === actorId) && <button type="button" className="icon-action primary" title={t("Tambah situs")} aria-label={t("Tambah situs")} onClick={onAddSite}><Icon name="plus" /></button>}
+        {(admin || account.id === actorId) && <button type="button" className="primary with-icon" onClick={onAddSite}><Icon name="plus" /><span>{t("Tambah situs")}</span></button>}
       </div>
       {!sites.length && <p className="database-empty">{t("Belum ada situs.")}</p>}
       <div className="account-site-list">
@@ -195,7 +196,7 @@ export function AccountWorkspace({
               </small>}
             </div>
             <div className="tools">
-              {ready && <button type="button" className="icon-action" title={t("Kelola situs")} aria-label={t("Kelola situs")} onClick={() => onOpenSite(site.id, admin ? 0 : 1)}><Icon name="arrow" /></button>}
+              {ready && <button type="button" className="secondary with-icon" onClick={() => onOpenSite(site.id, admin ? 0 : 1)}><Icon name="arrow" /><span>{t("Kelola situs")}</span></button>}
               {(admin || account.id === actorId) && !site.state && <button type="button" className="icon-action" title={t("Edit")} aria-label={t("Edit")} onClick={() => onEditSite(site)}><Icon name="edit" /></button>}
               {admin && !deleting && <button type="button" className="icon-action" title={off ? t("Aktifkan") : t("Tangguhkan")} aria-label={off ? t("Aktifkan") : t("Tangguhkan")} disabled={busy} onClick={() => onToggleSite(site)}><Icon name={off ? "check" : "lock"} /></button>}
               {admin && !deleting && <button type="button" className="icon-action danger" title={t("Hapus")} aria-label={t("Hapus")} onClick={() => onDeleteSite(site)}><Icon name="trash" /></button>}
@@ -236,7 +237,7 @@ export function AccountWorkspace({
         {sites.map((site) => <article className="account-site-row" key={site.id}>
           <div><b><Icon name="globe" /> {site.domain}</b><small>{site.state === "ready" ? t("Siap") : site.state || t("Belum diterapkan")}</small></div>
           <div className="tools">
-            <button type="button" className="icon-action" title={t("Buka backup situs")} aria-label={t("Buka backup situs")} disabled={site.state !== "ready" || !!site.blocked || !!site.paused || !!site.deletePhase} onClick={() => onOpenSite(site.id, 2)}><Icon name="backup" /></button>
+            <button type="button" className="secondary with-icon" disabled={site.state !== "ready" || !!site.blocked || !!site.paused || !!site.deletePhase} onClick={() => onOpenSite(site.id, 2)}><Icon name="backup" /><span>{t("Buka backup situs")}</span></button>
           </div>
         </article>)}
       </div>
@@ -264,9 +265,9 @@ export function AccountWorkspace({
           <div><dt>{t("Peran")}</dt><dd>{account.role === "reseller" ? t("Reseller") : t("Customer")}</dd></div>
           <div><dt>{t("Status")}</dt><dd>{suspended ? t("Ditangguhkan") : t("Aktif")}</dd></div>
         </dl>
-        {account.id === actorId && <div className="row">
-          <button type="button" className="icon-action" title={t("Ubah kata sandi")} aria-label={t("Ubah kata sandi")} onClick={onOpenPassword}><Icon name="key" /></button>
-          <button type="button" className="icon-action" title={t("Verifikasi dua faktor")} aria-label={t("Verifikasi dua faktor")} onClick={onOpenMfa}><Icon name="shield" /></button>
+        {account.id === actorId && <div className="row account-user-actions">
+          <button type="button" className="secondary with-icon" onClick={onOpenPassword}><Icon name="key" /><span>{t("Ubah kata sandi")}</span></button>
+          <button type="button" className="secondary with-icon" onClick={onOpenMfa}><Icon name="shield" /><span>{t("Verifikasi dua faktor")}</span></button>
         </div>}
         {admin && <div className="row account-admin-actions">
           <button type="button" className="icon-action" title={t("Edit akun")} aria-label={t("Edit akun")} onClick={onEditAccount}><Icon name="edit" /></button>

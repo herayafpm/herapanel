@@ -1136,7 +1136,7 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {k === "account" && !customer && <button className="icon-action" title={t("Buka panel pelanggan")} aria-label={t("Buka panel pelanggan")} disabled={busy} onClick={() => void openPanelAs(x.id)}><Icon name="external" /></button>}
+                {k === "account" && !customer && <button className="secondary with-icon" disabled={busy} onClick={() => void openPanelAs(x.id)}><Icon name="external" /><span>{t("Buka panel pelanggan")}</span></button>}
                 {admin && me.linux && k === "site" && <button className="icon-action" title={x.state ? t("Kuota") : t("Terapkan di server")} aria-label={x.state ? t("Kuota") : t("Terapkan di server")} disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}><Icon name="settings" /></button>}
                 {!x.state && <button className="icon-action" title={t("Edit")} aria-label={t("Edit")} onClick={() => form({ kind: k, item: x })}><Icon name="edit" /></button>}
@@ -1301,8 +1301,8 @@ function Dashboard({
                 <Icon name="mail" /><span>{failures} {t("backup S3 gagal")}</span>
               </button>
             )}
-            {!loginAs && <button className="icon-action logout-btn" title={t("Keluar")} aria-label={t("Keluar")} onClick={() => request("logout", {})}>
-              <Icon name="logout" />
+            {!loginAs && <button className="secondary logout-btn with-icon" onClick={() => request("logout", {})}>
+              <Icon name="logout" /><span>{t("Keluar")}</span>
             </button>}
           </div>
         </header>

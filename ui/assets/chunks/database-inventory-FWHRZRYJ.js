@@ -1,1 +1,0 @@
-import{a}from"/assets/chunks/chunk-PCCZVLRB.js";import"/assets/chunks/chunk-OXFRPS5Z.js";import"/assets/chunks/chunk-FGC4HTDD.js";import"/assets/chunks/chunk-VRHNJOJF.js";export{a as DatabaseInventory};

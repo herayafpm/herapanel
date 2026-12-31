@@ -138,7 +138,7 @@ export function AccountGitHub({ account, accountName }: { account: number; accou
   return <section className="github-connect account-github">
     <div className="row between">
       <div>
-        <h2>{t("GitHub App akun")}</h2>
+        <h2><Icon name="github" /><span>{t("GitHub App akun")}</span></h2>
         <p>{t("GitHub App dan koneksi GitHub dikelola untuk akun {name}. Situs di akun ini memakai repositori dari koneksi tersebut.", { name: accountName })}</p>
       </div>
       {state?.state === "connected" && <span className="pill"><span className="dot" />{state.login}</span>}
@@ -148,8 +148,8 @@ export function AccountGitHub({ account, accountName }: { account: number; accou
       <h3>{t("Pengaturan GitHub App")}</h3>
       <p>{t("Buat GitHub App otomatis dari panel. GitHub akan membuka formulir berisi izin Contents read-only; klik Create GitHub App di GitHub. Setelah kembali, aktifkan Enable Device Flow di halaman pengaturan aplikasi. Client secret dan private key tidak diperlukan.")}</p>
       <div className="row between">
-        <button type="button" className="icon-action primary" title={t("Buat GitHub App otomatis")} aria-label={t("Buat GitHub App otomatis")} disabled={busy} onClick={() => void createApp()}><Icon name="plus" /></button>
-        <a className="icon-action" href="https://github.com/settings/apps/new" target="_blank" rel="noopener noreferrer" title={t("Buat manual di GitHub")} aria-label={t("Buat manual di GitHub")}><Icon name="external" /></a>
+        <button type="button" className="primary with-icon" disabled={busy} onClick={() => void createApp()}><Icon name="plus" /><span>{t("Buat GitHub App otomatis")}</span></button>
+        <a className="with-icon" href="https://github.com/settings/apps/new" target="_blank" rel="noopener noreferrer"><Icon name="external" /><span>{t("Buat manual di GitHub")}</span></a>
       </div>
       <p>{t("Isi Client ID dan App slug dari GitHub App milik akun ini. Device Flow dan Expire user authorization tokens harus aktif; izin cukup Contents read-only. Client secret dan private key tidak diperlukan.")}</p>
       <div className="github-settings-fields">
@@ -157,7 +157,7 @@ export function AccountGitHub({ account, accountName }: { account: number; accou
         <label>{t("App slug")}<input value={appSlug} autoComplete="off" maxLength={100} placeholder={t("contoh: herapanel-github")} onChange={(event) => setAppSlug(event.target.value)} /></label>
       </div>
       <div className="row between">
-        <button type="button" className="icon-action primary" title={t("Simpan pengaturan GitHub")} aria-label={t("Simpan pengaturan GitHub")} disabled={busy || !clientId.trim() || !appSlug.trim()} onClick={() => void saveSettings()}><Icon name="check" /></button>
+        <button type="button" className="primary with-icon" disabled={busy || !clientId.trim() || !appSlug.trim()} onClick={() => void saveSettings()}><Icon name="check" /><span>{t("Simpan pengaturan GitHub")}</span></button>
       </div>
     </div>
 
@@ -165,22 +165,22 @@ export function AccountGitHub({ account, accountName }: { account: number; accou
     {message && <p role="status">{message}</p>}
     {manifestDone && state?.app_slug && <div className="github-next">
       <p role="status">{t("GitHub App berhasil dibuat dan pengaturan disimpan. Satu langkah lagi: buka pengaturan aplikasi di GitHub, aktifkan Enable Device Flow, lalu kembali ke panel.")}</p>
-      <a className="icon-action" href={`https://github.com/settings/apps/${state.app_slug}`} target="_blank" rel="noopener noreferrer" title={t("Buka pengaturan aplikasi di GitHub")} aria-label={t("Buka pengaturan aplikasi di GitHub")}><Icon name="external" /></a>
+      <a className="with-icon" href={`https://github.com/settings/apps/${state.app_slug}`} target="_blank" rel="noopener noreferrer"><Icon name="external" /><span>{t("Buka pengaturan aplikasi di GitHub")}</span></a>
     </div>}
 
     {state && !state.configured && <p>{t("GitHub App belum dikonfigurasi untuk akun ini.")}</p>}
-    {state?.configured && state.state === "disconnected" && <button className="icon-action primary" title={t("Hubungkan akun GitHub")} aria-label={t("Hubungkan akun GitHub")} disabled={busy} onClick={() => void act({ action: "start" })}><Icon name="login" /></button>}
+    {state?.configured && state.state === "disconnected" && <button className="primary with-icon" disabled={busy} onClick={() => void act({ action: "start" })}><Icon name="login" /><span>{t("Hubungkan akun GitHub")}</span></button>}
     {state?.configured && state.state === "disconnected" && <p>{t("Token GitHub disimpan terenkripsi di database panel untuk akun ini. Jika token kedaluwarsa, hubungkan kembali.")}</p>}
     {state?.state === "starting" && <p role="status">{t("Menyiapkan koneksi GitHub…")}</p>}
     {state?.state === "pending" && <div className="github-code">
       <p>{t("Masukkan kode ini di GitHub untuk menyetujui koneksi:")}</p>
       <code>{state.user_code}</code>
-      <a className="icon-action" href={state.verification_uri} target="_blank" rel="noopener noreferrer" title={t("Buka GitHub")} aria-label={t("Buka GitHub")}><Icon name="external" /></a>
-      <button className="icon-action" title={t("Batalkan")} aria-label={t("Batalkan")} disabled={busy} onClick={() => void act({ action: "disconnect" })}><Icon name="x" /></button>
+      <a className="with-icon" href={state.verification_uri} target="_blank" rel="noopener noreferrer"><Icon name="external" /><span>{t("Buka GitHub")}</span></a>
+      <button className="secondary with-icon" disabled={busy} onClick={() => void act({ action: "disconnect" })}><Icon name="x" /><span>{t("Batalkan")}</span></button>
     </div>}
     {state?.state === "connected" && <div className="github-actions">
-      {state.install_url && <a className="icon-action" href={state.install_url} target="_blank" rel="noopener noreferrer" title={t("Pilih akses repositori di GitHub")} aria-label={t("Pilih akses repositori di GitHub")}><Icon name="external" /></a>}
-      <button className="icon-action danger" title={t("Putuskan sesi GitHub")} aria-label={t("Putuskan sesi GitHub")} disabled={busy} onClick={() => void act({ action: "disconnect" })}><Icon name="logout" /></button>
+      {state.install_url && <a className="with-icon" href={state.install_url} target="_blank" rel="noopener noreferrer"><Icon name="external" /><span>{t("Pilih akses repositori di GitHub")}</span></a>}
+      <button className="secondary with-icon danger" disabled={busy} onClick={() => void act({ action: "disconnect" })}><Icon name="logout" /><span>{t("Putuskan sesi GitHub")}</span></button>
     </div>}
     {state?.state === "connected" && <p>{t("Repositori dipilih saat membuka Kelola situs → Git. Koneksi GitHub berlaku untuk seluruh situs di akun ini.")}</p>}
   </section>;
@@ -224,7 +224,7 @@ export function GitHubConnect({ account, site, linked, onLinked, onBusy, onOpenA
 
   return <section className="github-connect">
     <div className="row between">
-      <div><h3>{t("Hubungkan GitHub")}</h3><p>{t("Pilih repositori milik akun yang diizinkan GitHub App untuk situs ini.")}</p></div>
+      <div><h3><Icon name="github" /><span>{t("Hubungkan GitHub")}</span></h3><p>{t("Pilih repositori milik akun yang diizinkan GitHub App untuk situs ini.")}</p></div>
       {state?.state === "connected" && <span className="pill"><span className="dot" />{state.login}</span>}
     </div>
     {error && <p role="alert">{t(error)}</p>}
@@ -232,12 +232,12 @@ export function GitHubConnect({ account, site, linked, onLinked, onBusy, onOpenA
     {!state && !error && <p role="status">{t("Memuat koneksi GitHub akun…")}</p>}
     {state && (!state.configured || state.state === "disconnected") && <>
       <p>{state.configured ? t("Hubungkan akun GitHub di workspace akun sebelum memilih repositori.") : t("GitHub App belum dikonfigurasi untuk akun pemilik situs ini.")}</p>
-      {onOpenAccount && <button type="button" className="icon-action" title={t("Buka GitHub akun")} aria-label={t("Buka GitHub akun")} onClick={() => onOpenAccount(account)}><Icon name="external" /></button>}
+      {onOpenAccount && <button type="button" className="secondary with-icon" onClick={() => onOpenAccount(account)}><Icon name="external" /><span>{t("Buka GitHub akun")}</span></button>}
     </>}
     {state?.state === "connected" && <>
       <div className="github-actions">
-        {state.install_url && <a className="icon-action" href={state.install_url} target="_blank" rel="noopener noreferrer" title={t("Pilih akses repositori di GitHub")} aria-label={t("Pilih akses repositori di GitHub")}><Icon name="external" /></a>}
-        <button className="icon-action" title={t("Muat repositori")} aria-label={t("Muat repositori")} disabled={busy} onClick={() => void act({ action: "repositories" })}><Icon name="refresh" /></button>
+        {state.install_url && <a className="with-icon" href={state.install_url} target="_blank" rel="noopener noreferrer"><Icon name="external" /><span>{t("Pilih akses repositori di GitHub")}</span></a>}
+        <button className="secondary with-icon" disabled={busy} onClick={() => void act({ action: "repositories" })}><Icon name="refresh" /><span>{t("Muat repositori")}</span></button>
       </div>
       {state.repositories && <>
         <label className="github-repo-label">{t("Repositori")}
@@ -248,8 +248,8 @@ export function GitHubConnect({ account, site, linked, onLinked, onBusy, onOpenA
         </label>
         {!state.repositories.length && <p>{t("Tidak ada repositori yang diizinkan. Periksa instalasi GitHub App.")}</p>}
         {state.truncated && <p>{t("Sebagian repositori tidak ditampilkan. Batasi akses GitHub App lalu muat ulang.")}</p>}
-        <button className="icon-action primary" title={linked ? t("Perbarui mirror") : t("Hubungkan repositori")} aria-label={linked ? t("Perbarui mirror") : t("Hubungkan repositori")} disabled={busy || !selected} onClick={() => void act({ action: "connect", site, repo_id: Number(selected) })}>
-          <Icon name={linked ? "refresh" : "check"} />
+        <button className="primary with-icon" disabled={busy || !selected} onClick={() => void act({ action: "connect", site, repo_id: Number(selected) })}>
+          <Icon name={linked ? "refresh" : "check"} /><span>{linked ? t("Perbarui mirror") : t("Hubungkan repositori")}</span>
         </button>
       </>}
       <p>{t("Koneksi akun dikelola di workspace akun. Untuk mengambil perubahan berikutnya, muat ulang repositori lalu perbarui mirror.")}</p>

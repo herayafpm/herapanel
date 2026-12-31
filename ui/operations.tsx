@@ -745,8 +745,8 @@ export function Operations({
             <h2>{site.domain}</h2>
           </div>
         </div>
-        <button className="icon-action back-button" title={t("Kembali ke daftar")} aria-label={t("Kembali ke daftar")} disabled={busy} onClick={exit}>
-          <Icon name="arrow" />
+        <button className="secondary back-button with-icon" disabled={busy} onClick={exit}>
+          <Icon name="arrow" /><span>{t("Kembali ke daftar")}</span>
         </button>
       </div>
       <div className="site-layout">
