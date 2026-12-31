@@ -752,7 +752,7 @@ export function Operations({
       </div>
       <div className="site-layout">
       <nav className="site-tools" aria-label={t("Alat situs")}>
-        {tabs.map((name, i) => (
+        {tabs.map((name, i) => ({ name, i })).filter(({ i }) => admin || (i !== 3 && i !== 4)).map(({ name, i }) => (
           <button
             key={name}
             disabled={busy}
@@ -1385,9 +1385,9 @@ export function Operations({
                 <button onClick={() => selectRestoreCopy(s)}>
                   {t("Pulihkan situs ke salinan")}
                 </button>
-                <button onClick={() => confirmRestore(s)}>
+                {admin && <button onClick={() => confirmRestore(s)}>
                   {t("Pulihkan penuh")}
-                </button>
+                </button>}
                 <button
                   onClick={() => {
                     confirmRestore(undefined);

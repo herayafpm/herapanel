@@ -7,6 +7,21 @@ import { createRoot } from "react-dom/client";
 import { Icon, Logo } from "./icons";
 import { useEditorDraft } from "./editorDraft";
 import { clearTabState } from "./tabState";
+const nativeFetch = window.fetch.bind(window);
+function loginAsToken(): string {
+  try { return window.sessionStorage.getItem("hera.as") || ""; } catch { return ""; }
+}
+window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const token = loginAsToken();
+  if (!token) return nativeFetch(input, init);
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const path = new URL(url, window.location.origin).pathname;
+  if (!path.startsWith("/api/")) return nativeFetch(input, init);
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  headers.set("X-Hera-Session", token);
+  return nativeFetch(input, { ...init, headers });
+}) as typeof window.fetch;
+
 const Operations = lazy(() => import("./operations").then((m) => ({ default: m.Operations })));
 const AccountWorkspace = lazy(() => import("./account").then((m) => ({ default: m.AccountWorkspace })));
 const MailSettings = lazy(() => import("./mail").then((m) => ({ default: m.MailSettings })));
@@ -196,9 +211,9 @@ type TabSnapshot = {
 };
 const MAX_TABS = 20;
 function routeAllowed(route: Route, me: Session): boolean {
-  if (route.name === "account-workspace") return !!route.account && me.accounts.some((account) => account.id === route.account);
-  if (route.name === "site" && me.role !== "customer") return false;
-  if (me.role === "customer" && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || route.name === "db-account" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
+  if (route.name === "account-workspace") return me.role === "customer" && route.account === me.id;
+  if (route.name === "site" || route.name === "panel") return false;
+  if (me.role === "customer" && (route.name === "account" || route.name === "plan" || route.name === "modules" || route.name === "db-account" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
   if (route.name === "mail" && !me.mail) return false;
   if (route.name === "modules" && !(me.role === "admin" && me.linux)) return false;
   if (route.name === "tools" && !me.linux) return false;
@@ -244,12 +259,43 @@ function App() {
     [mfa, needMfa] = useState(false),
     [showPassword, setShowPassword] = useState(false),
     [busy, wait] = useState(false),
-    [githubCallback, setGithubCallback] = useState(false);
+    [githubCallback, setGithubCallback] = useState(false),
+    [loginAs, setLoginAs] = useState(false);
   useEffect(() => {
-    api("me")
-      .then(set)
-      .catch((e) => error(e.message))
-      .finally(() => start(true));
+    let alive = true;
+    async function boot() {
+      const params = new URLSearchParams(window.location.search);
+      const link = params.get("login_as");
+      if (link) {
+        try {
+          const response = await nativeFetch("/api/login/as/exchange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Hera": "1" },
+            body: JSON.stringify({ token: link }),
+          });
+          if (!response.ok) throw Error();
+          const data = await response.json();
+          if (typeof data?.token !== "string" || data.token.length !== 40) throw Error();
+          window.sessionStorage.setItem("hera.as", data.token);
+          if (alive) setLoginAs(true);
+        } catch {
+          if (alive) error(t("Tautan login sebagai tidak valid atau kedaluwarsa."));
+        }
+        window.history.replaceState(null, "", "/#/home");
+      } else if (loginAsToken()) {
+        setLoginAs(true);
+      }
+      try {
+        const current = await api("me");
+        if (alive) set(current);
+      } catch (e) {
+        if (alive) error((e as Error).message);
+      } finally {
+        if (alive) start(true);
+      }
+    }
+    void boot();
+    return () => { alive = false; };
   }, []);
   useEffect(() => {
     if (!ready || !me || githubCallback || typeof window === "undefined") return;
@@ -336,7 +382,7 @@ function App() {
     </section>
   );
   return me ? (
-    <Dashboard me={me} set={set} passwordExit={(success) => { set(null); error(""); setNotice(success ? t("Kata sandi diperbarui. Silakan masuk kembali.") : t("Sesi panel berakhir.")); }} />
+    <Dashboard me={me} set={set} loginAs={loginAs} passwordExit={(success) => { set(null); error(""); setNotice(success ? t("Kata sandi diperbarui. Silakan masuk kembali.") : t("Sesi panel berakhir.")); }} />
   ) : (
     <div className="auth-page">
       <div className="auth-glow" aria-hidden="true" />
@@ -394,10 +440,12 @@ function Dashboard({
   me,
   set,
   passwordExit,
+  loginAs,
 }: {
   me: Session;
   set: (v: Session | null) => void;
   passwordExit: (success: boolean) => void;
+  loginAs: boolean;
 }) {
   const initialRoute = useRef(routeFromHash(typeof window === "undefined" ? "" : window.location.hash)).current;
   function editFromRoute(route: Route): Edit | null {
@@ -415,14 +463,17 @@ function Dashboard({
     ? me.sites.find((site) => site.id === initialRoute.site && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase) ?? null
     : null;
   const initialAccount = initialRoute.name === "db-account" ? me.accounts.find((a) => a.id === initialRoute.account) ?? null : null;
-  const initialWorkspace = initialRoute.name === "account-workspace" ? me.accounts.find((a) => a.id === initialRoute.account) ?? null : null;
+  const ownAccount = me.accounts.find((a) => a.id === me.id) ?? null;
+  const initialWorkspace = initialRoute.name === "account-workspace" && initialRoute.account === me.id
+    ? ownAccount
+    : (me.role === "customer" && (initialRoute.name === "home" || initialRoute.name === "site") ? ownAccount : null);
   const initialEdit = editFromRoute(initialRoute);
   const initialPage: Page = (() => {
     const roleCustomer = me.role === "customer";
     const n = initialRoute.name;
-    if (n === "panel") return roleCustomer ? "home" : "panel";
-    if (n === "site" && !roleCustomer) return "account";
-    if (n === "site" || n === "account" || n === "plan") return routePage(n, roleCustomer);
+    if (n === "panel") return "home";
+    if (n === "site") return roleCustomer ? "home" : "account";
+    if (n === "account" || n === "plan") return routePage(n, roleCustomer);
     if (initialRoute.panel) return roleCustomer ? "home" : "panel";
     if (initialRoute.from) return routePage(initialRoute.from, roleCustomer);
     if (n === "tools") return initialSite ? "home" : "home";
@@ -530,8 +581,14 @@ function Dashboard({
   const panelAccounts = me.accounts.filter((a) => a.role === "customer");
   const panelOwner = panelAccounts.find((a) => a.id === panelAccount) ?? panelAccounts[0];
   const panelSites = panelOwner ? me.sites.filter((s) => s.ownerId === panelOwner.id) : [];
-  const panelMode = page === "panel" && !customer;
+  const panelMode = false;
   const contextSites = panelMode ? panelSites : me.sites;
+  const activeWorkspace = workspaceAccount ?? (
+    customer && page === "home" && !tools && !dbAccount && !databaseInventory && !bandwidthOpen &&
+    !modulesOpen && !monitoring && !mail && !passwordOpen && !mfaOpen && !edit && pickTab === null
+      ? own ?? null
+      : null
+  );
   const kinds: Kind[] = customer ? ["site"] : ["account", "plan"];
   const lists = {
     site: me.sites,
@@ -565,7 +622,7 @@ function Dashboard({
     const from = page !== "home" && page !== "panel" ? page : undefined;
     if (tools) return { name: "tools", site: tools.id, tab: toolTab, ...(panel ? { panel } : {}) };
     const base: Route = { name: "home", ...(panel ? { panel } : {}), ...(from ? { from } : {}) };
-    if (workspaceAccount) return { name: "account-workspace", account: workspaceAccount.id, section: workspaceSection };
+    if (activeWorkspace) return { name: "account-workspace", account: activeWorkspace.id, section: workspaceSection };
     if (databaseInventory) return { ...base, name: "database" };
     if (bandwidthOpen) return { ...base, name: "bandwidth" };
     if (dbAccount) return { ...base, name: "db-account", account: dbAccount.id };
@@ -584,9 +641,9 @@ function Dashboard({
     const roleCustomer = me.role === "customer";
     resetViews();
     let basePage: Page = "home";
-    if (route.name === "panel") basePage = routePage("panel", roleCustomer);
-    else if (route.name === "site" && me.role !== "customer") basePage = "account";
-    else if (route.name === "site" || route.name === "account" || route.name === "plan") basePage = routePage(route.name, roleCustomer);
+    if (route.name === "panel") basePage = "home";
+    else if (route.name === "site") basePage = roleCustomer ? "home" : "account";
+    else if (route.name === "account" || route.name === "plan") basePage = routePage(route.name, roleCustomer);
     else if (route.panel) basePage = routePage("panel", roleCustomer);
     else if (route.from) basePage = routePage(route.from, roleCustomer);
     else if (route.name === "tools") basePage = "home";
@@ -596,8 +653,12 @@ function Dashboard({
       const site = me.sites.find((item) => item.id === route.site && item.state === "ready" && !item.blocked && !item.paused && !item.deletePhase);
       if (site) { setToolTab(route.tab ?? 0); manageSite(site); } else jump("home");
     } else if (route.name === "account-workspace") {
-      const account = me.accounts.find((a) => a.id === route.account);
-      if (account) { openWorkspace(account); setWorkspaceSection(route.section ?? "overview"); } else jump("home");
+      if (roleCustomer && route.account === me.id && ownAccount) {
+        openWorkspace(ownAccount);
+        setWorkspaceSection(route.section ?? "overview");
+      } else {
+        jump("home");
+      }
     } else if (route.name === "database") showDatabaseInventory(true);
     else if (route.name === "bandwidth") showBandwidth(true);
     else if (route.name === "db-account") {
@@ -891,6 +952,35 @@ function Dashboard({
   function openAccountWorkspace(account: { id: number }, section = "overview") {
     openInTab({ name: "account-workspace", account: account.id, section });
   }
+  async function openPanelAs(accountId: number) {
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const response = await fetch("/api/login/as", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Hera": "1" },
+        body: JSON.stringify({ account: accountId }),
+      });
+      if (!response.ok) throw Error(t("Panel pelanggan tidak dapat dibuka."));
+      const result = await response.json();
+      if (typeof result?.url !== "string" || !result.url.startsWith("/?login_as=")) throw Error(t("Panel pelanggan tidak dapat dibuka."));
+      if (tab) tab.location.replace(result.url);
+      else window.location.assign(result.url);
+    } catch (e) {
+      if (tab) tab.close();
+      fail(e instanceof Error && e.message ? e.message : t("Panel pelanggan tidak dapat dibuka."));
+    }
+  }
+  async function exitLoginAs() {
+    try {
+      await fetch("/api/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Hera": "1" },
+        body: JSON.stringify({}),
+      });
+    } catch { /* ignore */ }
+    try { window.sessionStorage.removeItem("hera.as"); } catch { /* private mode */ }
+    window.location.replace("/");
+  }
   const siteItems: ToolItem[] = [
     { name: t("Situs web"), icon: "globe", run: () => nav("site") },
     { name: t("Tambah situs"), icon: "plus", run: () => add("site") },
@@ -931,10 +1021,8 @@ function Dashboard({
     ] },
   ] : [
     { id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
-      { name: t("Panel pelanggan"), icon: "panel", run: () => nav("panel") },
       { name: t("Akun hosting"), icon: "users", run: () => nav("account") },
       { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
-      ...(own ? [{ name: t("Akun saya"), icon: "panel", run: () => openAccountWorkspace(own) }] : []),
     ] },
     { id: "services", icon: "server", name: t("Server dan layanan"), items: serverItems },
     { id: "preferences", icon: "shield", name: t("Preferensi akun"), items: [
@@ -1048,10 +1136,7 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {panelMode && admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={() => openInTab({ name: "tools", site: x.id, tab: 0, ...panelCtx })}>{t("Kelola situs")}</button>}
-                {k === "account" && !customer && <button onClick={() => openInTab({ name: "panel", account: x.id })}>{t("Login sebagai")}</button>}
-                {k === "account" && !customer && <button onClick={() => openAccountWorkspace({ id: x.id })}>{t("Kelola akun")}</button>}
-                {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openInTab({ name: "db-account", account: x.id, ...(page === "account" ? { from: "account" } : {}), ...panelCtx })}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
+                {k === "account" && !customer && <button disabled={busy} onClick={() => void openPanelAs(x.id)}>{t("Buka panel pelanggan")}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di server")}</button>}
                 {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
@@ -1093,9 +1178,9 @@ function Dashboard({
     );
   };
   let subpage: React.ReactNode = null;
-  if (workspaceAccount) subpage = <AccountWorkspace
-    account={workspaceAccount}
-    sites={me.sites.filter((site) => site.ownerId === workspaceAccount.id)}
+  if (activeWorkspace) subpage = <AccountWorkspace
+    account={activeWorkspace}
+    sites={me.sites.filter((site) => site.ownerId === activeWorkspace.id)}
     actorId={me.id}
     admin={admin}
     linux={!!me.linux}
@@ -1106,22 +1191,21 @@ function Dashboard({
     tabId={activeTabId}
     busy={busy}
     onSection={(section) => setWorkspaceSection(section)}
-    onClose={() => { openWorkspace(null); setWorkspaceSection("overview"); jump(!customer ? "account" : "home"); }}
     onOpenSite={(site, tab) => openInTab({ name: "tools", site, tab: tab ?? 0 })}
-    onAddSite={() => form({ kind: "site", owner: workspaceAccount.id })}
+    onAddSite={() => form({ kind: "site", owner: activeWorkspace.id })}
     onEditSite={(site) => form({ kind: "site", item: site })}
     onDeleteSite={(site) => form({ kind: "site", item: site, remove: true })}
     onToggleSite={(site) => void request("manage", { action: "Pause", id: site.id, value: !site.paused })}
-    onEditAccount={() => form({ kind: "account", item: workspaceAccount })}
-    onDeleteAccount={() => form({ kind: "account", item: workspaceAccount, remove: true })}
-    onToggleAccount={() => void request("manage", { action: "Suspend", id: workspaceAccount.id, value: !workspaceAccount.suspended })}
+    onEditAccount={() => form({ kind: "account", item: activeWorkspace })}
+    onDeleteAccount={() => form({ kind: "account", item: activeWorkspace, remove: true })}
+    onToggleAccount={() => void request("manage", { action: "Suspend", id: activeWorkspace.id, value: !activeWorkspace.suspended })}
     onOpenPassword={() => openInTab({ name: "password" })}
     onOpenMfa={() => openInTab({ name: "mfa" })}
   />;
   else if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => openInTab({ name: "tools", site: site.id, tab: 2, ...panelCtx })} />;
   else if (bandwidthOpen && me.linux) subpage = <Bandwidth sites={contextSites} close={() => showBandwidth(false)} />;
   else if (dbAccount) subpage = <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />;
-  else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} openAccount={(account) => openInTab({ name: "account-workspace", account, section: "github" })} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
+  else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} openAccount={(account) => openInTab({ name: "account-workspace", account, section: "github" })} close={() => { manageSite(null); setToolTab(0); if (customer && own) { openWorkspace(own); setWorkspaceSection("overview"); } request("me"); }} refresh={() => request("me")} />;
   else if (pickTab !== null) subpage = <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />;
   else if (modulesOpen) subpage = <Modules tabId={activeTabId} close={() => showModules(false)} />;
   else if (monitoring) subpage = <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} control={(body) => api("backup", body)} notify={(body) => api("notify", body)} />;
@@ -1138,7 +1222,7 @@ function Dashboard({
       }
       case "account-workspace": {
         const account = me.accounts.find((item) => item.id === route.account);
-        return { label: (account?.name ?? t("Akun hosting")) + " · " + t("Akun hosting"), icon: "users" };
+        return { label: (account?.name ? account.name + " · " : "") + t("Panel pelanggan"), icon: "users" };
       }
       case "site": case "account": case "plan":
         return { label: t(labels[route.name]), icon: icons[route.name] };
@@ -1170,9 +1254,9 @@ function Dashboard({
   return (
     <div className="app-shell">
       <div className="app-main">
-        {panelMode && panelOwner && <div className="impersonation-bar" aria-label={t("Panel pelanggan")}>
-          <span className="pill"><span className="dot" />{t("Login sebagai pelanggan:")} <b>{panelOwner.name}</b></span>
-          <button type="button" className="secondary" onClick={() => openInTab({ name: "home" })}>{t("Kembali ke panel utama")}</button>
+        {loginAs && <div className="impersonation-bar" aria-label={t("Panel pelanggan")}>
+          <span className="pill"><span className="dot" />{t("Login sebagai pelanggan:")} <b>{me.name}</b></span>
+          <button type="button" className="secondary" onClick={() => void exitLoginAs()}>{t("Kembali ke panel utama")}</button>
         </div>}
         <header>
           <button type="button" className="brand-button" title={t("Ringkasan")} onClick={() => nav("home")}>
@@ -1213,9 +1297,9 @@ function Dashboard({
                 <Icon name="mail" /><span>{failures} {t("backup S3 gagal")}</span>
               </button>
             )}
-            <button className="secondary logout-btn" onClick={() => request("logout", {})}>
+            {!loginAs && <button className="secondary logout-btn" onClick={() => request("logout", {})}>
               <Icon name="logout" /><span>{t("Keluar")}</span>
-            </button>
+            </button>}
           </div>
         </header>
         <div className="tab-bar" role="tablist" aria-label={t("Tab menu")}>

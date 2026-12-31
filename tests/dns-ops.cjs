@@ -60,7 +60,10 @@ const TOKEN = "tok_" + "x".repeat(30);
     for (const kind of ["list", "read", "write", "mkdir", "upload_start", "upload_chunk", "upload_finish", "upload_cancel", "file_search", "disk_usage", "file_copy", "file_move", "file_chmod", "file_zip", "file_unzip", "file_trash", "trash_list", "trash_restore", "trash_delete"]) {
       const payload = { path: "www/source.txt", target: "www/target.txt" };
       assert.equal((await queue(kind, payload, reseller)).status, 403, kind + " for reseller");
-      assert.equal((await queue(kind, payload, customer)).status, 403, kind + " for customer");
+      assert.equal((await queue(kind, payload, other)).status, 403, kind + " for another customer");
+      const own = await queue(kind, payload, customer);
+      assert.equal(own.status, 200, kind + " for site owner");
+      py("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1]);c.execute(\"UPDATE operations SET state='done',result='{}',payload='{}' WHERE id=?\",(sys.argv[2],));c.commit()", String((await own.json()).job));
       assert.equal((await queue(kind, payload, admin, 3)).status, 403, kind + " for a site that is not deployed");
       const response = await queue(kind, payload);
       assert.equal(response.status, 200, kind + " for admin");

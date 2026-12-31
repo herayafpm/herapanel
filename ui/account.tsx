@@ -77,7 +77,7 @@ function AccountMail({ account, tabId, webmail, close }: { account: number; tabI
 
 export function AccountWorkspace({
   account, sites, actorId, admin, linux, mail, webmail, phpmyadmin, section, tabId,
-  onSection, onClose, onOpenSite, onAddSite, onEditSite, onDeleteSite, onToggleSite,
+  onSection, onOpenSite, onAddSite, onEditSite, onDeleteSite, onToggleSite,
   onEditAccount, onDeleteAccount, onToggleAccount, onOpenPassword, onOpenMfa, busy,
 }: {
   account: AccountItem;
@@ -91,7 +91,6 @@ export function AccountWorkspace({
   section: string;
   tabId: string;
   onSection: (section: Section) => void;
-  onClose: () => void;
   onOpenSite: (siteId: number, tab?: number) => void;
   onAddSite: () => void;
   onEditSite: (site: WorkspaceSite) => void;
@@ -130,10 +129,6 @@ export function AccountWorkspace({
           <h2>{account.name}</h2>
         </div>
       </div>
-      <button className="secondary back-button" disabled={busy} onClick={onClose}>
-        <span className="back-icon"><Icon name="arrow" /></span>
-        <span>{t("Tutup")}</span>
-      </button>
     </div>
     <div className="optabs" role="navigation" aria-label={t("Bagian akun")}>
       {sections.map((item) => <button key={item.id} type="button" aria-pressed={active === item.id} onClick={() => onSection(item.id)}>

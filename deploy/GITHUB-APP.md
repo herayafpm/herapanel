@@ -2,16 +2,16 @@
 
 Fitur ini untuk akun hosting pada panel Linux dengan agen provisioning aktif. Setiap akun memiliki GitHub App dan koneksi GitHub sendiri; situs di dalam akun memakai repositori dari koneksi akun tersebut. Koneksi ini belum diuji dengan GitHub App dan akun GitHub sungguhan.
 
-## Struktur akun
+## Struktur panel pelanggan
 
-1. Buka **Akun hosting**, lalu klik **Kelola akun** pada akun yang dituju.
-2. Workspace akun memiliki bagian **Situs web**, **GitHub**, **Database**, **Email internal**, **Backup**, **Paket & kuota**, dan **Pengguna**.
-3. **GitHub** hanya dikelola oleh pemilik akun dan admin. Reseller yang bukan pemilik akun tidak dapat mengubah GitHub App akun tersebut.
-4. Untuk situs, buka **Situs web → Kelola situs → Git**. Halaman ini hanya memilih repositori dari koneksi GitHub akun; pengaturan GitHub App dan koneksi GitHub tidak lagi berada di halaman situs.
+1. Admin membuka **Akun hosting**, lalu klik **Buka panel pelanggan** pada akun yang dituju. Panel pelanggan terbuka di tab baru sebagai sesi pelanggan sekali pakai (login-as), tanpa mengubah sesi admin di tab asal; tombol **Kembali ke panel utama** menutup sesi tersebut. Pelanggan juga dapat masuk langsung dengan akunnya dan melihat panel yang sama.
+2. Panel pelanggan memiliki bagian **Ringkasan akun**, **Situs web**, **GitHub**, **Database**, **Email internal**, **Backup**, **Paket & kuota**, dan **Pengguna**.
+3. **GitHub** hanya dikelola oleh pemilik akun (termasuk admin yang membuka panel pelanggan) dan admin. Reseller hanya dapat membuka panel pelanggan untuk akun anak.
+4. Untuk situs, buka **Situs web → Kelola situs → Git**. Halaman ini hanya memilih repositori dari koneksi GitHub akun; pengaturan GitHub App dan koneksi GitHub tidak berada di halaman situs.
 
 ## Buat GitHub App untuk akun
 
-1. Di workspace akun, buka bagian **GitHub**.
+1. Di panel pelanggan akun tersebut, buka bagian **GitHub**.
 2. Klik **Buat GitHub App otomatis**. Panel mengirim manifest berisi nama `HeraPanel <nama akun>`, izin **Contents read-only** dan **Metadata read-only**, tanpa webhook, lalu mengarahkan peramban ke GitHub.
 3. Di GitHub klik **Create GitHub App** (nama dapat diubah bila sudah dipakai). GitHub kembali ke panel; panel menukar kode sementara dan menyimpan **Client ID** serta **App slug** untuk akun tersebut. Client secret, private key, dan webhook secret dari respons GitHub tidak disimpan.
 4. Karena manifest GitHub belum dapat mengaktifkan Device Flow, lakukan sekali langkah manual: buka tautan **Buka pengaturan aplikasi di GitHub** yang ditampilkan panel, aktifkan **Enable Device Flow** (biarkan **Expire user authorization tokens** aktif), lalu simpan.

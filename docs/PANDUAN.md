@@ -100,10 +100,10 @@ Lihat [operasi File Manager](../deploy/OPERASI.md#file-manager) untuk pembatasan
 
 ![Pemilihan repositori GitHub dengan akun contoh](screenshots/github.png)
 
-1. Buka **Akun hosting → Kelola akun → GitHub**. Pemilik akun atau admin membuat GitHub App akun lewat **Buat GitHub App otomatis** atau mengisi Client ID dan slug sesuai [panduan GitHub App](../deploy/GITHUB-APP.md). Setelah manifest dibuat, aktifkan **Enable Device Flow** sekali di halaman aplikasi GitHub.
-2. Di bagian **GitHub** akun, klik **Hubungkan akun GitHub**, lalu masukkan kode dari panel pada halaman resmi GitHub. Token akun disimpan terenkripsi di database panel.
+1. Masuk ke **Panel pelanggan** akun tersebut (pelanggan login langsung, atau admin membuka **Akun hosting → Buka panel pelanggan**), lalu buka bagian **GitHub**. Pemilik akun atau admin membuat GitHub App akun lewat **Buat GitHub App otomatis** atau mengisi Client ID dan slug sesuai [panduan GitHub App](../deploy/GITHUB-APP.md). Setelah manifest dibuat, aktifkan **Enable Device Flow** sekali di halaman aplikasi GitHub.
+2. Di bagian **GitHub** panel pelanggan, klik **Hubungkan akun GitHub**, lalu masukkan kode dari panel pada halaman resmi GitHub. Token akun disimpan terenkripsi di database panel.
 3. Instal aplikasi pada akun GitHub yang sesuai jika belum, lalu pilih repositori yang boleh dibaca.
-4. Buka **Akun hosting → Kelola akun → Situs web → Kelola situs → Git**, pilih **Muat repositori**, pilih repositori, lalu **Hubungkan repositori**.
+4. Buka **Panel pelanggan → Situs web → Kelola situs → Git**, pilih **Muat repositori**, pilih repositori, lalu **Hubungkan repositori**.
 5. Tinjau cabang dan commit, lalu pilih **Terbitkan** jika sudah sesuai. Untuk perubahan berikutnya, muat ulang repositori lalu perbarui mirror.
 
 Fitur ini tidak menulis ke repositori GitHub dan tidak mengaktifkan deploy otomatis. Koneksi nyata masih perlu diuji. Deploy otomatis membutuhkan pengaturan dan akses fetch terpisah seperti pada [webhook](../deploy/WEBHOOK.md). Aturan rilis aplikasi dan rollback ada di [operasi Git](../deploy/OPERASI.md#git).

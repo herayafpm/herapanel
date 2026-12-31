@@ -9,13 +9,14 @@ use axum::{
 use rand::{rngs::OsRng, Rng};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -58,6 +59,20 @@ const MAX_FAILURE_KEYS: usize = 4096;
 const UNKNOWN_PREFIX: &str = "unknown:";
 const MAX_HASH_PERMITS: usize = 4;
 static HASH_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+const LOGIN_AS_TTL: Duration = Duration::from_secs(60);
+const MAX_LOGIN_AS: usize = 32;
+
+struct LoginAsGrant {
+    admin: i64,
+    account: i64,
+    until: Instant,
+}
+
+static LOGIN_AS: OnceLock<Mutex<HashMap<String, LoginAsGrant>>> = OnceLock::new();
+fn login_as_grants() -> &'static Mutex<HashMap<String, LoginAsGrant>> {
+    LOGIN_AS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// Bounds concurrent Argon2 work so unauthenticated requests cannot exhaust memory/CPU.
 pub(crate) async fn hash_permit() -> OwnedSemaphorePermit {
@@ -422,8 +437,21 @@ fn raw_cookie(h: &HeaderMap) -> Option<&str> {
         .and_then(|s| s.split(';').find_map(|x| x.trim().strip_prefix("hera=")))
         .filter(|t| t.len() == 40)
 }
+fn header_session(h: &HeaderMap) -> Option<&str> {
+    h.get("x-hera-session")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|t| {
+            t.len() == 40
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+}
 pub(crate) fn token(h: &HeaderMap) -> Result<String, Code> {
-    raw_cookie(h).map(hash).ok_or(Code::UNAUTHORIZED)
+    header_session(h)
+        .or_else(|| raw_cookie(h))
+        .map(hash)
+        .ok_or(Code::UNAUTHORIZED)
 }
 const ERR: Code = Code::INTERNAL_SERVER_ERROR;
 async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Response, Code> {
@@ -558,6 +586,7 @@ async fn login(State(state): State<Db>, Json(input): Json<Login>) -> Result<Resp
         .into_response())
 }
 async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code> {
+    let via_header = header_session(&h).is_some();
     let key = token(&h)?;
     let user: Option<i64> = {
         let guard = state.lock().map_err(|_| ERR)?;
@@ -584,6 +613,9 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
             serde_json::json!({"actor": actor}),
         );
     }
+    if via_header {
+        return Ok(Code::NO_CONTENT.into_response());
+    }
     Ok((
         [(
             header::SET_COOKIE,
@@ -592,6 +624,127 @@ async fn logout(State(state): State<Db>, h: HeaderMap) -> Result<Response, Code>
         Code::NO_CONTENT,
     )
         .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginAsRequest {
+    account: i64,
+}
+
+async fn login_as(
+    State(state): State<Db>,
+    h: HeaderMap,
+    Json(input): Json<LoginAsRequest>,
+) -> Result<Json<Value>, Code> {
+    if input.account <= 0 || input.account >= 1_000_000_000_000 {
+        return Err(Code::BAD_REQUEST);
+    }
+    let key = token(&h)?;
+    let now = Instant::now();
+    let guard = state.lock().map_err(|_| ERR)?;
+    let actor: Option<(i64, String)> = guard
+        .0
+        .query_row(
+            "SELECT a.id,a.role FROM actors a JOIN sessions s ON a.id=s.user_id
+             WHERE s.digest=? AND s.expires>strftime('%s','now')",
+            [&key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| ERR)?;
+    let (admin_id, role) = actor.ok_or(Code::UNAUTHORIZED)?;
+    if role != "admin" && role != "reseller" {
+        return Err(Code::FORBIDDEN);
+    }
+    let target: Option<(String, Option<i64>)> = guard
+        .0
+        .query_row(
+            "SELECT role,parent FROM members WHERE id=?",
+            [input.account],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| ERR)?;
+    let Some((target_role, parent)) = target else {
+        return Err(Code::NOT_FOUND);
+    };
+    if role == "reseller" && (target_role != "customer" || parent != Some(admin_id)) {
+        return Err(Code::FORBIDDEN);
+    }
+    let token = random();
+    let mut map = login_as_grants().lock().map_err(|_| ERR)?;
+    map.retain(|_, grant| grant.until > now);
+    if map.len() >= MAX_LOGIN_AS {
+        return Err(Code::TOO_MANY_REQUESTS);
+    }
+    map.insert(
+        token.clone(),
+        LoginAsGrant {
+            admin: admin_id,
+            account: input.account,
+            until: now + LOGIN_AS_TTL,
+        },
+    );
+    drop(map);
+    drop(guard);
+    crate::log::event(
+        "info",
+        "security.login_as_link",
+        serde_json::json!({"actor": admin_id, "target": input.account}),
+    );
+    Ok(Json(serde_json::json!({
+        "url": format!("/?login_as={token}")
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginAsExchange {
+    token: String,
+}
+
+async fn login_as_exchange(
+    State(state): State<Db>,
+    Json(input): Json<LoginAsExchange>,
+) -> Result<Json<Value>, Code> {
+    let token = input.token.trim();
+    if token.len() != 40
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(Code::UNAUTHORIZED);
+    }
+    let now = Instant::now();
+    let grant = {
+        let mut map = login_as_grants().lock().map_err(|_| ERR)?;
+        map.retain(|_, grant| grant.until > now);
+        map.remove(token).ok_or(Code::UNAUTHORIZED)?
+    };
+    let raw = random();
+    let digest = hash(&raw);
+    let guard = state.lock().map_err(|_| ERR)?;
+    let inserted = guard
+        .0
+        .execute(
+            "INSERT INTO sessions(digest,user_id,expires)
+             SELECT ?1,id,unixepoch()+?2 FROM actors WHERE id=?3",
+            params![digest, SESSION_SECONDS, grant.account],
+        )
+        .map_err(|_| ERR)?;
+    if inserted != 1 {
+        return Err(Code::UNAUTHORIZED);
+    }
+    crate::log::event(
+        "info",
+        "security.login_as",
+        serde_json::json!({"actor": grant.admin, "target": grant.account}),
+    );
+    Ok(Json(serde_json::json!({
+        "token": raw,
+        "account": grant.account
+    })))
 }
 
 #[derive(Deserialize)]
@@ -751,14 +904,18 @@ async fn protect(
     }
     // Only deliberate actions (not the 4 second polling or authentication transitions) keep a
     // session alive. Renewing on login would re-issue the old cookie after the new one.
-    let renew = (req.method() == "POST"
-        && !req.uri().path().starts_with("/api/log")
-        && !matches!(
-            req.uri().path(),
-            "/api/login" | "/api/login/mfa" | "/api/logout" | "/api/password"
-        ))
-    .then(|| raw_cookie(headers).map(str::to_owned))
-    .flatten();
+    let renew = if header_session(headers).is_some() {
+        None
+    } else {
+        (req.method() == "POST"
+            && !req.uri().path().starts_with("/api/log")
+            && !matches!(
+                req.uri().path(),
+                "/api/login" | "/api/login/mfa" | "/api/logout" | "/api/password"
+            ))
+        .then(|| raw_cookie(headers).map(str::to_owned))
+        .flatten()
+    };
     let secure = CONFIG
         .get()
         .is_some_and(|c| via_https(c.https, peer, &forwarded));
@@ -856,6 +1013,8 @@ pub fn serve() -> Result<(), String> {
                     get(|AxumPath(path): AxumPath<String>| async move { asset_response(&path) }),
                 )
                 .route("/api/login", post(login))
+                .route("/api/login/as", post(login_as))
+                .route("/api/login/as/exchange", post(login_as_exchange))
                 .route("/api/login/mfa", post(crate::mfa::login_mfa))
                 .route("/api/mfa", post(crate::mfa::manage))
                 .route("/api/logout", post(logout))
