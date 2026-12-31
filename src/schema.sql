@@ -262,11 +262,18 @@ CREATE TABLE IF NOT EXISTS monitor_notify_actions(
  updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
--- GitHub App settings entered by an administrator from the panel. Empty values fall back to
--- HERA_GITHUB_CLIENT_ID / HERA_GITHUB_APP_SLUG from the service environment.
-CREATE TABLE IF NOT EXISTS github_settings(
- id INTEGER PRIMARY KEY CHECK(id=1),
+-- GitHub App settings and encrypted user connection token for each hosting account.
+-- The token is encrypted by the panel with the key in HERA_DATA/github.key.
+CREATE TABLE IF NOT EXISTS account_github_settings(
+ account INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  client_id TEXT NOT NULL DEFAULT '',
  app_slug TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS account_github_connections(
+ account INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ login TEXT NOT NULL DEFAULT '',
+ token TEXT NOT NULL DEFAULT '',
+ expires INTEGER NOT NULL DEFAULT 0,
  updated INTEGER NOT NULL DEFAULT (unixepoch())
 );

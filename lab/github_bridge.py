@@ -35,7 +35,9 @@ def authorized(dbpath, query, descriptor, site_id, session):
         db.row_factory = sqlite3.Row
         row = db.execute(query + """ WHERE d.site=? AND d.state='ready'
             AND EXISTS(SELECT 1 FROM sessions se JOIN actors a ON a.id=se.user_id
-                       WHERE se.digest=? AND se.expires>unixepoch() AND a.role='admin')
+                       WHERE se.digest=? AND se.expires>unixepoch()
+                         AND (a.role='admin' OR EXISTS(SELECT 1 FROM sites owned
+                              WHERE owned.id=d.site AND owned.owner=a.id)))
             AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.site=d.site
                            AND o.state IN ('queued','running'))""", (site_id, session)).fetchone()
     if not row or row['stopped']:

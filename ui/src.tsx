@@ -8,6 +8,7 @@ import { Icon, Logo } from "./icons";
 import { useEditorDraft } from "./editorDraft";
 import { clearTabState } from "./tabState";
 const Operations = lazy(() => import("./operations").then((m) => ({ default: m.Operations })));
+const AccountWorkspace = lazy(() => import("./account").then((m) => ({ default: m.AccountWorkspace })));
 const MailSettings = lazy(() => import("./mail").then((m) => ({ default: m.MailSettings })));
 const Monitoring = lazy(() => import("./monitoring").then((m) => ({ default: m.Monitoring })));
 const Modules = lazy(() => import("./modules").then((m) => ({ default: m.Modules })));
@@ -43,6 +44,7 @@ type Item = {
   paused?: number;
   stagingOf?: number | null;
   dbMode?: "Shared" | "Dedicated";
+  mailDomain?: string | null;
   deleteDue?: number | null;
   deletePhase?: "waiting" | "purging" | "failed" | null;
   deleteMessage?: string | null;
@@ -76,12 +78,13 @@ const labels = {
 };
 const titles = { site: "situs", account: "akun", plan: "paket" };
 const icons = { home: "home", panel: "panel", site: "globe", account: "users", plan: "box" };
-type ViewName = "home" | "panel" | Kind | "tools" | "database" | "bandwidth" | "db-account" | "modules" | "monitoring" | "mail" | "password" | "mfa" | "picker" | "edit";
+type ViewName = "home" | "panel" | Kind | "account-workspace" | "tools" | "database" | "bandwidth" | "db-account" | "modules" | "monitoring" | "mail" | "password" | "mfa" | "picker" | "edit";
 type Route = {
   name: ViewName;
   site?: number;
   tab?: number;
   account?: number;
+  section?: string;
   panel?: number;
   from?: Page;
   kind?: Kind;
@@ -102,6 +105,7 @@ function routeFromHash(hash: string): Route {
   const q = new URLSearchParams(queryPart);
   const num = (v?: string | null) => v && /^[1-9][0-9]{0,11}$/.test(v) ? Number(v) : undefined;
   const tab = (v?: string | null) => v && /^[0-9]$/.test(v) ? Math.min(Number(v), siteTabs.length - 1) : 0;
+  const section = (v?: string | null) => v && /^[a-z-]{1,24}$/.test(v) ? v : undefined;
   const panel = num(q.get("panel"));
   const fromRaw = q.get("from");
   const from = isPage(fromRaw) ? fromRaw : undefined;
@@ -114,7 +118,9 @@ function routeFromHash(hash: string): Route {
     case "site":
       if (num(parts[1]) !== undefined) return { name: "tools", site: num(parts[1])!, tab: tab(parts[2]), ...base };
       return { name: "site", ...base };
-    case "account": return { name: "account", ...base };
+    case "account":
+      if (num(parts[1]) !== undefined) return { name: "account-workspace", account: num(parts[1])!, section: section(parts[2]), ...base };
+      return { name: "account", ...base };
     case "plan": return { name: "plan", ...base };
     case "database":
       if (parts[1] === "account" && num(parts[2]) !== undefined) return { name: "db-account", account: num(parts[2])!, ...base };
@@ -143,6 +149,7 @@ function hashForRoute(route: Route): string {
     case "home": return "#/home";
     case "panel": return "#/panel" + (route.account ? "/" + route.account : "");
     case "site": case "account": case "plan": return "#/" + route.name;
+    case "account-workspace": return "#/account/" + route.account + (route.section && route.section !== "overview" ? "/" + route.section : "") + suffix();
     case "tools": return "#/site/" + route.site + "/" + (route.tab ?? 0) + suffix();
     case "database": case "bandwidth": case "modules": case "monitoring": case "mail": case "password": case "mfa":
       return "#/" + route.name + suffix();
@@ -160,6 +167,7 @@ function hashForRoute(route: Route): string {
 }
 function routeDepth(route: Route): number {
   if (route.name === "edit") return 3;
+  if (route.name === "account-workspace") return 1;
   if (route.name === "tools") return 2;
   if (route.name === "database" || route.name === "bandwidth" || route.name === "db-account" || route.name === "modules" || route.name === "monitoring" || route.name === "mail" || route.name === "password" || route.name === "mfa" || route.name === "picker") return 1;
   return 0;
@@ -171,6 +179,8 @@ type MenuTab = { id: string; hash: string };
 type TabSnapshot = {
   page: Page;
   panelAccount: number | null;
+  workspaceAccountId: number | null;
+  workspaceSection: string;
   toolsId: number | null;
   toolTab: number;
   pickTab: number | null;
@@ -186,6 +196,7 @@ type TabSnapshot = {
 };
 const MAX_TABS = 20;
 function routeAllowed(route: Route, me: Session): boolean {
+  if (route.name === "account-workspace") return !!route.account && me.accounts.some((account) => account.id === route.account);
   if (me.role === "customer" && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || route.name === "db-account" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
   if (route.name === "mail" && !me.mail) return false;
   if (route.name === "modules" && !(me.role === "admin" && me.linux)) return false;
@@ -245,26 +256,26 @@ function App() {
     const code = params.get("code");
     const state = params.get("state");
     if (!code || !state) return;
-    let savedSite = "";
+    let savedAccount = "";
     try {
-      savedSite = window.sessionStorage.getItem("hera.github.manifest-site") || "";
-      window.sessionStorage.removeItem("hera.github.manifest-site");
+      savedAccount = window.sessionStorage.getItem("hera.github.manifest-account") || "";
+      window.sessionStorage.removeItem("hera.github.manifest-account");
     } catch { /* private mode */ }
-    const fallback = /^[1-9][0-9]{0,11}$/.test(savedSite) ? savedSite : "";
+    const fallback = /^[1-9][0-9]{0,11}$/.test(savedAccount) ? savedAccount : "";
     setGithubCallback(true);
     fetch("/api/github", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Hera": "1" },
-      body: JSON.stringify({ action: "finish_manifest", code, state }),
+      body: JSON.stringify({ action: "finish_manifest", account: Number(fallback) || 0, code, state }),
     }).then(async (response) => {
       if (!response.ok) throw new Error("manifest");
       const result = await response.json();
-      const site = Number(result?.site);
-      return Number.isSafeInteger(site) && site > 0 ? String(site) : fallback;
-    }).then((site) => {
-      window.location.replace(site ? "/#/site/" + site + "/1?github=manifest_ok" : "/#/home");
+      const account = Number(result?.account);
+      return Number.isSafeInteger(account) && account > 0 ? String(account) : fallback;
+    }).then((account) => {
+      window.location.replace(account ? "/#/account/" + account + "/github?github=manifest_ok" : "/#/home");
     }).catch(() => {
-      window.location.replace(fallback ? "/#/site/" + fallback + "/1?github=manifest_error" : "/#/home");
+      window.location.replace(fallback ? "/#/account/" + fallback + "/github?github=manifest_error" : "/#/home");
     });
   }, [ready, me, githubCallback]);
   async function login(e: React.FormEvent<HTMLFormElement>) {
@@ -403,6 +414,7 @@ function Dashboard({
     ? me.sites.find((site) => site.id === initialRoute.site && site.state === "ready" && !site.blocked && !site.paused && !site.deletePhase) ?? null
     : null;
   const initialAccount = initialRoute.name === "db-account" ? me.accounts.find((a) => a.id === initialRoute.account) ?? null : null;
+  const initialWorkspace = initialRoute.name === "account-workspace" ? me.accounts.find((a) => a.id === initialRoute.account) ?? null : null;
   const initialEdit = editFromRoute(initialRoute);
   const initialPage: Page = (() => {
     const roleCustomer = me.role === "customer";
@@ -426,6 +438,8 @@ function Dashboard({
     }
   });
   const [pickTab, setPickTab] = useState<number | null>(initialRoute.name === "picker" ? initialRoute.tab ?? 0 : null);
+  const [workspaceAccount, openWorkspace] = useState<Item | null>(initialWorkspace);
+  const [workspaceSection, setWorkspaceSection] = useState(initialRoute.name === "account-workspace" ? initialRoute.section ?? "overview" : "overview");
   const [dbAccount,openDb] = useState<Item|null>(initialAccount);
   const [databaseInventory, showDatabaseInventory] = useState(initialRoute.name === "database");
   const [bandwidthOpen, showBandwidth] = useState(initialRoute.name === "bandwidth");
@@ -531,6 +545,8 @@ function Dashboard({
     manageSite(null);
     setToolTab(0);
     setPickTab(null);
+    openWorkspace(null);
+    setWorkspaceSection("overview");
     openDb(null);
     showDatabaseInventory(false);
     showBandwidth(false);
@@ -547,6 +563,7 @@ function Dashboard({
     const from = page !== "home" && page !== "panel" ? page : undefined;
     if (tools) return { name: "tools", site: tools.id, tab: toolTab, ...(panel ? { panel } : {}) };
     const base: Route = { name: "home", ...(panel ? { panel } : {}), ...(from ? { from } : {}) };
+    if (workspaceAccount) return { name: "account-workspace", account: workspaceAccount.id, section: workspaceSection };
     if (databaseInventory) return { ...base, name: "database" };
     if (bandwidthOpen) return { ...base, name: "bandwidth" };
     if (dbAccount) return { ...base, name: "db-account", account: dbAccount.id };
@@ -575,6 +592,9 @@ function Dashboard({
     if (route.name === "tools") {
       const site = me.sites.find((item) => item.id === route.site && item.state === "ready" && !item.blocked && !item.paused && !item.deletePhase);
       if (site) { setToolTab(route.tab ?? 0); manageSite(site); } else jump("home");
+    } else if (route.name === "account-workspace") {
+      const account = me.accounts.find((a) => a.id === route.account);
+      if (account) { openWorkspace(account); setWorkspaceSection(route.section ?? "overview"); } else jump("home");
     } else if (route.name === "database") showDatabaseInventory(true);
     else if (route.name === "bandwidth") showBandwidth(true);
     else if (route.name === "db-account") {
@@ -598,7 +618,7 @@ function Dashboard({
   }
   function captureTabState(): TabSnapshot {
     return {
-      page, panelAccount, toolsId: tools?.id ?? null, toolTab, pickTab, dbAccountId: dbAccount?.id ?? null,
+      page, panelAccount, workspaceAccountId: workspaceAccount?.id ?? null, workspaceSection, toolsId: tools?.id ?? null, toolTab, pickTab, dbAccountId: dbAccount?.id ?? null,
       databaseInventory, bandwidthOpen, modulesOpen, monitoring, mail, passwordOpen, mfaOpen, edit,
     };
   }
@@ -606,6 +626,8 @@ function Dashboard({
     manageSite(snapshot.toolsId ? me.sites.find((item) => item.id === snapshot.toolsId) ?? null : null);
     setToolTab(snapshot.toolTab);
     setPickTab(snapshot.pickTab);
+    openWorkspace(snapshot.workspaceAccountId ? me.accounts.find((item) => item.id === snapshot.workspaceAccountId) ?? null : null);
+    setWorkspaceSection(snapshot.workspaceSection || "overview");
     openDb(snapshot.dbAccountId ? me.accounts.find((item) => item.id === snapshot.dbAccountId) ?? null : null);
     showDatabaseInventory(snapshot.databaseInventory);
     showBandwidth(snapshot.bandwidthOpen);
@@ -792,7 +814,7 @@ function Dashboard({
       });
       return changed ? next : previous;
     });
-  }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, activeTabId, me.id, me.mail]);
+  }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, workspaceAccount?.id, workspaceSection, activeTabId, me.id, me.mail]);
   useEffect(() => {
     try { localStorage.setItem("hera.menu.tabs", JSON.stringify(tabs)); } catch { /* ignore */ }
   }, [tabs]);
@@ -863,6 +885,9 @@ function Dashboard({
       openInTab({ name: "picker", tab, ...panelCtx });
     }
   }
+  function openAccountWorkspace(account: { id: number }, section = "overview") {
+    openInTab({ name: "account-workspace", account: account.id, section });
+  }
   const siteItems: ToolItem[] = [
     { name: t("Situs web"), icon: "globe", run: () => nav("site") },
     { name: t("Tambah situs"), icon: "plus", run: () => add("site") },
@@ -892,9 +917,9 @@ function Dashboard({
       ...siteItems,
     ] },
     ...(fileItems.length ? [{ id: "files", icon: "file", name: t("File dan deployment"), items: fileItems }] : []),
-    ...(!customer ? [{ id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
-      { name: t("Akun hosting"), icon: "users", run: () => nav("account") },
-      { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
+    ...(!customer || own ? [{ id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
+      ...(!customer ? [{ name: t("Akun hosting"), icon: "users", run: () => nav("account") }, { name: t("Paket hosting"), icon: "box", run: () => nav("plan") }] : []),
+      ...(own ? [{ name: t("Akun saya"), icon: "panel", run: () => openAccountWorkspace(own) }] : []),
     ] }] : []),
     { id: "services", icon: "server", name: t("Server dan layanan"), items: serviceItems },
     { id: "preferences", icon: "shield", name: t("Preferensi akun"), items: [
@@ -1008,7 +1033,8 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={()=>openInTab({ name: "tools", site: x.id, tab: 0, ...panelCtx })}>{t("Kelola")}</button>}
+                {k === "site" && !!x.ownerId && (admin || x.ownerId === me.id) && <button onClick={() => openAccountWorkspace({ id: x.ownerId! })}>{t("Kelola akun")}</button>}
+                {k === "account" && !customer && <button onClick={() => openAccountWorkspace({ id: x.id })}>{t("Kelola akun")}</button>}
                 {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openInTab({ name: "db-account", account: x.id, ...(page === "account" ? { from: "account" } : {}), ...panelCtx })}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
                   onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di server")}</button>}
@@ -1051,10 +1077,35 @@ function Dashboard({
     );
   };
   let subpage: React.ReactNode = null;
-  if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => openInTab({ name: "tools", site: site.id, tab: 2, ...panelCtx })} />;
+  if (workspaceAccount) subpage = <AccountWorkspace
+    account={workspaceAccount}
+    sites={me.sites.filter((site) => site.ownerId === workspaceAccount.id)}
+    actorId={me.id}
+    admin={admin}
+    linux={!!me.linux}
+    mail={!!me.mail}
+    webmail={me.webmail}
+    phpmyadmin={me.phpmyadmin}
+    section={workspaceSection}
+    tabId={activeTabId}
+    busy={busy}
+    onSection={(section) => setWorkspaceSection(section)}
+    onClose={() => { openWorkspace(null); setWorkspaceSection("overview"); jump(!customer ? "account" : "home"); }}
+    onOpenSite={(site, tab) => openInTab({ name: "tools", site, tab: tab ?? 0 })}
+    onAddSite={() => form({ kind: "site", owner: workspaceAccount.id })}
+    onEditSite={(site) => form({ kind: "site", item: site })}
+    onDeleteSite={(site) => form({ kind: "site", item: site, remove: true })}
+    onToggleSite={(site) => void request("manage", { action: "Pause", id: site.id, value: !site.paused })}
+    onEditAccount={() => form({ kind: "account", item: workspaceAccount })}
+    onDeleteAccount={() => form({ kind: "account", item: workspaceAccount, remove: true })}
+    onToggleAccount={() => void request("manage", { action: "Suspend", id: workspaceAccount.id, value: !workspaceAccount.suspended })}
+    onOpenPassword={() => openInTab({ name: "password" })}
+    onOpenMfa={() => openInTab({ name: "mfa" })}
+  />;
+  else if (databaseInventory && me.linux) subpage = <DatabaseInventory sites={contextSites} admin={admin} actorId={me.id} phpmyadmin={me.phpmyadmin} close={() => showDatabaseInventory(false)} backup={(site) => openInTab({ name: "tools", site: site.id, tab: 2, ...panelCtx })} />;
   else if (bandwidthOpen && me.linux) subpage = <Bandwidth sites={contextSites} close={() => showBandwidth(false)} />;
   else if (dbAccount) subpage = <DedicatedDb account={dbAccount.id} name={dbAccount.name ?? ""} close={() => { openDb(null); request("me"); }} />;
-  else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
+  else if (tools) subpage = <Operations key={activeTabId} tabId={activeTabId} site={tools} admin={admin} initialTab={toolTab} onTabChange={setToolTab} openAccount={(account) => openInTab({ name: "account-workspace", account, section: "github" })} close={() => { manageSite(null); setToolTab(0); request("me"); }} refresh={() => request("me")} />;
   else if (pickTab !== null) subpage = <SitePicker sites={readySites} close={() => setPickTab(null)} choose={(site) => { setToolTab(pickTab); setPickTab(null); manageSite(site); }} />;
   else if (modulesOpen) subpage = <Modules tabId={activeTabId} close={() => showModules(false)} />;
   else if (monitoring) subpage = <Monitoring close={() => showMonitoring(false)} load={(query) => api("monitor" + query)} control={(body) => api("backup", body)} notify={(body) => api("notify", body)} />;
@@ -1068,6 +1119,10 @@ function Dashboard({
       case "panel": {
         const owner = route.account ? me.accounts.find((a) => a.id === route.account) : undefined;
         return { label: owner ? `${t("Panel pelanggan")} · ${owner.name}` : t("Panel pelanggan"), icon: "panel" };
+      }
+      case "account-workspace": {
+        const account = me.accounts.find((item) => item.id === route.account);
+        return { label: (account?.name ?? t("Akun hosting")) + " · " + t("Akun hosting"), icon: "users" };
       }
       case "site": case "account": case "plan":
         return { label: t(labels[route.name]), icon: icons[route.name] };

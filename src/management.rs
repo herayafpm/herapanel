@@ -230,25 +230,46 @@ pub async fn mail_change(
     mail_control(state, h, request).await
 }
 
-async fn mail_control(state: Db, h: HeaderMap, request: Value) -> Result<Json<Value>> {
+async fn mail_control(state: Db, h: HeaderMap, mut request: Value) -> Result<Json<Value>> {
     let key = token(&h).map_err(|_| AUTH)?;
     let action = request["action"].as_str().unwrap_or("").to_owned();
+    let requested_account = request.get("account").and_then(Value::as_i64);
+    if let Some(object) = request.as_object_mut() {
+        object.remove("account");
+    }
     let user = {
         let guard = state.lock().map_err(|_| ERR)?;
         let user = actor(&guard.0, &key)?;
         allowed(linux_enabled())?;
         let scope = match user.role.as_str() {
-            "admin" => "*".to_owned(),
-            "customer" => guard
-                .0
-                .query_row(
-                    "SELECT domain FROM mail_domains WHERE owner=?",
-                    [user.id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(|_| ERR)?
-                .ok_or(DENY)?,
+            "admin" => match requested_account {
+                Some(account) => guard
+                    .0
+                    .query_row(
+                        "SELECT domain FROM mail_domains WHERE owner=?",
+                        [account],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|_| ERR)?
+                    .ok_or(DENY)?,
+                None => "*".to_owned(),
+            },
+            "customer" => {
+                if let Some(account) = requested_account {
+                    allowed(account == user.id)?;
+                }
+                guard
+                    .0
+                    .query_row(
+                        "SELECT domain FROM mail_domains WHERE owner=?",
+                        [user.id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|_| ERR)?
+                    .ok_or(DENY)?
+            }
             _ => return Err(DENY),
         };
         if scope != "*" {
@@ -499,7 +520,7 @@ fn dashboard(db: &Connection, a: &Actor) -> Result<Json<Value>> {
                         |r| r.get::<_, bool>(0),
                     )
                     .map_err(|_| ERR)?);
-    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked,'dbMode',coalesce(dm.actual,'Shared'),'dbWanted',coalesce(dm.wanted,'Shared'),'dbState',coalesce(dm.state,'idle'),'dbMessage',coalesce(dm.message,''),'dbRam',dm.ram,'dbLeftover',dm.leftover)
+    let accounts=rows(db,"SELECT json_object('id',m.id,'name',m.name,'role',m.role,'manager',m.manager,'plan',m.plan,'package',m.package,'slots',m.slots,'disk',m.disk,'used',m.used,'suspended',m.suspended,'blocked',m.blocked,'dbMode',coalesce(dm.actual,'Shared'),'dbWanted',coalesce(dm.wanted,'Shared'),'dbState',coalesce(dm.state,'idle'),'dbMessage',coalesce(dm.message,''),'dbRam',dm.ram,'dbLeftover',dm.leftover,'mailDomain',(SELECT domain FROM mail_domains WHERE owner=m.id))
  FROM members m LEFT JOIN dbmodes dm ON dm.owner=m.id WHERE ?1='admin' OR m.parent=?2 OR m.id=?2 ORDER BY m.id",a)?;
     let mfa: bool = db
         .query_row(
@@ -1161,13 +1182,13 @@ pub async fn operations(
             .map_err(|e| db_error("operations.transaction", e))?;
         let user = actor(&db, &key)?;
         let site=input.site;
-        let own_database = matches!(input.kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases" | "routing" | "app_scan") && db.query_row(
+        let own_database = matches!(input.kind.as_str(), "info" | "git" | "publish" | "rollback" | "backup" | "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases" | "routing" | "app_scan") && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sites WHERE id=? AND owner=?)", params![site,user.id], |r| r.get::<_,bool>(0)
         ).map_err(|_|ERR)?;
         allowed(linux_enabled() && (user.role=="admin" || own_database))?;
         if let Some(job)=input.job {
             let (status,data,kind):(String,String,String)=db.query_row("SELECT state,result,kind FROM operations WHERE id=? AND site=? AND actor=? AND session=?",params![job,site,user.id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|_|ERR)?.ok_or(DENY)?;
-            allowed(user.role == "admin" || matches!(kind.as_str(), "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases" | "routing" | "app_scan"))?;
+            allowed(user.role == "admin" || matches!(kind.as_str(), "info" | "git" | "publish" | "rollback" | "backup" | "database_inspect" | "db_users" | "db_user_save" | "db_user_delete" | "db_extras" | "db_extra_create" | "db_extra_delete" | "bandwidth" | "cert_upload" | "sftp_accounts" | "sftp_save" | "sftp_delete" | "sftp_key_add" | "sftp_key_delete" | "aliases" | "routing" | "app_scan"))?;
             return Ok(Json(json!({"state":status,"result":serde_json::from_str::<Value>(&data).map_err(|_|ERR)?})));
         }
         let gen:i64=db.query_row("SELECT d.generation FROM deployments d JOIN sites s ON s.id=d.site JOIN members m ON m.id=s.owner WHERE d.site=? AND d.state='ready' AND NOT m.blocked AND NOT EXISTS(SELECT 1 FROM paused WHERE site=d.site) AND NOT EXISTS(SELECT 1 FROM deletions WHERE site=d.site)",[site],|r|r.get(0)).optional().map_err(|_|ERR)?.ok_or(DENY)?;

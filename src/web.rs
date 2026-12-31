@@ -240,6 +240,13 @@ fn settings() -> Result<&'static Config, String> {
     Ok(CONFIG.get_or_init(|| config))
 }
 
+/// Writable panel data directory, where the database and local encryption key live.
+pub(crate) fn data_dir() -> PathBuf {
+    CONFIG
+        .get()
+        .map_or_else(|| PathBuf::from("data"), |c| c.data.clone())
+}
+
 /// Scheme users reach the panel through. HTTPS is enabled only behind the local TLS gateway.
 pub(crate) fn public_scheme() -> &'static str {
     if CONFIG.get().is_some_and(|c| c.https) {

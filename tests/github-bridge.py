@@ -23,14 +23,16 @@ with tempfile.TemporaryDirectory(prefix='hera-github-test-') as directory:
     db = sqlite3.connect(dbpath)
     db.executescript((LAB.parent / 'src/schema.sql').read_text())
     db.executescript("""
-        INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'customer','customer','-');
+        INSERT INTO users(id,name,role,digest) VALUES(1,'admin','admin','-'),(2,'customer','customer','-'),(4,'other','customer','-');
         INSERT INTO plans(id,manager,name,slots,disk) VALUES(1,1,'test',10,100);
-        INSERT INTO subscriptions(uid,plan) VALUES(2,1);
-        INSERT INTO sites(id,domain,owner,mode) VALUES(1,'one.test',2,'Native'),(2,'two.test',2,'Native');
-        INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,50,256,1,64,'ready'),(2,50,256,1,64,'ready');
+        INSERT INTO subscriptions(uid,plan) VALUES(2,1),(4,1);
+        INSERT INTO sites(id,domain,owner,mode) VALUES(1,'one.test',2,'Native'),(2,'two.test',2,'Native'),(3,'other.test',4,'Native');
+        INSERT INTO deployments(site,cpu,ram,disk,tasks,state) VALUES(1,50,256,1,64,'ready'),(2,50,256,1,64,'ready'),(3,50,256,1,64,'ready');
     """)
     session = 'a' * 64
+    owner_session = 'b' * 64
     db.execute("INSERT INTO sessions VALUES(?,1,unixepoch()+600)", (session,))
+    db.execute("INSERT INTO sessions VALUES(?,2,unixepoch()+600)", (owner_session,))
     db.commit()
     bridge.PARENT = root / 'git'
     bridge.PARENT.mkdir()
@@ -73,6 +75,14 @@ with tempfile.TemporaryDirectory(prefix='hera-github-test-') as directory:
         bridge.connect(str(dbpath), agent.query, agent.descriptor, sample)
         assert (bridge.PARENT / 'hp_panel_1' / 'HEAD').is_file()
         bridge.connect(str(dbpath), agent.query, agent.descriptor, sample)  # atomic refresh of same origin
+        # The account owner may connect a mirror for their own site, but not for another account.
+        bridge.connect(str(dbpath), agent.query, agent.descriptor, dict(sample, session=owner_session))
+        try:
+            bridge.connect(str(dbpath), agent.query, agent.descriptor, dict(sample, session=owner_session, site=3))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('an owner must not connect a mirror for another account')
         try:
             bridge.connect(str(dbpath), agent.query, agent.descriptor, dict(sample, repo='owner/other'))
         except ValueError:

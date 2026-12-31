@@ -10,7 +10,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 const CodeEditor = lazy(() => import("./codeeditor").then((module) => ({ default: module.CodeEditor })));
 
-type Site = { id: number; domain?: string; volume?: number; stagingOf?: number | null };
+type Site = { id: number; domain?: string; ownerId?: number; volume?: number; stagingOf?: number | null };
 type Info = {
   public: { dns: boolean; provider?: "powerdns" | "manual" | "cloudflare"; ipv4?: string; zone?: string; proxied?: boolean; tls: string; expires?: string };
   git: boolean;
@@ -125,6 +125,7 @@ export function Operations({
   initialTab = 0,
   onTabChange,
   tabId,
+  openAccount,
 }: {
   site: Site;
   admin: boolean;
@@ -133,6 +134,7 @@ export function Operations({
   initialTab?: number;
   onTabChange?: (tab: number) => void;
   tabId: string;
+  openAccount?: (account: number) => void;
 }) {
   const storageKey = "hera.ops." + tabId + "." + site.id;
   const [saved] = useState(() => readOpsDraft(storageKey));
@@ -1163,7 +1165,7 @@ export function Operations({
           <>
             <h3>{t("Publikasi Git")}</h3>
             <p>{t("Rilis aktif ·")} {info?.release || t("Bawaan")}</p>
-            <GitHubConnect site={site.id} admin={admin} linked={!!info?.git} onBusy={wait} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
+            <GitHubConnect account={site.ownerId ?? 0} site={site.id} linked={!!info?.git} onBusy={wait} onOpenAccount={openAccount} onLinked={async (name) => { setBranch(name); review(""); await reload(); }} />
             {!info?.git ? (
               <p>{t("Mirror Git belum dikonfigurasi di server.")}</p>
             ) : (

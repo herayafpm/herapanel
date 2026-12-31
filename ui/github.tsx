@@ -16,63 +16,60 @@ type GitHubState = {
   truncated?: boolean;
   branch?: string;
   repository?: string;
+  account?: number;
 };
-
 type ManifestStart = { action_url: string; manifest: string };
 
-async function call<T = GitHubState>(body: object): Promise<T> {
+async function call<T = GitHubState>(account: number, body: object): Promise<T> {
   const response = await fetch("/api/github", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Hera": "1" }, body: JSON.stringify(body),
+    method: "POST", headers: { "Content-Type": "application/json", "X-Hera": "1" }, body: JSON.stringify({ account, ...body }),
   });
   if (!response.ok) throw Error((await response.text()) || t("Permintaan gagal."));
   return response.json();
 }
 
-export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
-  site: number;
-  admin: boolean;
-  linked: boolean;
-  onLinked: (branch: string) => Promise<void>;
-  onBusy: (busy: boolean) => void;
-}) {
+function manifestOutcome(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.location.hash.startsWith("#/") ? window.location.hash.slice(1) : window.location.hash;
+  const [path, queryPart = ""] = raw.split("?");
+  const query = new URLSearchParams(queryPart);
+  const outcome = query.get("github");
+  if (!outcome) return null;
+  query.delete("github");
+  const rest = query.toString();
+  window.history.replaceState(null, "", window.location.pathname + window.location.search + "#" + path + (rest ? "?" + rest : ""));
+  return outcome;
+}
+
+/** Account-level GitHub App settings, GitHub account connection, and manifest flow. */
+export function AccountGitHub({ account, accountName }: { account: number; accountName: string }) {
   const [state, setState] = useState<GitHubState>();
-  const [selected, select] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState("");
   const [appSlug, setAppSlug] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [manifestDone, setManifestDone] = useState(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const raw = window.location.hash.startsWith("#/") ? window.location.hash.slice(1) : window.location.hash;
-    const [path, queryPart = ""] = raw.split("?");
-    if (!queryPart) return;
-    const query = new URLSearchParams(queryPart);
-    const outcome = query.get("github");
-    if (!outcome) return;
+    const outcome = manifestOutcome();
     if (outcome === "manifest_ok") setManifestDone(true);
     else if (outcome === "manifest_error") setError(t("Pembuatan GitHub App gagal. Coba lagi."));
-    query.delete("github");
-    const rest = query.toString();
-    window.history.replaceState(null, "", window.location.pathname + window.location.search + "#" + path + (rest ? "?" + rest : ""));
   }, []);
 
   useEffect(() => {
     if (state?.state !== "starting") return;
     const timer = setInterval(() => {
-      call({ action: "status" }).then(setState).catch((e) => setError((e as Error).message));
+      call(account, { action: "status" }).then(setState).catch((e) => setError((e as Error).message));
     }, 2000);
     return () => clearInterval(timer);
-  }, [state?.state]);
+  }, [account, state?.state]);
 
   useEffect(() => {
     let alive = true;
-    call({ action: "status" }).then((value) => { if (alive) setState(value); }).catch((e) => { if (alive) setError((e as Error).message); });
+    call(account, { action: "status" }).then((value) => { if (alive) setState(value); }).catch((e) => { if (alive) setError((e as Error).message); });
     return () => { alive = false; };
-  }, []);
+  }, [account]);
 
   useEffect(() => {
     if (state?.client_id !== undefined) setClientId(state.client_id);
@@ -80,33 +77,34 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
   }, [state?.client_id, state?.app_slug]);
 
   useEffect(() => {
-    if (state?.configured === false) setSettingsOpen(true);
-  }, [state?.configured]);
-
-  useEffect(() => {
     if (state?.state !== "pending") return;
     const timer = setInterval(() => {
-      call({ action: "poll" }).then((value) => setState((old) => old ? { ...old, ...value } : value))
-        .catch((e) => { setError((e as Error).message); setState((old) => old ? { ...old, state: "disconnected" } : old); });
+      call(account, { action: "poll" }).then((value) => {
+        setState((old) => old ? { ...old, ...value } : value);
+        if (value.state === "connected") {
+          call(account, { action: "status" }).then(setState).catch(() => undefined);
+        }
+      }).catch((e) => {
+        setError((e as Error).message);
+        setState((old) => old ? { ...old, state: "disconnected", user_code: undefined, verification_uri: undefined } : old);
+      });
     }, Math.max(5, state.interval || 5) * 1000);
     return () => clearInterval(timer);
-  }, [state?.state, state?.interval]);
+  }, [account, state?.state, state?.interval]);
 
   async function act(body: object): Promise<GitHubState | undefined> {
     if (busy) return undefined;
-    setBusy(true); onBusy(true); setError(""); setMessage("");
+    setBusy(true); setError(""); setMessage("");
     try {
-      const result = await call(body);
-      if (result.state === "linked") {
-        setMessage(t("Repositori tersambung. Tinjau commit sebelum menerbitkan."));
-        await onLinked(result.branch || "main");
-      } else {
-        setState((old) => old ? { ...old, ...(result.state === "disconnected" || result.state === "pending" ? { repositories: undefined, login: undefined } : {}), ...result } : result);
-        if (result.state === "disconnected" || result.state === "pending") select("");
-      }
+      const result = await call(account, body);
+      setState((old) => old ? { ...old, ...result } : result);
       return result;
-    } catch (e) { setError((e as Error).message); return undefined; }
-    finally { setBusy(false); onBusy(false); }
+    } catch (e) {
+      setError((e as Error).message);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveSettings() {
@@ -117,10 +115,10 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
   async function createApp() {
     if (busy) return;
     if (state?.configured && !window.confirm(t("Buat GitHub App baru? Pengaturan GitHub App yang tersimpan akan diganti."))) return;
-    setBusy(true); onBusy(true); setError(""); setMessage("");
+    setBusy(true); setError(""); setMessage("");
     try {
-      const start = await call<ManifestStart>({ action: "start_manifest", site });
-      try { window.sessionStorage.setItem("hera.github.manifest-site", String(site)); } catch { /* private mode */ }
+      const start = await call<ManifestStart>(account, { action: "start_manifest" });
+      try { window.sessionStorage.setItem("hera.github.manifest-account", String(account)); } catch { /* private mode */ }
       const form = document.createElement("form");
       form.method = "POST";
       form.action = start.action_url;
@@ -133,20 +131,26 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
       document.body.appendChild(form);
       form.submit();
     } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); onBusy(false); }
+    finally { setBusy(false); }
   }
 
-  return <section className="github-connect">
-    <div className="row between"><div><h3>{t("Hubungkan GitHub")}</h3><p>{t("Pilih repositori yang diizinkan GitHub App untuk situs ini.")}</p></div>
-      {state?.state === "connected" && <span className="pill"><span className="dot" />{state.login}</span>}</div>
-    {admin && <details className="github-settings" open={settingsOpen} onToggle={(event) => setSettingsOpen(event.currentTarget.open)}>
-      <summary>{t("Pengaturan GitHub App")}</summary>
+  return <section className="github-connect account-github">
+    <div className="row between">
+      <div>
+        <h2>{t("GitHub App akun")}</h2>
+        <p>{t("GitHub App dan koneksi GitHub dikelola untuk akun {name}. Situs di akun ini memakai repositori dari koneksi tersebut.", { name: accountName })}</p>
+      </div>
+      {state?.state === "connected" && <span className="pill"><span className="dot" />{state.login}</span>}
+    </div>
+
+    <div className="github-settings open">
+      <h3>{t("Pengaturan GitHub App")}</h3>
       <p>{t("Buat GitHub App otomatis dari panel. GitHub akan membuka formulir berisi izin Contents read-only; klik Create GitHub App di GitHub. Setelah kembali, aktifkan Enable Device Flow di halaman pengaturan aplikasi. Client secret dan private key tidak diperlukan.")}</p>
       <div className="row between">
         <button type="button" className="secondary" disabled={busy} onClick={() => void createApp()}>{t("Buat GitHub App otomatis")}</button>
         <a href="https://github.com/settings/apps/new" target="_blank" rel="noopener noreferrer">{t("Buat manual di GitHub")}</a>
       </div>
-      <p>{t("Isi Client ID dan App slug dari GitHub App milik server. Device Flow dan Expire user authorization tokens harus aktif; izin cukup Contents read-only. Client secret dan private key tidak diperlukan.")}</p>
+      <p>{t("Isi Client ID dan App slug dari GitHub App milik akun ini. Device Flow dan Expire user authorization tokens harus aktif; izin cukup Contents read-only. Client secret dan private key tidak diperlukan.")}</p>
       <div className="github-settings-fields">
         <label>{t("Client ID")}<input value={clientId} autoComplete="off" maxLength={100} onChange={(event) => setClientId(event.target.value)} /></label>
         <label>{t("App slug")}<input value={appSlug} autoComplete="off" maxLength={100} placeholder={t("contoh: herapanel-github")} onChange={(event) => setAppSlug(event.target.value)} /></label>
@@ -154,15 +158,18 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
       <div className="row between">
         <button type="button" className="secondary" disabled={busy || !clientId.trim() || !appSlug.trim()} onClick={() => void saveSettings()}>{t("Simpan pengaturan GitHub")}</button>
       </div>
-    </details>}
+    </div>
+
     {error && <p role="alert">{t(error)}</p>}
     {message && <p role="status">{message}</p>}
     {manifestDone && state?.app_slug && <div className="github-next">
       <p role="status">{t("GitHub App berhasil dibuat dan pengaturan disimpan. Satu langkah lagi: buka pengaturan aplikasi di GitHub, aktifkan Enable Device Flow, lalu kembali ke panel.")}</p>
       <a href={`https://github.com/settings/apps/${state.app_slug}`} target="_blank" rel="noopener noreferrer">{t("Buka pengaturan aplikasi di GitHub")}</a>
     </div>}
-    {state && !state.configured && <p>{t("GitHub App belum dikonfigurasi oleh administrator server.")}</p>}
-    {state?.configured && state.state === "disconnected" && <button className="secondary" disabled={busy} onClick={() => void act({ action: "start" })}>{t("Hubungkan akun GitHub")}</button>}
+
+    {state && !state.configured && <p>{t("GitHub App belum dikonfigurasi untuk akun ini.")}</p>}
+    {state?.configured && state.state === "disconnected" && <button className="primary" disabled={busy} onClick={() => void act({ action: "start" })}>{t("Hubungkan akun GitHub")}</button>}
+    {state?.configured && state.state === "disconnected" && <p>{t("Token GitHub disimpan terenkripsi di database panel untuk akun ini. Jika token kedaluwarsa, hubungkan kembali.")}</p>}
     {state?.state === "starting" && <p role="status">{t("Menyiapkan koneksi GitHub…")}</p>}
     {state?.state === "pending" && <div className="github-code">
       <p>{t("Masukkan kode ini di GitHub untuk menyetujui koneksi:")}</p>
@@ -170,11 +177,66 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
       <a href={state.verification_uri} target="_blank" rel="noopener noreferrer">{t("Buka GitHub")}</a>
       <button disabled={busy} onClick={() => void act({ action: "disconnect" })}>{t("Batalkan")}</button>
     </div>}
+    {state?.state === "connected" && <div className="github-actions">
+      {state.install_url && <a href={state.install_url} target="_blank" rel="noopener noreferrer">{t("Pilih akses repositori di GitHub")}</a>}
+      <button disabled={busy} onClick={() => void act({ action: "disconnect" })}>{t("Putuskan sesi GitHub")}</button>
+    </div>}
+    {state?.state === "connected" && <p>{t("Repositori dipilih saat membuka Kelola situs → Git. Koneksi GitHub berlaku untuk seluruh situs di akun ini.")}</p>}
+  </section>;
+}
+
+/** Site-level GitHub repository binding; account settings and connection live in the account workspace. */
+export function GitHubConnect({ account, site, linked, onLinked, onBusy, onOpenAccount }: {
+  account: number;
+  site: number;
+  linked: boolean;
+  onLinked: (branch: string) => Promise<void>;
+  onBusy: (busy: boolean) => void;
+  onOpenAccount?: (account: number) => void;
+}) {
+  const [state, setState] = useState<GitHubState>();
+  const [selected, select] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    call(account, { action: "status" }).then((value) => { if (alive) setState(value); }).catch((e) => { if (alive) setError((e as Error).message); });
+    return () => { alive = false; };
+  }, [account]);
+
+  async function act(body: object) {
+    if (busy) return;
+    setBusy(true); onBusy(true); setError(""); setMessage("");
+    try {
+      const result = await call(account, body);
+      if (result.state === "linked") {
+        setMessage(t("Repositori tersambung. Tinjau commit sebelum menerbitkan."));
+        await onLinked(result.branch || "main");
+      } else {
+        setState((old) => old ? { ...old, ...result } : result);
+      }
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); onBusy(false); }
+  }
+
+  return <section className="github-connect">
+    <div className="row between">
+      <div><h3>{t("Hubungkan GitHub")}</h3><p>{t("Pilih repositori milik akun yang diizinkan GitHub App untuk situs ini.")}</p></div>
+      {state?.state === "connected" && <span className="pill"><span className="dot" />{state.login}</span>}
+    </div>
+    {error && <p role="alert">{t(error)}</p>}
+    {message && <p role="status">{message}</p>}
+    {!state && !error && <p role="status">{t("Memuat koneksi GitHub akun…")}</p>}
+    {state && (!state.configured || state.state === "disconnected") && <>
+      <p>{state.configured ? t("Hubungkan akun GitHub di workspace akun sebelum memilih repositori.") : t("GitHub App belum dikonfigurasi untuk akun pemilik situs ini.")}</p>
+      {onOpenAccount && <button type="button" className="secondary" onClick={() => onOpenAccount(account)}>{t("Buka GitHub akun")}</button>}
+    </>}
     {state?.state === "connected" && <>
       <div className="github-actions">
         {state.install_url && <a href={state.install_url} target="_blank" rel="noopener noreferrer">{t("Pilih akses repositori di GitHub")}</a>}
         <button className="secondary" disabled={busy} onClick={() => void act({ action: "repositories" })}>{t("Muat repositori")}</button>
-        <button disabled={busy} onClick={() => void act({ action: "disconnect" })}>{t("Putuskan sesi GitHub")}</button>
       </div>
       {state.repositories && <>
         <label className="github-repo-label">{t("Repositori")}
@@ -189,7 +251,7 @@ export function GitHubConnect({ site, admin, linked, onLinked, onBusy }: {
           {linked ? t("Perbarui mirror") : t("Hubungkan repositori")}
         </button>
       </>}
-      <p>{t("Koneksi akun bersifat sementara. Untuk mengambil perubahan berikutnya, hubungkan kembali dan perbarui mirror.")}</p>
+      <p>{t("Koneksi akun dikelola di workspace akun. Untuk mengambil perubahan berikutnya, muat ulang repositori lalu perbarui mirror.")}</p>
     </>}
   </section>;
 }
