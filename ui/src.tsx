@@ -1049,6 +1049,7 @@ function Dashboard({
               )}
               <div className="tools">
                 {panelMode && admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={() => openInTab({ name: "tools", site: x.id, tab: 0, ...panelCtx })}>{t("Kelola situs")}</button>}
+                {k === "account" && !customer && <button onClick={() => openInTab({ name: "panel", account: x.id })}>{t("Login sebagai")}</button>}
                 {k === "account" && !customer && <button onClick={() => openAccountWorkspace({ id: x.id })}>{t("Kelola akun")}</button>}
                 {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openInTab({ name: "db-account", account: x.id, ...(page === "account" ? { from: "account" } : {}), ...panelCtx })}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
@@ -1169,6 +1170,10 @@ function Dashboard({
   return (
     <div className="app-shell">
       <div className="app-main">
+        {panelMode && panelOwner && <div className="impersonation-bar" aria-label={t("Panel pelanggan")}>
+          <span className="pill"><span className="dot" />{t("Login sebagai pelanggan:")} <b>{panelOwner.name}</b></span>
+          <button type="button" className="secondary" onClick={() => openInTab({ name: "home" })}>{t("Kembali ke panel utama")}</button>
+        </div>}
         <header>
           <button type="button" className="brand-button" title={t("Ringkasan")} onClick={() => nav("home")}>
             <Logo />
@@ -1195,10 +1200,10 @@ function Dashboard({
           </label>
           <div className="header-actions">
             <div className="header-user">
-              <span className="av">{me.name.slice(0, 2).toUpperCase()}</span>
+              <span className="av">{(panelMode && panelOwner ? panelOwner.name ?? me.name : me.name).slice(0, 2).toUpperCase()}</span>
               <div>
-                <b>{me.name}</b>
-                <small>{admin ? t("Administrator") : me.role === "reseller" ? t("Reseller") : t("Customer")}</small>
+                <b>{panelMode && panelOwner ? panelOwner.name : me.name}</b>
+                <small>{panelMode && panelOwner ? t("Customer") : admin ? t("Administrator") : me.role === "reseller" ? t("Reseller") : t("Customer")}</small>
               </div>
             </div>
             <span className="demo">{t("Lokal")}</span>
