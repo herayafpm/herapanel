@@ -197,6 +197,7 @@ type TabSnapshot = {
 const MAX_TABS = 20;
 function routeAllowed(route: Route, me: Session): boolean {
   if (route.name === "account-workspace") return !!route.account && me.accounts.some((account) => account.id === route.account);
+  if (route.name === "site" && me.role !== "customer") return false;
   if (me.role === "customer" && (route.name === "panel" || route.name === "account" || route.name === "plan" || route.name === "modules" || route.name === "db-account" || (route.name === "edit" && (route.kind === "account" || route.kind === "plan")))) return false;
   if (route.name === "mail" && !me.mail) return false;
   if (route.name === "modules" && !(me.role === "admin" && me.linux)) return false;
@@ -420,6 +421,7 @@ function Dashboard({
     const roleCustomer = me.role === "customer";
     const n = initialRoute.name;
     if (n === "panel") return roleCustomer ? "home" : "panel";
+    if (n === "site" && !roleCustomer) return "account";
     if (n === "site" || n === "account" || n === "plan") return routePage(n, roleCustomer);
     if (initialRoute.panel) return roleCustomer ? "home" : "panel";
     if (initialRoute.from) return routePage(initialRoute.from, roleCustomer);
@@ -530,7 +532,7 @@ function Dashboard({
   const panelSites = panelOwner ? me.sites.filter((s) => s.ownerId === panelOwner.id) : [];
   const panelMode = page === "panel" && !customer;
   const contextSites = panelMode ? panelSites : me.sites;
-  const kinds: Kind[] = customer ? ["site"] : ["site", "account", "plan"];
+  const kinds: Kind[] = customer ? ["site"] : ["account", "plan"];
   const lists = {
     site: me.sites,
     account: me.accounts.filter((a) => a.id !== me.id),
@@ -583,6 +585,7 @@ function Dashboard({
     resetViews();
     let basePage: Page = "home";
     if (route.name === "panel") basePage = routePage("panel", roleCustomer);
+    else if (route.name === "site" && me.role !== "customer") basePage = "account";
     else if (route.name === "site" || route.name === "account" || route.name === "plan") basePage = routePage(route.name, roleCustomer);
     else if (route.panel) basePage = routePage("panel", roleCustomer);
     else if (route.from) basePage = routePage(route.from, roleCustomer);
@@ -911,17 +914,29 @@ function Dashboard({
     ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => openInTab({ name: "modules", ...panelCtx }) }] : []),
     ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => openInTab({ name: "mail", ...panelCtx }) }] : []),
   ];
-  const baseGroups = [
-    { id: "sites", icon: "globe", name: t("Situs dan domain"), items: [
-      ...(!customer ? [{ name: t("Panel pelanggan"), icon: "panel", run: () => nav("panel") }] : []),
-      ...siteItems,
-    ] },
-    ...(fileItems.length ? [{ id: "files", icon: "file", name: t("File dan deployment"), items: fileItems }] : []),
-    ...(!customer || own ? [{ id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
-      ...(!customer ? [{ name: t("Akun hosting"), icon: "users", run: () => nav("account") }, { name: t("Paket hosting"), icon: "box", run: () => nav("plan") }] : []),
-      ...(own ? [{ name: t("Akun saya"), icon: "panel", run: () => openAccountWorkspace(own) }] : []),
+  const serverItems: ToolItem[] = [
+    { name: t("Monitoring"), icon: "monitor", run: () => openInTab({ name: "monitoring", ...panelCtx }) },
+    ...(admin && me.linux ? [{ name: t("Module Manager"), icon: "box", run: () => openInTab({ name: "modules", ...panelCtx }) }] : []),
+    ...(me.mail ? [{ name: t("Email internal"), icon: "mail", run: () => openInTab({ name: "mail", ...panelCtx }) }] : []),
+  ];
+  const baseGroups = customer ? [
+    { id: "sites", icon: "globe", name: t("Situs dan domain"), items: siteItems },
+    ...(own ? [{ id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
+      { name: t("Akun saya"), icon: "panel", run: () => openAccountWorkspace(own) },
     ] }] : []),
     { id: "services", icon: "server", name: t("Server dan layanan"), items: serviceItems },
+    { id: "preferences", icon: "shield", name: t("Preferensi akun"), items: [
+      { name: t("Ubah kata sandi"), icon: "shield", run: () => openInTab({ name: "password", ...panelCtx }) },
+      { name: t("Verifikasi dua faktor"), icon: "shield", run: () => openInTab({ name: "mfa", ...panelCtx }) },
+    ] },
+  ] : [
+    { id: "accounts", icon: "users", name: t("Akun dan paket"), items: [
+      { name: t("Panel pelanggan"), icon: "panel", run: () => nav("panel") },
+      { name: t("Akun hosting"), icon: "users", run: () => nav("account") },
+      { name: t("Paket hosting"), icon: "box", run: () => nav("plan") },
+      ...(own ? [{ name: t("Akun saya"), icon: "panel", run: () => openAccountWorkspace(own) }] : []),
+    ] },
+    { id: "services", icon: "server", name: t("Server dan layanan"), items: serverItems },
     { id: "preferences", icon: "shield", name: t("Preferensi akun"), items: [
       { name: t("Ubah kata sandi"), icon: "shield", run: () => openInTab({ name: "password", ...panelCtx }) },
       { name: t("Verifikasi dua faktor"), icon: "shield", run: () => openInTab({ name: "mfa", ...panelCtx }) },
@@ -1033,7 +1048,7 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {k === "site" && !!x.ownerId && (admin || x.ownerId === me.id) && <button onClick={() => openAccountWorkspace({ id: x.ownerId! })}>{t("Kelola akun")}</button>}
+                {panelMode && admin && me.linux && k === "site" && x.state === "ready" && !off && !deleting && <button onClick={() => openInTab({ name: "tools", site: x.id, tab: 0, ...panelCtx })}>{t("Kelola situs")}</button>}
                 {k === "account" && !customer && <button onClick={() => openAccountWorkspace({ id: x.id })}>{t("Kelola akun")}</button>}
                 {admin && me.linux && k === "account" && x.role !== "admin" && <button onClick={() => openInTab({ name: "db-account", account: x.id, ...(page === "account" ? { from: "account" } : {}), ...panelCtx })}>{t("Database")}{x.dbMode === "Dedicated" ? " ✓" : ""}</button>}
                 {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
@@ -1435,11 +1450,11 @@ function Dashboard({
                 </div>
               </>
             )}
-          {(page === "home" ? (q ? kinds : (["site"] as Kind[])) : panelMode ? (["site"] as Kind[]) : ([page] as Kind[])).map(
+          {(page === "home" ? (q ? kinds : ((customer ? ["site"] : ["account"]) as Kind[])) : panelMode ? (["site"] as Kind[]) : ([page] as Kind[])).map(
             show,
           )}
           <p>
-            {me.linux ? t("Pengelolaan Linux diaktifkan · Pilih Kelola pada situs berjalan untuk membuka alat situs.") : t("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.")}
+            {me.linux ? (customer ? t("Pengelolaan Linux diaktifkan · Pilih Kelola situs pada situs berjalan untuk membuka alat situs.") : t("Pengelolaan Linux diaktifkan · Kelola situs melalui Panel pelanggan atau workspace akun.")) : t("Data disimpan di SQLite. Pengelolaan Linux tidak diaktifkan.")}
           </p>
         </div>
         </main>

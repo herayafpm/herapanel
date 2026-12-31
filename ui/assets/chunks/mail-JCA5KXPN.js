@@ -1,1 +1,0 @@
-import{a}from"/assets/chunks/chunk-AT43YYYG.js";import"/assets/chunks/chunk-RBD5VNYK.js";import"/assets/chunks/chunk-OXFRPS5Z.js";import"/assets/chunks/chunk-APYEY7VK.js";import"/assets/chunks/chunk-VRHNJOJF.js";export{a as MailSettings};
