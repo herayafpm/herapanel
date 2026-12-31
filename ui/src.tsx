@@ -507,7 +507,7 @@ function Dashboard({
     const rawHash = typeof window === "undefined" ? "#/home" : window.location.hash.startsWith("#/") ? window.location.hash : "#/home";
     let stored: MenuTab[] = [];
     try {
-      const parsed = JSON.parse(localStorage.getItem("hera.menu.tabs") || "[]");
+      const parsed = JSON.parse(sessionStorage.getItem("hera.menu.tabs." + me.id) || "[]");
       if (Array.isArray(parsed)) stored = parsed.filter((item): item is MenuTab => !!item && typeof item.id === "string" && typeof item.hash === "string" && item.hash.startsWith("#/") && routeAllowed(routeFromHash(item.hash), me)).slice(0, MAX_TABS);
     } catch { stored = []; }
     let active = stored.find((tab) => tab.hash === rawHash);
@@ -880,8 +880,8 @@ function Dashboard({
     });
   }, [page, tools, toolTab, databaseInventory, bandwidthOpen, dbAccount, modulesOpen, monitoring, mail, mfaOpen, passwordOpen, edit, pickTab, panelAccount, workspaceAccount?.id, workspaceSection, activeTabId, me.id, me.mail]);
   useEffect(() => {
-    try { localStorage.setItem("hera.menu.tabs", JSON.stringify(tabs)); } catch { /* ignore */ }
-  }, [tabs]);
+    try { sessionStorage.setItem("hera.menu.tabs." + me.id, JSON.stringify(tabs)); } catch { /* ignore */ }
+  }, [tabs, me.id]);
   useEffect(() => {
     const ensureVisible = () => {
       const box = tabScroller.current;
@@ -1136,21 +1136,24 @@ function Dashboard({
                 </>
               )}
               <div className="tools">
-                {k === "account" && !customer && <button disabled={busy} onClick={() => void openPanelAs(x.id)}>{t("Buka panel pelanggan")}</button>}
-                {admin && me.linux && k === "site" && <button disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
-                  onClick={() => form({kind:k,item:x,deploy:true})}>{x.state ? t("Kuota") : t("Terapkan di server")}</button>}
-                {!x.state && <button onClick={() => form({ kind: k, item: x })}>{t("Edit")}</button>}
+                {k === "account" && !customer && <button className="icon-action" title={t("Buka panel pelanggan")} aria-label={t("Buka panel pelanggan")} disabled={busy} onClick={() => void openPanelAs(x.id)}><Icon name="external" /></button>}
+                {admin && me.linux && k === "site" && <button className="icon-action" title={x.state ? t("Kuota") : t("Terapkan di server")} aria-label={x.state ? t("Kuota") : t("Terapkan di server")} disabled={busy || !!off || deleting || ["queued","running"].includes(x.state || "")}
+                  onClick={() => form({kind:k,item:x,deploy:true})}><Icon name="settings" /></button>}
+                {!x.state && <button className="icon-action" title={t("Edit")} aria-label={t("Edit")} onClick={() => form({ kind: k, item: x })}><Icon name="edit" /></button>}
                 {deleting && x.deletePhase === "waiting" && (
-                  <button disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}>{t("Batalkan penghapusan")}</button>
+                  <button className="icon-action" title={t("Batalkan penghapusan")} aria-label={t("Batalkan penghapusan")} disabled={busy} onClick={() => request("manage", { action: "CancelDelete", id: x.id })}><Icon name="x" /></button>
                 )}
                 {deleting && x.deletePhase === "waiting" && admin && (
-                  <button className="danger" disabled={busy} onClick={() => form({ kind: k, item: x, remove: true, now: true })}>{t("Hapus sekarang")}</button>
+                  <button className="icon-action danger" title={t("Hapus sekarang")} aria-label={t("Hapus sekarang")} disabled={busy} onClick={() => form({ kind: k, item: x, remove: true, now: true })}><Icon name="trash" /></button>
                 )}
                 {deleting && x.deletePhase === "failed" && admin && (
-                  <button disabled={busy} onClick={() => request("manage", { action: "RetryDelete", id: x.id })}>{t("Ulangi pembersihan")}</button>
+                  <button className="icon-action" title={t("Ulangi pembersihan")} aria-label={t("Ulangi pembersihan")} disabled={busy} onClick={() => request("manage", { action: "RetryDelete", id: x.id })}><Icon name="refresh" /></button>
                 )}
                 {!customer && k !== "plan" && !deleting && (
                   <button
+                    className="icon-action"
+                    title={paused ? t("Aktifkan") : t("Tangguhkan")}
+                    aria-label={paused ? t("Aktifkan") : t("Tangguhkan")}
                     disabled={busy}
                     onClick={() =>
                       request("manage", {
@@ -1160,15 +1163,16 @@ function Dashboard({
                       })
                     }
                   >
-                    {paused ? t("Aktifkan") : t("Tangguhkan")}
+                    <Icon name={paused ? "check" : "lock"} />
                   </button>
                 )}
                 {!deleting && <button
-                  className="danger"
+                  className="icon-action danger"
+                  title={t("Hapus ") + (x.name || x.domain)}
                   aria-label={t("Hapus ") + (x.name || x.domain)}
                   onClick={() => form({ kind: k, item: x, remove: true })}
                 >
-                  <Icon name="x" />
+                  <Icon name="trash" />
                 </button>}
               </div>
             </article>
@@ -1297,8 +1301,8 @@ function Dashboard({
                 <Icon name="mail" /><span>{failures} {t("backup S3 gagal")}</span>
               </button>
             )}
-            {!loginAs && <button className="secondary logout-btn" onClick={() => request("logout", {})}>
-              <Icon name="logout" /><span>{t("Keluar")}</span>
+            {!loginAs && <button className="icon-action logout-btn" title={t("Keluar")} aria-label={t("Keluar")} onClick={() => request("logout", {})}>
+              <Icon name="logout" />
             </button>}
           </div>
         </header>

@@ -710,6 +710,56 @@
       .account-workspace .account-site-row .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
       .account-workspace .account-overview { display: grid; gap: 16px; }
       .account-workspace .account-github { margin-top: 16px; }
+      .icon-action { width: 34px; height: 34px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line) !important; border-radius: 9px; background: var(--paper); color: var(--ink); flex-shrink: 0; }
+      .icon-action:hover:not(:disabled) { color: var(--blue); border-color: var(--blue) !important; background: var(--soft); }
+      .icon-action.primary { background: var(--blue) !important; border-color: var(--blue) !important; color: #fff; }
+      .icon-action.danger { color: #b8293d; }
+      .icon-action svg { width: 16px; height: 16px; }
+      .list .tools button.icon-action { padding: 0; border: 1px solid var(--line); background: var(--paper); width: 34px; height: 34px; }
+      .list .tools button.icon-action:hover:not(:disabled) { border-color: var(--blue); background: var(--soft); color: var(--blue); }
+      .list .tools button.icon-action.danger { border-color: var(--line); color: #b8293d; }
+      .list .tools button.icon-action.danger:hover { background: rgba(206, 70, 81, .08); }
+      .account-hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+      .account-hero-icon { width: 52px; height: 52px; border-radius: 15px; display: inline-flex; align-items: center; justify-content: center; background: var(--light); color: var(--blue); flex-shrink: 0; }
+      .account-hero-icon svg { width: 26px; height: 26px; }
+      .account-hero-main { display: grid; gap: 3px; min-width: 0; }
+      .account-hero-main h2 { margin: 0; font-size: 24px; letter-spacing: -.5px; }
+      .account-hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--muted); font-size: 12px; }
+      .account-hero-meta > span { display: inline-flex; align-items: center; gap: 4px; }
+      .account-hero-meta svg { width: 14px; height: 14px; }
+      .account-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 14px; padding: 7px; border: 1px solid var(--line); border-radius: 13px; background: var(--soft); }
+      .account-nav button { width: 38px; height: 38px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent !important; border-radius: 9px; background: transparent; color: var(--muted); }
+      .account-nav button svg { width: 18px; height: 18px; }
+      .account-nav button:hover { background: var(--paper); color: var(--blue); border-color: var(--line) !important; }
+      .account-nav button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue) !important; box-shadow: 0 3px 10px rgba(49, 91, 220, .25); }
+      .account-home { display: grid; gap: 14px; }
+      .account-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; }
+      .account-stat { display: flex; align-items: center; gap: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); min-width: 0; }
+      .account-stat-icon { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--light); color: var(--blue); flex-shrink: 0; }
+      .account-stat-icon svg { width: 18px; height: 18px; }
+      .account-stat > span:last-child { display: grid; gap: 2px; min-width: 0; }
+      .account-stat small { color: var(--muted); font-size: 11px; }
+      .account-stat b { font-size: 14px; overflow-wrap: anywhere; }
+      .account-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+      .account-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 104px; padding: 14px 8px !important; border: 1px solid var(--line) !important; border-radius: 12px; background: var(--paper); color: var(--ink); text-align: center; font-size: 12px; font-weight: 600; }
+      .account-tile:hover { border-color: var(--blue) !important; color: var(--blue); background: var(--soft); transform: translateY(-1px); }
+      .account-tile-icon { width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--light); color: var(--blue); }
+      .account-tile-icon svg { width: 20px; height: 20px; }
+      .account-tile small { color: var(--muted); font-weight: 500; }
+      .account-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+      .account-section-head h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 18px; }
+      .account-section-head h3::before { display: none; }
+      .account-section-head p { margin: 4px 0 0; }
+      .account-site-row b { display: inline-flex; align-items: center; gap: 6px; }
+      .account-site-row b svg, .account-site-row small svg { width: 14px; height: 14px; vertical-align: -2px; }
+      .account-plain-card { box-shadow: none; border: 1px solid var(--line); }
+      .account-plain-card h2 { display: flex; align-items: center; gap: 8px; }
+      .database-inventory .database-item-status .icon-action, .database-inventory .database-heading .icon-action { vertical-align: middle; }
+      @media (max-width: 600px) {
+        .account-hero-main h2 { font-size: 21px; }
+        .account-stat { padding: 11px; }
+        .account-tile { min-height: 92px; padding: 10px 6px !important; }
+      }
       .impersonation-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 8px 18px; background: var(--cream); border-bottom: 1px solid var(--line); }
       .impersonation-bar .pill { background: var(--paper); }
       .impersonation-bar button { padding: 6px 10px; }
@@ -2431,6 +2481,19 @@ aside nav button { transition: none; }
   color: var(--muted);
   font-size: 13px;
 }
+      .ops .icon-action, .workspace-card .icon-action, .database-inventory .icon-action, .list .tools button.icon-action { width: 34px; height: 34px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line) !important; border-radius: 9px; background: var(--paper); color: var(--ink); flex-shrink: 0; }
+      .ops .icon-action:hover:not(:disabled), .workspace-card .icon-action:hover:not(:disabled), .database-inventory .icon-action:hover:not(:disabled), .list .tools button.icon-action:hover:not(:disabled) { background: var(--soft); color: var(--blue); border-color: var(--blue) !important; }
+      .ops .icon-action.primary, .workspace-card .icon-action.primary, .database-inventory .icon-action.primary { background: var(--blue) !important; border-color: var(--blue) !important; color: #fff !important; }
+      .ops .icon-action.danger, .workspace-card .icon-action.danger, .database-inventory .icon-action.danger, .list .tools button.icon-action.danger { color: #b8293d; }
+      .account-workspace .account-nav button { width: 38px; height: 38px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent !important; border-radius: 9px; background: transparent; color: var(--muted); }
+      .account-workspace .account-nav button:hover { background: var(--paper); color: var(--blue); border-color: var(--line) !important; }
+      .account-workspace .account-nav button[aria-pressed="true"] { background: var(--blue) !important; color: #fff; border-color: var(--blue) !important; box-shadow: 0 3px 10px rgba(49, 91, 220, .25); }
+      .account-workspace .account-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 104px; padding: 14px 8px !important; border: 1px solid var(--line) !important; border-radius: 12px; background: var(--paper); color: var(--ink); text-align: center; font-size: 12px; font-weight: 600; }
+      .account-workspace .account-tile:hover { border-color: var(--blue) !important; color: var(--blue); background: var(--soft); transform: translateY(-1px); }
+      .account-workspace .account-section-head .icon-action { flex-shrink: 0; }
+      @media (max-width: 600px) {
+        .account-workspace .account-tile { min-height: 92px; padding: 10px 6px !important; }
+      }
 </style>
   </head>
   <body>
