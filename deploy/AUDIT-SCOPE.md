@@ -18,7 +18,7 @@ Dokumen ini menyiapkan pekerjaan auditor eksternal; ini bukan laporan audit dan 
 
 ## Bukti lab 2026-12-21
 
-Pengujian lokal dilakukan pada Ubuntu 24.04 WSL 2 terhadap basis `9c03ef3` beserta perubahan working tree. Tes Rust, Python dan integrasi API lulus; tiga situs demo panel lulus pemeriksaan HTTP, volume dan kuota. Tes operasi file, restore dalam fixture terisolasi, pembesaran volume, reboot bersih dan HTTPS dengan CA pilot juga lulus. Pengujian restore sempat menemukan fixture yang terhubung ke database lab utama; fixture diperbaiki dan objek uji yang dibuat pada percobaan itu dihapus.
+Pengujian lokal dilakukan pada Ubuntu 24.04 WSL 2 terhadap basis `16edec3` beserta perubahan working tree. Tes Rust, Python dan integrasi API lulus; tiga situs demo panel lulus pemeriksaan HTTP, volume dan kuota. Tes operasi file, restore dalam fixture terisolasi, pembesaran volume, reboot bersih dan HTTPS dengan CA pilot juga lulus. Pengujian restore sempat menemukan fixture yang terhubung ke database lab utama; fixture diperbaiki dan objek uji yang dibuat pada percobaan itu dihapus.
 
 Uji lanjutan mencakup penghapusan dan pembatalan fixture Native dan Container serta restart saat backup dan instalasi WordPress sedang berjalan. Pengujian penghapusan menemukan pemakaian ulang ID situs yang dapat menggabungkan backup dan konfigurasi lama; perbaikan dan batas migrasi dicatat di [PENGHAPUSAN.md](PENGHAPUSAN.md). AppArmor tidak tersedia pada host WSL tersebut. Reboot saat pembersihan, browser nyata, host terpisah, GitHub dan Cloudflare nyata belum diuji dalam sesi ini. Hasil ini tidak menggantikan audit independen, uji pemulihan bencana atau persetujuan produksi.
 
