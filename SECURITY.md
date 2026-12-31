@@ -4,7 +4,7 @@ HeraPanel adalah pilot dan belum menjalani audit independen. Audit keamanan inte
 
 ## Melaporkan kerentanan
 
-Jangan publikasikan rincian yang dapat dieksploitasi dalam issue publik. Jika fitur pelaporan privat tersedia pada repositori, gunakan **Security → Advisories → Report a vulnerability**. Bila tidak tersedia, hubungi pemilik repositori melalui kanal privat yang disepakati terlebih dahulu; jangan mengirim rahasia melalui issue, pull request, atau chat publik.
+Jangan publikasikan rincian yang dapat dieksploitasi dalam issue publik. Pelaporan privat (*private vulnerability reporting*) sudah diaktifkan pada repositori `herayafpm/herapanel`; gunakan **Security → Advisories → Report a vulnerability**. Bila menu itu tidak tersedia, hubungi pemilik repositori melalui kanal privat yang disepakati terlebih dahulu; jangan mengirim rahasia melalui issue, pull request, atau chat publik.
 
 Sertakan versi atau commit, komponen terdampak, dampak, kondisi yang diperlukan, dan langkah reproduksi dengan data sintetis. Hapus token, sandi, kunci, alamat internal, dan data pelanggan dari bukti. Jangan menguji sistem orang lain tanpa izin. Proyek belum menetapkan SLA tanggapan atau program bug bounty.
 
