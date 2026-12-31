@@ -1,5 +1,7 @@
 # Ruang lingkup audit independen HeraPanel
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Dokumen ini menyiapkan pekerjaan auditor eksternal; ini bukan laporan audit dan tidak menyatakan HeraPanel aman untuk produksi. Audit harus memakai commit dan diff yang disepakati, serta lingkungan uji terisolasi dengan data sintetis dan izin tertulis untuk setiap sistem eksternal.
 
 ## Cakupan yang disarankan

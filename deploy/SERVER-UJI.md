@@ -1,5 +1,7 @@
 # Persiapan server uji terpisah
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Gunakan VM atau VPS Ubuntu 24.04 khusus dengan data sintetis dan akses operator yang sah. Jangan memakai server pelanggan atau database produksi. Jangan membuka panel ke internet: pilot panel dan situs uji hanya untuk lingkungan internal sebagaimana dijelaskan di README.
 
 ## Hasil VPS uji 21 Desember 2026

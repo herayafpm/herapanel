@@ -1,5 +1,7 @@
 # Audit keamanan internal — 29 Desember 2026
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Dokumen ini adalah **laporan audit internal**, bukan audit independen/sertifikasi. Cakupan: review kode Rust (API panel, autentikasi, MFA, otorisasi, antrean operasi), helper Python agen root (validasi path/identitas, socket lokal, broker email, front controller PHP, systemd), pemeriksaan host read-only, serta uji dinamis aman terhadap panel2. VPS utama dideploy setelah backup state terkontrol dan diverifikasi ulang.
 
 ## Temuan dan perbaikan

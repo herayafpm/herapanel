@@ -1,5 +1,7 @@
 # Email internal Tahap 3
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Pilot memakai Postfix untuk SMTP, Dovecot untuk IMAP dan pengiriman lokal LMTP, serta Roundcube untuk webmail. Layanan berjalan terpisah dari dashboard HeraPanel dan situs. Port layanan di bawah mendengarkan di loopback. Domain uji adalah `aksara.mail.test` dan `selaras.mail.test`. Konfigurasi SMTP membatasi tujuan pada alamat lokal yang terdaftar. [Dokumentasi LMTP Dovecot](https://doc.dovecot.org/2.3/configuration_manual/howto/postfix_dovecot_lmtp/)
 
 ## Instalasi Ubuntu 24.04 WSL

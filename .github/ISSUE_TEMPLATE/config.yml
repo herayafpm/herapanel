@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Laporkan kerentanan secara privat
+    url: https://github.com/herayafpm/herapanel/security/advisories/new
+    about: Jangan membuka issue publik untuk kerentanan keamanan. Ikuti SECURITY.md.
+  - name: Panduan kontribusi
+    url: https://github.com/herayafpm/herapanel/blob/main/CONTRIBUTING.md
+    about: Persiapan lingkungan, pemeriksaan wajib, dan cara mengirim perubahan.

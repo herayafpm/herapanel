@@ -1,0 +1,57 @@
+name: Laporan bug
+description: Laporkan perilaku tak terduga pada HeraPanel
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah membantu. **Jangan menaruh token, kata sandi, kunci privat, alamat IP pribadi, atau data pelanggan** di issue ini.
+
+        Untuk kerentanan keamanan, ikuti [SECURITY.md](https://github.com/herayafpm/herapanel/blob/main/SECURITY.md), jangan mempublikasikannya sebagai issue publik.
+  - type: textarea
+    id: ringkasan
+    attributes:
+      label: Ringkasan masalah
+      description: Apa yang terjadi dan apa yang Anda harapkan?
+    validations:
+      required: true
+  - type: input
+    id: versi
+    attributes:
+      label: Versi atau commit
+      description: Commit, branch, atau versi yang Anda pakai.
+      placeholder: misalnya commit terbaru main
+  - type: dropdown
+    id: lingkungan
+    attributes:
+      label: Lingkungan
+      options:
+        - Ubuntu 24.04 VPS
+        - WSL Ubuntu 24.04
+        - Dashboard lokal / pengembangan
+        - Lainnya
+    validations:
+      required: true
+  - type: textarea
+    id: langkah
+    attributes:
+      label: Langkah reproduksi
+      description: Gunakan data sintetis dan langkah seminimal mungkin.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: hasil
+    attributes:
+      label: Hasil yang terlihat
+      description: Pesan galat, log, atau tangkapan layar dengan data contoh. Hapus rahasia terlebih dahulu.
+  - type: textarea
+    id: tambahan
+    attributes:
+      label: Informasi tambahan
+      description: Hal lain yang relevan, misalnya pengujian yang sudah dicoba.

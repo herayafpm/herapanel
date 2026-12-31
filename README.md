@@ -1,5 +1,7 @@
 # HeraPanel
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, dan layanan pada lingkungan Linux. Dashboard memakai Rust, SQLite, dan React; agen lab Python (`lab/`) menjalankan operasi server yang diizinkan.
 
 **[Panduan pengguna](docs/PANDUAN.md)** · **[Kontribusi](CONTRIBUTING.md)** · **[Keamanan](SECURITY.md)** · **[Lisensi Apache 2.0](LICENSE)**

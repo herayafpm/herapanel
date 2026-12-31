@@ -1,5 +1,7 @@
 # Referensi instalasi dan pengembangan
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Panduan ini memuat rincian lab dan referensi teknis HeraPanel. Mulai dari [README](../README.md) untuk gambaran proyek dan [panduan pengguna](PANDUAN.md) untuk fitur panel.
 
 ## Instalasi VPS Ubuntu 24.04

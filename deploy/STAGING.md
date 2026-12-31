@@ -1,5 +1,7 @@
 # Staging per situs
 
+**Catatan publikasi:** alamat IP publik, hostname penyedia, PTR, dan fingerprint host key di dokumen ini telah disensor dengan placeholder atau alamat dokumentasi (TEST-NET); hasil dan angka pengujian tidak diubah.
+
 Admin dapat membuat satu situs staging untuk setiap situs produksi (tab Git).
 
 ## Cara kerja
