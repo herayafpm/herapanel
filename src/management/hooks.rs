@@ -136,6 +136,8 @@ pub async fn receive(
         if !text(&h, "content-type").is_some_and(|t| t.starts_with("application/json")) {
             return Err(INVALID);
         }
+        // The HMAC check above authenticated the exact body; only known fields of this generic
+        // JSON value are read below, so no typed deserialization runs on unauthenticated input.
         let payload: Value = serde_json::from_slice(&body).map_err(|_| INVALID)?;
         db.execute(
             "DELETE FROM hook_deliveries WHERE received<unixepoch()-604800",

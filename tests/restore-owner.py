@@ -81,6 +81,15 @@ def main():
         assert not any(part.startswith('lost+found') for part in relative)
         assert 'lost+found/kept' not in relative
         assert any(uid == 6000 and gid == 6001 for _, uid, gid in calls)
+
+        # Journal and temporary database option files are root-only (0600), even over a loose temp file.
+        secret = work / 'client.ini'
+        secret.with_suffix('.tmp').write_text('old')
+        secret.with_suffix('.tmp').chmod(0o644)
+        siterestore.store(secret, '[client]\npassword=temp\n')
+        assert secret.read_text() == '[client]\npassword=temp\n'
+        assert secret.stat().st_mode & 0o777 == 0o600, oct(secret.stat().st_mode)
+        assert not secret.with_suffix('.tmp').exists()
         print('restore owner remap OK')
 
 

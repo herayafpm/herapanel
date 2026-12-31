@@ -365,7 +365,19 @@ http {
         finally:
             os.close(directory)
     else:
-        config.write_text(body + '}\n')
+        candidate = config.with_suffix('.new')
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, 'w') as out:
+            os.fchmod(out.fileno(), 0o640)
+            out.write(body + '}\n')
+            out.flush()
+            os.fsync(out.fileno())
+        candidate.replace(config)
+        directory = os.open(config.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     log_paths = 'ReadWritePaths=/var/log/hera-sites\n' if panel else ''
     (units / unit).write_text(f"""[Unit]
 Description=Hera lab loopback frontend

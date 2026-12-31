@@ -358,6 +358,8 @@ pub(crate) fn random() -> String {
         .map(char::from)
         .collect()
 }
+/// SHA-256 for high-entropy opaque session, challenge, and recovery tokens.
+/// User passwords are hashed with Argon2id at login, setup, and password change.
 pub(crate) fn hash(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
 }

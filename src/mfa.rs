@@ -565,8 +565,9 @@ async fn disable(
     password: Option<&str>,
     code: Option<&str>,
 ) -> Result<Json<Value>, Error> {
-    let password = password.unwrap_or("").to_owned();
-    let code = code.unwrap_or("");
+    // Missing optional fields fall back to empty values and are rejected by the checks below.
+    let password = password.unwrap_or_default().to_owned();
+    let code = code.unwrap_or_default();
     if password.len() > 128 || code.len() > 64 {
         return Err(INVALID);
     }
@@ -673,7 +674,8 @@ pub async fn manage(
     let key = token(&headers).map_err(|_| AUTH)?;
     match input["action"].as_str() {
         Some("setup") => {
-            let password = input["password"].as_str().unwrap_or("").to_owned();
+            // A missing password is passed as an empty value and rejected by password_matches.
+            let password = input["password"].as_str().unwrap_or_default().to_owned();
             setup(state, key, password).await
         }
         Some("enable") => enable(state, key, input["code"].as_str().unwrap_or("")),

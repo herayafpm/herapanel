@@ -35,11 +35,20 @@ def sync_dir(path):
 
 def store(path, value):
     tmp = path.with_suffix('.tmp')
-    with tmp.open('w') as out:
-        out.write(value)
-        out.flush()
-        os.fsync(out.fileno())
-    tmp.replace(path)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w') as out:
+            fd = -1
+            out.write(value)
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.replace(path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        tmp.unlink(missing_ok=True)
+        raise
     sync_dir(path.parent)
 
 
