@@ -74,6 +74,7 @@ jobs:
           python3 -B tests/mail-sieve.py
           python3 -B tests/mail-antispam.py
           python3 -B tests/mail-outbound.py
+          python3 -B tests/mail-inbound.py
           python3 -B tests/deliverability.py
       - name: Uji penjadwal agen
         run: |
