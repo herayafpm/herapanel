@@ -179,6 +179,14 @@ WantedBy=multi-user.target
     return php, web
 
 
+def wait_ready(timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while not Path(SOCKET).is_socket():
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Socket phpMyAdmin belum siap.')
+        time.sleep(0.05)
+
+
 def ensure():
     if not (PMA / 'index.php').is_file() or not Path(FPM).is_file():
         READY.unlink(missing_ok=True)
@@ -210,6 +218,7 @@ def ensure():
         run('systemctl', 'restart', unit)
     run('systemctl', 'is-active', '--quiet', 'hera-phpmyadmin-php.service')
     run('systemctl', 'is-active', '--quiet', 'hera-phpmyadmin.service')
+    wait_ready()
     READY.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     READY.write_text('http://127.0.0.1:19444/\n')
     READY.chmod(0o644)

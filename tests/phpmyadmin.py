@@ -1,6 +1,8 @@
 """Rendered configuration checks for the optional loopback phpMyAdmin service."""
 from pathlib import Path
+import socket
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lab'))
@@ -26,4 +28,25 @@ php_unit, web_unit = phpmyadmin.render_units()
 assert 'ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/hera-phpmyadmin/php-fpm.conf' in php_unit
 assert 'RuntimeDirectory=hera-phpmyadmin-php' in php_unit and 'ReadWritePaths=/var/lib/hera-phpmyadmin' in php_unit
 assert 'User=hera-phpmyadmin' in web_unit and 'RuntimeDirectory=hera-phpmyadmin-nginx' in web_unit
+old_socket = phpmyadmin.SOCKET
+with tempfile.TemporaryDirectory() as folder:
+    phpmyadmin.SOCKET = str(Path(folder) / 'missing.sock')
+    try:
+        phpmyadmin.wait_ready(timeout=0)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('wait_ready must reject a missing socket')
+    if hasattr(socket, 'AF_UNIX'):
+        path = Path(folder) / 'pma.sock'
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(str(path))
+            phpmyadmin.SOCKET = str(path)
+            phpmyadmin.wait_ready(timeout=1)
+        except OSError:
+            pass
+        finally:
+            server.close()
+phpmyadmin.SOCKET = old_socket
 print('phpmyadmin config OK')
