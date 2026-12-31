@@ -8,7 +8,7 @@ HeraPanel adalah panel hosting tahap pilot untuk mengelola situs, akun, paket, d
 
 [Pemetaan fitur panel hosting](docs/PERBANDINGAN-CPANEL.md) membandingkan fitur yang tersedia dan pekerjaan yang masih diperlukan berdasarkan dokumentasi publik cPanel.
 
-> **Status:** proyek ini masih dalam tahap pilot. Jangan membuka panel ke internet atau menggunakannya untuk pelanggan produksi sebelum pengujian dan audit yang tercantum dalam [hasil pilot](deploy/PILOT.md) dan [persiapan server uji](deploy/SERVER-UJI.md) selesai. GitHub App nyata belum diuji; Cloudflare nyata sudah diuji 31 Desember 2026 (lihat [deploy/CLOUDFLARE.md](deploy/CLOUDFLARE.md)).
+> **Status:** proyek ini masih dalam tahap pilot. Panel pilot di VPS utama dibuka lewat gateway HTTPS `https://panel.heraya.my.id:8443` atas permintaan operator pada 31 Desember 2026; tetap belum diaudit independen, jadi jangan gunakan untuk pelanggan produksi sebelum audit selesai dan aktifkan MFA untuk admin. GitHub App nyata belum diuji; Cloudflare nyata sudah diuji 31 Desember 2026 (lihat [deploy/CLOUDFLARE.md](deploy/CLOUDFLARE.md)).
 
 ![Direktori alat pada dashboard HeraPanel](docs/screenshots/dashboard.png)
 

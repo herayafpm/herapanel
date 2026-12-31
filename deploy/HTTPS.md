@@ -16,6 +16,8 @@ HERA_GATE_LISTEN=127.0.0.1:8443 HERA_GATE_NAMES=localhost,127.0.0.1 deploy/insta
 
 Skrip menulis `/etc/hera-gate/nginx.conf`, unit `hera-gate`, dan drop-in `/etc/systemd/system/hera-panel.service.d/https.conf` (`HERA_HTTPS=1`, `HERA_HOSTS`), lalu menjalankan `nginx -t` dan memulai ulang panel dan gerbang.
 
+**Instans VPS utama (31 Desember 2026):** gateway dipasang manual dengan `listen 0.0.0.0:8443 ssl` karena port publik 80/443 tidak dapat dijangkau dari luar pada jaringan penyedia (TCP timeout), sedangkan 8443 terbuka. DNS Cloudflare `panel.heraya.my.id` A ke VPS utama (DNS only); sertifikat Let's Encrypt diterbitkan lewat DNS-01, disalin ke `/etc/hera-gate/tls/server.crt|server.key`, dan hook `/etc/letsencrypt/renewal-hooks/deploy/hera-gate.sh` menyalin ulang serta reload `hera-gate` saat renewal. Drop-in panel berisi `HERA_HTTPS=1`, `HERA_HOSTS=panel.heraya.my.id:8443`, `HERA_HSTS_SECONDS=86400`; panel tetap loopback `127.0.0.1:8787`. Verifikasi: `https://panel.heraya.my.id:8443/` HTTP 200 dengan TLS valid dari Windows dan panel2; login admin menghasilkan cookie `Secure`/`HttpOnly`, HSTS `max-age=86400`, `/api/me` 200, `/api/github` status 200, lalu logout 204. Tetap disarankan mengaktifkan MFA admin dan meninjau audit independen sebelum produksi.
+
 ## Sertifikat
 
 - Bila `/etc/hera-gate/tls/server.crt` dan `server.key` sudah ada (misalnya sertifikat Anda sendiri), skrip memakainya apa adanya.
