@@ -231,13 +231,42 @@ function App() {
     [notice, setNotice] = useState(""),
     [mfa, needMfa] = useState(false),
     [showPassword, setShowPassword] = useState(false),
-    [busy, wait] = useState(false);
+    [busy, wait] = useState(false),
+    [githubCallback, setGithubCallback] = useState(false);
   useEffect(() => {
     api("me")
       .then(set)
       .catch((e) => error(e.message))
       .finally(() => start(true));
   }, []);
+  useEffect(() => {
+    if (!ready || !me || githubCallback || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const state = params.get("state");
+    if (!code || !state) return;
+    let savedSite = "";
+    try {
+      savedSite = window.sessionStorage.getItem("hera.github.manifest-site") || "";
+      window.sessionStorage.removeItem("hera.github.manifest-site");
+    } catch { /* private mode */ }
+    const fallback = /^[1-9][0-9]{0,11}$/.test(savedSite) ? savedSite : "";
+    setGithubCallback(true);
+    fetch("/api/github", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hera": "1" },
+      body: JSON.stringify({ action: "finish_manifest", code, state }),
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("manifest");
+      const result = await response.json();
+      const site = Number(result?.site);
+      return Number.isSafeInteger(site) && site > 0 ? String(site) : fallback;
+    }).then((site) => {
+      window.location.replace(site ? "/#/site/" + site + "/1?github=manifest_ok" : "/#/home");
+    }).catch(() => {
+      window.location.replace(fallback ? "/#/site/" + fallback + "/1?github=manifest_error" : "/#/home");
+    });
+  }, [ready, me, githubCallback]);
   async function login(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     wait(true);

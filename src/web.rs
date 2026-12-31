@@ -240,6 +240,15 @@ fn settings() -> Result<&'static Config, String> {
     Ok(CONFIG.get_or_init(|| config))
 }
 
+/// Scheme users reach the panel through. HTTPS is enabled only behind the local TLS gateway.
+pub(crate) fn public_scheme() -> &'static str {
+    if CONFIG.get().is_some_and(|c| c.https) {
+        "https"
+    } else {
+        "http"
+    }
+}
+
 /// Webmail address for the dashboard; falls back to the default when settings are not loaded (tests).
 pub(crate) fn webmail_url() -> String {
     CONFIG

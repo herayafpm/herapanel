@@ -43,12 +43,35 @@ const env = {
       return { status: response.status, data };
     };
 
+    const base = "http://127.0.0.1:18998";
     let result = await api({ action: "status" });
     assert.equal(result.status, 200);
     assert.equal(result.data.configured, false);
     assert.equal(result.data.client_id, "");
     assert.equal(result.data.app_slug, "");
     assert.equal(result.data.install_url, null);
+
+    result = await api({ action: "start_manifest", site: 1 });
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    assert.match(result.data.action_url, /^https:\/\/github\.com\/settings\/apps\/new\?state=[A-Za-z0-9]{40}$/);
+    const manifest = JSON.parse(result.data.manifest);
+    assert.equal(manifest.name, "HeraPanel");
+    assert.equal(manifest.url, base);
+    assert.equal(manifest.redirect_url, base + "/");
+    assert.equal(manifest.public, false);
+    assert.deepEqual(manifest.default_permissions, { contents: "read", metadata: "read" });
+    assert.deepEqual(manifest.default_events, []);
+    assert.equal(manifest.hook_attributes, undefined);
+    assert.ok(!result.data.manifest.toLowerCase().includes("secret"));
+    const manifestState = new URL(result.data.action_url).searchParams.get("state");
+
+    assert.equal((await api({ action: "finish_manifest", code: "a".repeat(40), state: "z".repeat(40) })).status, 409);
+    assert.equal((await api({ action: "finish_manifest", code: "bad", state: manifestState })).status, 400);
+    assert.equal((await api({ action: "finish_manifest", code: "a".repeat(40), state: manifestState })).status, 409);
+    assert.equal((await api({ action: "finish_manifest", code: "a".repeat(40) })).status, 409);
+    assert.equal((await api({ action: "status" })).data.configured, false);
+    assert.equal((await api({ action: "start_manifest", site: 999999 })).status, 400);
+    assert.equal((await api({ action: "start_manifest" })).status, 400);
 
     result = await api({ action: "save_settings", client_id: " Iv1.abc12345 ", app_slug: " herapanel-gh " });
     assert.equal(result.status, 200, JSON.stringify(result.data));
