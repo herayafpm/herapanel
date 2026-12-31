@@ -6,7 +6,7 @@ HeraPanel adalah pilot dan belum menjalani audit independen. Audit keamanan inte
 
 Jangan publikasikan rincian yang dapat dieksploitasi dalam issue publik. Pelaporan privat (*private vulnerability reporting*) sudah diaktifkan pada repositori `herayafpm/herapanel`; gunakan **Security → Advisories → Report a vulnerability**. Bila menu itu tidak tersedia, hubungi pemilik repositori melalui kanal privat yang disepakati terlebih dahulu; jangan mengirim rahasia melalui issue, pull request, atau chat publik.
 
-Sertakan versi atau commit, komponen terdampak, dampak, kondisi yang diperlukan, dan langkah reproduksi dengan data sintetis. Hapus token, sandi, kunci, alamat internal, dan data pelanggan dari bukti. Jangan menguji sistem orang lain tanpa izin. Proyek belum menetapkan SLA tanggapan atau program bug bounty.
+Repositori publik ini mengaktifkan CodeQL default setup (Actions, JavaScript/TypeScript, Python, Rust), secret scanning + push protection, Dependabot alerts/security updates, dan approval PR untuk kontributor eksternal. Sertakan versi atau commit, komponen terdampak, dampak, kondisi yang diperlukan, dan langkah reproduksi dengan data sintetis. Hapus token, sandi, kunci, alamat internal, dan data pelanggan dari bukti. Jangan menguji sistem orang lain tanpa izin. Proyek belum menetapkan SLA tanggapan atau program bug bounty.
 
 ## Pengoperasian pilot
 
