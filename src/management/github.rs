@@ -5,7 +5,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     ChaCha20Poly1305, Key, Nonce,
 };
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::OsRng, Rng};
 use serde::Serialize;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -312,8 +312,7 @@ fn load_or_create_key(path: &Path) -> Result<[u8; 32]> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|_| TOKEN_STORAGE)?;
     }
-    let mut key = [0u8; 32];
-    OsRng.fill_bytes(&mut key);
+    let key: [u8; 32] = OsRng.gen();
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -331,8 +330,7 @@ fn load_or_create_key(path: &Path) -> Result<[u8; 32]> {
 
 fn seal_token(key: &[u8; 32], account: i64, token: &str) -> Result<String> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key));
-    let mut nonce = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce);
+    let nonce: [u8; 12] = OsRng.gen();
     let aad = format!("hera-github-account:{account}");
     let ciphertext = cipher
         .encrypt(
