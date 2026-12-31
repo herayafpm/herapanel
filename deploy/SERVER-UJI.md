@@ -16,6 +16,23 @@ Dijalankan di panel2 (OpenLiteSpeed, 1 vCPU/4 GB) dengan zona Cloudflare nyata b
 - Catatan host: permintaan API Cloudflare dari panel2 sempat menggantung di SYN-SENT karena rute IPv6 tidak berfungsi; `/etc/gai.conf` diberi `precedence ::ffff:0:0/96 100` agar IPv4 diutamakan. Setelah itu seluruh alur lulus.
 - Batasan: belum diuji beban/rate limit Cloudflare, token tanpa Zone:Read di API nyata, pengalihan HTTP publik, pemulihan IP pengunjung asli di balik proxy, atau penerapan di VPS utama. Detail di [CLOUDFLARE.md](CLOUDFLARE.md).
 
+## Uji email keluar langsung port 25 (31 Desember 2026)
+
+Di panel2 (OpenLiteSpeed, 4 GB) dengan domain uji `mail.<domain-uji>`, DNS di Cloudflare, dan mailbox uji `alice@mail.<domain-uji>`:
+
+- Domain ditambahkan lewat panel sebagai domain email pelanggan (pemilik `bumi`); mailbox alice dibuat dengan sandi acak yang disimpan root 0600 (tidak dicetak). Alias `postmaster@mail.<domain-uji>` diteruskan ke alice untuk laporan DMARC.
+- `deploy/configure-mail-deliverability.py` ditambah mode `--direct` (port 25 langsung tanpa relay) dan `--helo-host`; paket `opendkim`, `opendkim-tools`, `python3-dkim` dipasang di panel2 dan `opendkim.service` bawaan di-mask. `apply --domain mail.<domain-uji> --selector hera --direct --helo-host mail.<domain-uji> --mail-ip <IPv4-panel2> --dmarc-policy none` mengatur `myhostname`, `default_transport=smtp`/`relay_transport=smtp` tanpa relayhost, submission 1587 hanya untuk pengguna terautentikasi, dan OpenDKIM `d=mail.<domain-uji>`.
+- Record Cloudflare via API: A `mail.<domain-uji>` -> IPv4 panel2 (DNS only), TXT SPF `v=spf1 ip4:<IPv4-panel2> -all`, TXT DKIM `hera._domainkey.mail.<domain-uji>`, TXT DMARC `_dmarc.mail.<domain-uji>` `p=none` rua postmaster. `check-mail-deliverability.py --resolver 1.1.1.1` melaporkan SPF/DKIM/DMARC OK; MX gagal (outbound-only) dan PTR gagal (`<IPv4-panel2>` reverse masih nama penyedia/lama).
+- Submission STARTTLS terautentikasi `alice@mail.<domain-uji>` mengirim ke mailbox Gmail eksternal; log Postfix: `relay=gmail-smtp-in.l.google.com[...]:25 ... dsn=2.0.0, status=sent (250 2.0.0 OK ... - gsmtp)`; antrean kosong; OpenDKIM log `DKIM-Signature field added (s=hera, d=mail.<domain-uji>)`.
+- Belum: perubahan PTR/rDNS panel2 di penyedia VPS ke `mail.<domain-uji>`, MX/inbound (balasan belum bisa diterima), verifikasi Inbox/Spam dan header Authentication-Results Gmail oleh pengguna, serta relay TLS/autentikasi ke penyedia nyata.
+
+## Delegasi PowerDNS publik (31 Desember 2026)
+
+- `/etc/powerdns/pdns.d/hera.conf` diubah `local-address=127.0.0.1, <IPv4-panel2>` (backup root 0600 `/root/hera-pdns-hera.conf.bak`); firewall host tidak aktif dan port 53 diuji dari host eksternal. `systemd-resolved` tetap di 127.0.0.53.
+- Zona `pdns.<domain-uji>` (kind Native) dibuat lewat API PowerDNS dengan SOA `ns1.<domain-uji> hostmaster.<domain-uji> ...`, NS `ns1.<domain-uji>`/`ns2.<domain-uji>`, record `www` A ke IPv4 panel2 dan `txt` TXT `hera-pdns-public-ok`.
+- Parent zone Cloudflare diberi A `ns1`/`ns2.<domain-uji>` ke IPv4 panel2 (DNS only) dan NS delegasi `pdns.<domain-uji>` ke keduanya. Query authoritative UDP dan TCP ke IP publik panel2 dari VPS eksternal menjawab zona uji dan menolak domain lain (`REFUSED`, bukan resolver rekursif); resolver publik 1.1.1.1 dan 8.8.8.8 mengembalikan A/TXT/NS yang sama. Catatan: UDP port 53 dari jaringan Windows/WSL lokal tampak diintersepsi network lokal; verifikasi UDP/TCP langsung dilakukan dari VPS utama.
+- Zona uji dan delegasi saat ini masih aktif di panel2; secondary/DNSSEC, delegasi apex lewat registrar, dan pemulihan zona belum diuji.
+
 ## Hasil VPS uji 21 Desember 2026
 
 VPS Ubuntu 24.04 x86-64, 1 vCPU dan 4 GB RAM berhasil menjalankan lab dengan cgroup v2 dan AppArmor aktif. Source yang diuji berasal dari commit `16edec3` ditambah perubahan working tree, termasuk perbaikan ID situs. Sebanyak 26 tes Rust lulus. Tiga situs demo lulus pemeriksaan HTTP, isolasi, kuota dan volume; uji operasi file serta penghapusan dan pembatalan Native/Container juga lulus. Satu permintaan awal penjadwalan hapus menghasilkan HTTP 500; permintaan ulang dan rangkaian fixture baru lulus, tetapi penyebab awal belum diketahui.

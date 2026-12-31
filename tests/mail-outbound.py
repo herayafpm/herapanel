@@ -53,6 +53,20 @@ assert 'smtp_tls_wrappermode = yes\n' in implicit and 'smtp_sasl_auth_enable = n
 assert 'smtp_sasl_password_maps =\n' in implicit
 plain = m.render_postfix(base, False, False, {'host': '127.0.0.1', 'port': 2526, 'security': 'none', 'auth': False})
 assert 'smtp_tls_security_level = none\n' in plain and 'smtp_tls_wrappermode = no\n' in plain
+direct = m.render_postfix(base, True, True, None, direct=True)
+assert 'default_transport = smtp\n' in direct and 'relay_transport = smtp\n' in direct
+assert 'relayhost' not in direct and 'smtp_sasl_auth_enable = no\n' in direct
+assert 'smtp_tls_security_level = may\n' in direct and 'smtp_tls_wrappermode = no\n' in direct
+assert 'smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock, inet:127.0.0.1:8892' in direct
+assert m.render_postfix(direct, True, True, None, direct=True) == direct
+helo = m.render_postfix(base, False, True, None, direct=True, helo_host='mail.example.com')
+assert 'myhostname = mail.example.com\n' in helo and 'myorigin' not in helo
+assert m.render_postfix(helo, False, True, None, direct=True, helo_host='mail.example.com') == helo
+assert m.render_postfix(rendered, True, True, None, direct=True) == direct
+assert m.render_postfix(direct, True, False, None) == base + (
+    '# hera-antispam-begin\nsmtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock\n'
+    'non_smtpd_milters = unix:/var/spool/postfix/spamass/spamass.sock\n'
+    'milter_default_action = accept\nmilter_protocol = 2\n# hera-antispam-end\n')
 master = ('127.0.0.1:2525 inet n - n - - smtpd\n'
           '127.0.0.1:1587 inet n - n - - smtpd\n'
           '  -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject\n'

@@ -159,10 +159,12 @@ def set_transport(lines, key, desired, replacement):
     return output
 
 
-def render_postfix(text, spamass, dkim, relay):
-    """Return main.cf with relay transport/milter state applied; pure helper for tests."""
+def render_postfix(text, spamass, dkim, relay, direct=False, helo_host=None):
+    """Return main.cf with relay/direct transport/milter state applied; pure helper for tests."""
     lines = strip_relay_block(text)
-    if relay:
+    if helo_host:
+        lines = set_transport(lines, 'myhostname', helo_host, helo_host)
+    if relay or direct:
         lines = set_transport(lines, 'default_transport', 'smtp', 'smtp')
         lines = set_transport(lines, 'relay_transport', 'smtp', 'smtp')
     else:
@@ -170,7 +172,15 @@ def render_postfix(text, spamass, dkim, relay):
         lines = set_transport(lines, 'relay_transport', 'error', 'error:external relay disabled')
     while lines and lines[-1] == '':
         lines.pop()
-    if relay:
+    if direct:
+        lines += [RELAY_BEGIN,
+                  'smtp_tls_security_level = may',
+                  'smtp_use_tls = yes',
+                  'smtp_tls_wrappermode = no',
+                  'smtp_sasl_auth_enable = no',
+                  'smtp_sasl_password_maps =',
+                  RELAY_END]
+    elif relay:
         lines += [RELAY_BEGIN,
                   f"relayhost = [{relay['host']}]:{relay['port']}",
                   f"smtp_sasl_auth_enable = {'yes' if relay['auth'] else 'no'}"]
@@ -334,9 +344,15 @@ def apply_command(args):
     domains = sorted({validate_domain(value) for value in args.domain})
     selector = validate_selector(args.selector)
     relay = validate_relay(args)
+    direct = bool(getattr(args, 'direct', False))
+    require(not (relay is not None and direct), 'Pilih --direct atau --relay-host, bukan keduanya.')
+    helo_host = getattr(args, 'helo_host', None)
+    if helo_host is not None:
+        helo_host = helo_host.strip().lower().rstrip('.')
+        require(bool(DOMAIN.fullmatch(helo_host)), 'Host HELO tidak valid.')
     mail_ip = validate_mail_ip(args.mail_ip)
     require(args.dmarc_policy in ('none', 'quarantine', 'reject'), 'Kebijakan DMARC harus none, quarantine, atau reject.')
-    require(bool(domains) or relay is not None, 'Berikan --domain dan/atau --relay-host.')
+    require(bool(domains) or relay is not None or direct, 'Berikan --domain dan/atau --direct/--relay-host.')
     dkim = bool(domains)
     if dkim:
         require(Path('/usr/sbin/opendkim').is_file(), 'Paket opendkim belum terpasang.')
@@ -359,13 +375,14 @@ def apply_command(args):
         if dkim:
             keys = write_opendkim(domains, selector)
         write_sasl(relay)
-        outbound = {'version': 1, 'dkim': {'enabled': dkim, 'domains': domains, 'selector': selector},
+        outbound = {'version': 1, 'direct': direct, 'helo_host': helo_host,
+                    'dkim': {'enabled': dkim, 'domains': domains, 'selector': selector},
                     'relay': (None if relay is None else {key: relay[key] for key in ('host', 'port', 'security', 'auth')})}
         atomic_write(OUTBOUND, json.dumps(outbound, indent=2, sort_keys=True) + '\n', 0o600)
         spamass = mailmilter.antispam_active(CONFIG)
-        updated = render_postfix(old_main.decode('utf-8'), spamass, dkim, relay)
+        updated = render_postfix(old_main.decode('utf-8'), spamass, dkim, relay, direct=direct, helo_host=helo_host)
         atomic_write(MAIN, updated, 0o644)
-        atomic_write(MASTER, render_master(old_master.decode('utf-8'), relay is not None), 0o644)
+        atomic_write(MASTER, render_master(old_master.decode('utf-8'), relay is not None or direct), 0o644)
         run(['postfix', '-c', str(POSTFIX), 'check'])
         if dkim:
             run(['systemctl', 'daemon-reload'])
@@ -376,7 +393,12 @@ def apply_command(args):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         run(['postfix', '-c', str(POSTFIX), 'reload'])
         print('Deliverability outbound diterapkan:')
-        print(f"- relay: {relay['host']}:{relay['port']} ({relay['security']}, auth={'ya' if relay['auth'] else 'tidak'})" if relay else '- relay: nonaktif')
+        if relay:
+            print(f"- relay: {relay['host']}:{relay['port']} ({relay['security']}, auth={'ya' if relay['auth'] else 'tidak'})")
+        elif direct:
+            print('- pengiriman: langsung port 25 (MX tujuan, tanpa relay)')
+        else:
+            print('- relay: nonaktif')
         print(f"- DKIM: {', '.join(domains)} (selector {selector})" if dkim else '- DKIM: nonaktif')
         print_dns(domains, selector, keys, mail_ip, args.dmarc_policy, relay)
     except Exception:
@@ -420,6 +442,8 @@ def main():
     apply_parser = sub.add_parser('apply', help='Terapkan relay keluar dan/atau DKIM (mengganti seluruh state outbound)')
     apply_parser.add_argument('--domain', action='append', default=[], help='domain pengirim (boleh berulang)')
     apply_parser.add_argument('--selector', default='hera', help='selector DKIM (bawaan hera)')
+    apply_parser.add_argument('--direct', action='store_true', help='Kirim langsung lewat port 25 tanpa relay (butuh PTR/SPF yang benar)')
+    apply_parser.add_argument('--helo-host', help='hostname HELO/EHLO dan PTR yang dipakai Postfix untuk pengiriman langsung')
     apply_parser.add_argument('--relay-host', help='hostname/IP relay SMTP keluar')
     apply_parser.add_argument('--relay-port', type=int, default=587, help='port relay (bawaan 587)')
     apply_parser.add_argument('--relay-user', help='username relay SMTP')
